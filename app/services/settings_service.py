@@ -1,0 +1,95 @@
+"""System-wide settings stored in the database (shared by all devices)."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from typing import Any
+
+from sqlalchemy import select
+
+from app.core.exceptions import ValidationError
+from app.core.permissions import P
+from app.database.bootstrap import DEFAULT_SETTINGS
+from app.models import Setting
+from app.services.base import BaseService
+
+# key -> (type, min, max)
+_SCHEMA: dict[str, tuple[type, float | None, float | None]] = {
+    "university_name": (str, None, None),
+    "college_name": (str, None, None),
+    "department_name": (str, None, None),
+    "language": (str, None, None),
+    "attendance_timing": (str, None, None),
+    "late_threshold_minutes": (int, 0, 180),
+    "auto_mark_absent": (bool, None, None),
+    "low_attendance_threshold": (int, 1, 100),
+    "session_timeout_minutes": (int, 5, 24 * 60),
+    "max_login_attempts": (int, 3, 20),
+    "lockout_minutes": (int, 1, 240),
+    "auto_backup": (bool, None, None),
+    "backup_retention": (int, 1, 100),
+}
+
+
+class SettingsService(BaseService):
+    _TTL = 10.0
+
+    def __init__(self, ctx) -> None:
+        super().__init__(ctx)
+        self._cache: dict[str, Any] = {}
+        self._loaded_at = 0.0
+        self._lock = threading.Lock()
+
+    # ---- internal (trusted) access ------------------------------------
+    def value(self, key: str) -> Any:
+        with self._lock:
+            if time.monotonic() - self._loaded_at > self._TTL:
+                with self.db.session() as s:
+                    self._cache = {row.key: json.loads(row.value) for row in s.scalars(select(Setting))}
+                self._loaded_at = time.monotonic()
+            return self._cache.get(key, DEFAULT_SETTINGS.get(key))
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._loaded_at = 0.0
+
+    # ---- public API -----------------------------------------------------
+    def get_all(self) -> dict[str, Any]:
+        self.principal()  # any authenticated user may read
+        return {k: self.value(k) for k in _SCHEMA}
+
+    def update(self, changes: dict[str, Any]) -> dict[str, Any]:
+        p = self.authorize(P.MANAGE_SETTINGS)
+        normalised = {k: self._coerce(k, v) for k, v in changes.items()}
+        with self.db.session() as s:
+            for key, value in normalised.items():
+                row = s.get(Setting, key)
+                if row is None:
+                    s.add(Setting(key=key, value=json.dumps(value)))
+                else:
+                    row.value = json.dumps(value)
+            self.audit(s, "settings.updated", principal=p, entity_type="settings",
+                       details={"keys": sorted(normalised)})
+        self.invalidate()
+        return self.get_all()
+
+    @staticmethod
+    def _coerce(key: str, value: Any) -> Any:
+        if key not in _SCHEMA:
+            raise ValidationError(f"Unknown setting: {key}")
+        typ, lo, hi = _SCHEMA[key]
+        try:
+            if typ is bool:
+                value = bool(value)
+            elif typ is int:
+                value = int(value)
+            else:
+                value = str(value or "").strip()[:160]
+        except (TypeError, ValueError):
+            raise ValidationError(f"Invalid value for {key}.", field=key) from None
+        if typ is int and ((lo is not None and value < lo) or (hi is not None and value > hi)):
+            raise ValidationError(f"{key.replace('_', ' ').capitalize()} must be between {lo} and {hi}.", field=key)
+        if key == "attendance_timing" and value not in ("start", "end"):
+            raise ValidationError("Attendance timing must be 'start' or 'end'.", field=key)
+        return value

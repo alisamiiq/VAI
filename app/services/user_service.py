@@ -1,0 +1,209 @@
+"""Account management (requires ``manage_users``)."""
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import func, or_, select, update
+
+from app.core import security
+from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
+from app.core.permissions import ADMIN_ROLE, P
+from app.models import Role, User, UserSession, role_permissions, Permission
+from app.services.auth_service import normalise_username, validate_name
+from app.services.base import BaseService, clean
+
+
+def _user_dict(u: User, primary_id: int | None = None) -> dict:
+    return {
+        "id": u.id, "name": u.name, "username": u.username, "role_id": u.role_id, "role": u.role.name,
+        "is_active": u.is_active, "status": "Active" if u.is_active else "Disabled",
+        "is_primary": u.id == primary_id,
+        "last_login_at": u.last_login_at, "created_at": u.created_at,
+        "locked": bool(u.locked_until and u.locked_until > datetime.now()),
+    }
+
+
+class UserService(BaseService):
+    @staticmethod
+    def _primary_admin_id(s) -> int | None:
+        """The very first Administrator created during initial setup (root owner)."""
+        return s.scalar(
+            select(User.id).join(Role).where(Role.name == ADMIN_ROLE).order_by(User.id.asc()).limit(1)
+        )
+
+    def _guard_primary(self, s, target_id: int, actor_id: int, *, allow_self_edit: bool = False) -> None:
+        primary_id = self._primary_admin_id(s)
+        if primary_id is not None and target_id == primary_id:
+            if not (allow_self_edit and actor_id == primary_id):
+                raise PermissionDeniedError("primary_administrator_protected")
+
+    def list_users(self, search: str = "", role_id: int | None = None, status: str | None = None) -> list[dict]:
+        self.authorize(P.MANAGE_USERS)
+        with self.db.session() as s:
+            primary_id = self._primary_admin_id(s)
+            q = select(User).order_by(User.id.asc())
+            if search := clean(search):
+                like = f"%{search}%"
+                q = q.where(or_(User.name.ilike(like), User.username.ilike(like)))
+            if role_id:
+                q = q.where(User.role_id == role_id)
+            if status == "active":
+                q = q.where(User.is_active.is_(True))
+            elif status == "disabled":
+                q = q.where(User.is_active.is_(False))
+            return [_user_dict(u, primary_id) for u in s.scalars(q).unique()]
+
+    def list_instructors(self) -> list[dict]:
+        """Accounts that can teach (used to assign subjects/lectures)."""
+        self.authorize_any(P.MANAGE_SUBJECTS, P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES, P.MANAGE_USERS)
+        with self.db.session() as s:
+            q = (select(User).join(Role).join(role_permissions).join(Permission)
+                 .where(User.is_active.is_(True), Permission.code == P.VIEW_ASSIGNED_SUBJECTS)
+                 .order_by(User.name))
+            return [{"id": u.id, "name": u.name, "username": u.username, "role": u.role.name}
+                    for u in s.scalars(q).unique()]
+
+    def username_available(self, username: str, exclude_id: int | None = None) -> bool:
+        self.authorize(P.MANAGE_USERS)
+        uname = normalise_username(username)
+        with self.db.session() as s:
+            q = select(User.id).where(User.username == uname)
+            if exclude_id:
+                q = q.where(User.id != exclude_id)
+            return s.scalar(q) is None
+
+    def create_user(self, name: str, username: str, password: str, role_id: int) -> dict:
+        p = self.authorize(P.MANAGE_USERS)
+        name = validate_name(name)
+        uname = normalise_username(username)
+        security.validate_password_strength(password)
+        with self.db.session() as s:
+            role = self._role(s, role_id)
+            if s.scalar(select(User.id).where(User.username == uname)) is not None:
+                raise ConflictError(f"The username \"{uname}\" is already taken.", field="username")
+            user = User(name=name, username=uname, password_hash=security.hash_password(password), role_id=role.id)
+            s.add(user)
+            s.flush()
+            s.refresh(user)
+            self.audit(s, "user.created", principal=p, entity_type="user", entity_id=user.id,
+                       details={"username": uname, "role": role.name})
+            return _user_dict(user)
+
+    def update_user(self, user_id: int, name: str, username: str, role_id: int,
+                    new_password: str | None = None) -> dict:
+        p = self.authorize(P.MANAGE_USERS)
+        name = validate_name(name)
+        uname = normalise_username(username)
+        if new_password:
+            security.validate_password_strength(new_password)
+        with self.db.session() as s:
+            self._guard_primary(s, user_id, p.user_id, allow_self_edit=True)
+            user = self._user(s, user_id)
+            role = self._role(s, role_id)
+            if s.scalar(select(User.id).where(User.username == uname, User.id != user_id)) is not None:
+                raise ConflictError(f"The username \"{uname}\" is already taken.", field="username")
+            changes = {}
+            if user.role_id != role.id:
+                if user.id == p.user_id:
+                    raise ValidationError("You cannot change your own role.", field="role_id")
+                self._ensure_admin_remains(s, excluding=user.id)
+                changes["role"] = [user.role.name, role.name]
+            if user.username != uname:
+                changes["username"] = [user.username, uname]
+            if user.name != name:
+                changes["name"] = True
+            user.name, user.username, user.role_id = name, uname, role.id
+            if new_password:
+                user.password_hash = security.hash_password(new_password)
+                user.password_changed_at = datetime.now()
+                user.failed_attempts = 0
+                user.locked_until = None
+                if user.id != p.user_id:
+                    self._revoke_sessions(s, user.id)
+                changes["password_reset"] = True
+            s.flush()
+            s.refresh(user)
+            self.audit(s, "user.edited", principal=p, entity_type="user", entity_id=user.id, details=changes)
+        self.ctx.auth.invalidate_cache()
+        return self._get(user_id)
+
+    def set_password(self, user_id: int, password: str, confirm: str) -> None:
+        p = self.authorize(P.MANAGE_USERS)
+        if password != confirm:
+            raise ValidationError("Passwords do not match.", field="confirm")
+        security.validate_password_strength(password)
+        with self.db.session() as s:
+            self._guard_primary(s, user_id, p.user_id, allow_self_edit=True)
+            user = self._user(s, user_id)
+            user.password_hash = security.hash_password(password)
+            user.password_changed_at = datetime.now()
+            user.failed_attempts = 0
+            user.locked_until = None
+            if user.id != p.user_id:
+                self._revoke_sessions(s, user.id)
+            self.audit(s, "user.password_changed", principal=p, entity_type="user", entity_id=user.id)
+
+    def set_active(self, user_id: int, active: bool) -> dict:
+        p = self.authorize(P.MANAGE_USERS)
+        with self.db.session() as s:
+            self._guard_primary(s, user_id, p.user_id, allow_self_edit=False)
+            user = self._user(s, user_id)
+            if not active:
+                if user.id == p.user_id:
+                    raise ValidationError("You cannot disable your own account.")
+                self._ensure_admin_remains(s, excluding=user.id)
+                self._revoke_sessions(s, user.id)
+            else:
+                user.failed_attempts = 0
+                user.locked_until = None
+            user.is_active = active
+            self.audit(s, "user.enabled" if active else "user.disabled", principal=p, entity_type="user",
+                       entity_id=user.id, details={"username": user.username})
+        self.ctx.auth.invalidate_cache()
+        return self._get(user_id)
+
+    def delete_user(self, user_id: int) -> None:
+        p = self.authorize(P.MANAGE_USERS)
+        with self.db.session() as s:
+            self._guard_primary(s, user_id, p.user_id, allow_self_edit=False)
+            user = self._user(s, user_id)
+            if user.id == p.user_id:
+                raise ValidationError("You cannot delete your own account.")
+            self._ensure_admin_remains(s, excluding=user.id)
+            uname = user.username
+            s.delete(user)
+            self.audit(s, "user.deleted", principal=p, entity_type="user", entity_id=user_id,
+                       details={"username": uname})
+        self.ctx.auth.invalidate_cache()
+
+    # ---- helpers ---------------------------------------------------------
+    def _get(self, user_id: int) -> dict:
+        with self.db.session() as s:
+            return _user_dict(self._user(s, user_id), self._primary_admin_id(s))
+
+    @staticmethod
+    def _user(s, user_id: int) -> User:
+        user = s.get(User, user_id)
+        if user is None:
+            raise NotFoundError("Account not found.")
+        return user
+
+    @staticmethod
+    def _role(s, role_id: int) -> Role:
+        role = s.get(Role, role_id) if role_id else None
+        if role is None:
+            raise ValidationError("Select a role.", field="role_id")
+        return role
+
+    @staticmethod
+    def _revoke_sessions(s, user_id: int) -> None:
+        s.execute(update(UserSession).where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None))
+                  .values(revoked_at=datetime.now()))
+
+    @staticmethod
+    def _ensure_admin_remains(s, *, excluding: int) -> None:
+        """At least one other active account must keep ``manage_users``."""
+        q = (select(func.count(func.distinct(User.id))).join(Role).join(role_permissions).join(Permission)
+             .where(Permission.code == P.MANAGE_USERS, User.is_active.is_(True), User.id != excluding))
+        if not s.scalar(q):
+            raise ValidationError("At least one active account must be able to manage users.")

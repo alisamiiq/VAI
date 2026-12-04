@@ -1,0 +1,4 @@
+SQLAlchemy>=2.0.30
+openpyxl>=3.1.2
+argon2-cffi>=23.1.0
+psycopg[binary]>=3.1.18

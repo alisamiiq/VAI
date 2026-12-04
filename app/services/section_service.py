@@ -1,0 +1,115 @@
+"""Departments and sections."""
+from __future__ import annotations
+
+from sqlalchemy import func, select, update
+
+from app.core.exceptions import ConflictError, NotFoundError
+from app.core.permissions import P
+from app.models import Department, Lecture, Section, Student, Subject
+from app.services import scope
+from app.services.base import BaseService, clean
+from app.utils import validators as v
+
+
+def section_label(sec: Section) -> str:
+    return f"{sec.name} — {sec.department.name}" if sec.department else sec.name
+
+
+class SectionService(BaseService):
+    VIEW = (P.MANAGE_SECTIONS, P.VIEW_DEPARTMENT_DATA, P.MANAGE_STUDENTS, P.VIEW_STUDENTS, P.MANAGE_SUBJECTS,
+            P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES, P.VIEW_ASSIGNED_SUBJECTS, P.RECORD_ATTENDANCE,
+            P.VIEW_ATTENDANCE, P.VIEW_REPORTS)
+
+    # ---- departments ----------------------------------------------------
+    def list_departments(self) -> list[dict]:
+        self.authorize_any(*self.VIEW)
+        with self.db.session() as s:
+            return [{"id": d.id, "name": d.name, "code": d.code}
+                    for d in s.scalars(select(Department).order_by(Department.name))]
+
+    @staticmethod
+    def resolve_department(s, name: str | None) -> Department | None:
+        """Find a department by name (case-insensitive) or create it."""
+        name = clean(name)
+        if not name:
+            return None
+        dept = s.scalar(select(Department).where(func.lower(Department.name) == name.lower()))
+        if dept is None:
+            dept = Department(name=name[:120])
+            s.add(dept)
+            s.flush()
+        return dept
+
+    # ---- sections ---------------------------------------------------------
+    def list_sections(self, search: str = "", department_id: int | None = None) -> list[dict]:
+        p = self.authorize_any(*self.VIEW)
+        with self.db.session() as s:
+            q = select(Section).join(Department).order_by(Department.name, Section.name)
+            allowed = scope.section_ids(s, p)
+            if allowed is not None:
+                q = q.where(Section.id.in_(allowed or {-1}))
+            if search := clean(search):
+                q = q.where(Section.name.ilike(f"%{search}%") | Department.name.ilike(f"%{search}%"))
+            if department_id:
+                q = q.where(Section.department_id == department_id)
+            counts = dict(s.execute(select(Student.section_id, func.count(Student.id))
+                                    .group_by(Student.section_id)).all())
+            return [{
+                "id": sec.id, "name": sec.name, "label": section_label(sec),
+                "department_id": sec.department_id, "department": sec.department.name,
+                "students": counts.get(sec.id, 0),
+                "subject_ids": [x.id for x in sec.subjects],
+                "subjects": ", ".join(sorted(x.code for x in sec.subjects)) or "—",
+            } for sec in s.scalars(q).unique()]
+
+    def save_section(self, section_id: int | None, name: str, department: str, subject_ids: list[int]) -> int:
+        p = self.authorize(P.MANAGE_SECTIONS)
+        name = v.required(name, "Section name", "name", 64)
+        dept_name = v.required(department, "Department", "department", 120)
+        with self.db.session() as s:
+            dept = self.resolve_department(s, dept_name)
+            dup = select(Section.id).where(Section.department_id == dept.id, func.lower(Section.name) == name.lower())
+            if section_id:
+                dup = dup.where(Section.id != section_id)
+            if s.scalar(dup) is not None:
+                raise ConflictError("This section already exists in the department.", field="name")
+            if section_id:
+                sec = s.get(Section, section_id)
+                if sec is None:
+                    raise NotFoundError("Section not found.")
+            else:
+                sec = Section()
+                s.add(sec)
+            sec.name, sec.department_id = name, dept.id
+            sec.subjects = list(s.scalars(select(Subject).where(Subject.id.in_(subject_ids or []))))
+            s.flush()
+            # Students follow their section's department.
+            s.execute(update(Student).where(Student.section_id == sec.id).values(department_id=dept.id))
+            self.audit(s, "section.edited" if section_id else "section.created", principal=p,
+                       entity_type="section", entity_id=sec.id, details={"name": name, "department": dept.name})
+            return sec.id
+
+    def assign_students(self, section_id: int, student_ids: list[int]) -> int:
+        p = self.authorize_any(P.MANAGE_SECTIONS, P.MANAGE_STUDENTS)
+        with self.db.session() as s:
+            sec = s.get(Section, section_id)
+            if sec is None:
+                raise NotFoundError("Section not found.")
+            result = s.execute(update(Student).where(Student.id.in_(student_ids or [-1]))
+                               .values(section_id=sec.id, department_id=sec.department_id))
+            self.audit(s, "section.students_assigned", principal=p, entity_type="section", entity_id=sec.id,
+                       details={"count": result.rowcount})
+            return result.rowcount
+
+    def delete_section(self, section_id: int) -> None:
+        p = self.authorize(P.MANAGE_SECTIONS)
+        with self.db.session() as s:
+            sec = s.get(Section, section_id)
+            if sec is None:
+                raise NotFoundError("Section not found.")
+            if s.scalar(select(func.count(Lecture.id)).where(Lecture.section_id == section_id)):
+                raise ConflictError("This section has lectures. Delete its lectures first.")
+            name = section_label(sec)
+            s.delete(sec)
+            self.audit(s, "section.deleted", principal=p, entity_type="section", entity_id=section_id,
+                       details={"name": name})

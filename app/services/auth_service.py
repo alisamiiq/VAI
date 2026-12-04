@@ -1,0 +1,274 @@
+"""Authentication, first-run administrator setup and session management."""
+from __future__ import annotations
+
+import re
+import threading
+import time
+from datetime import datetime, timedelta
+
+from sqlalchemy import func, select, update
+
+from app.core import security
+from app.core.exceptions import AuthenticationError, ConflictError, SessionExpiredError, ValidationError
+from app.core.permissions import ADMIN_ROLE, P, Principal
+from app.models import Role, User, UserSession
+from app.services.base import BaseService, clean
+
+USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
+
+
+def normalise_username(username: str) -> str:
+    u = clean(username).lower()
+    if not USERNAME_RE.match(u):
+        raise ValidationError("Username must be 3-32 characters: letters, numbers, dot, dash or underscore.",
+                              field="username")
+    return u
+
+
+def validate_name(name: str) -> str:
+    n = clean(name)
+    if len(n) < 2:
+        raise ValidationError("Name is required.", field="name")
+    return n[:120]
+
+
+class AuthService(BaseService):
+    _PRINCIPAL_TTL = 10.0          # seconds a validated principal is cached in memory
+    _TOUCH_INTERVAL = 60           # seconds between last_seen writes
+
+    def __init__(self, ctx) -> None:
+        super().__init__(ctx)
+        self._cache: dict[str, tuple[float, Principal]] = {}
+        self._lock = threading.Lock()
+        self._throttle: dict[str, list[float]] = {}   # per-username failure timestamps (in-process)
+
+    # ---- first run ------------------------------------------------------
+    def has_administrator(self) -> bool:
+        with self.db.session() as s:
+            q = (select(func.count(User.id)).join(Role)
+                 .where(Role.name == ADMIN_ROLE))
+            return (s.scalar(q) or 0) > 0
+
+    def create_initial_administrator(self, name: str, username: str, password: str, confirm: str) -> None:
+        name = validate_name(name)
+        username = normalise_username(username)
+        if password != confirm:
+            raise ValidationError("Passwords do not match.", field="confirm")
+        security.validate_password_strength(password)
+        with self.db.session() as s:
+            # Re-checked inside the transaction: the setup screen cannot be replayed.
+            admin_role = s.scalar(select(Role).where(Role.name == ADMIN_ROLE))
+            if admin_role is None:
+                raise ConflictError("Administrator role is missing; database not initialised.")
+            exists = s.scalar(select(func.count(User.id)).where(User.role_id == admin_role.id))
+            if exists:
+                raise ConflictError("An administrator already exists. Please sign in.")
+            user = User(name=name, username=username, password_hash=security.hash_password(password),
+                        role_id=admin_role.id)
+            s.add(user)
+            s.flush()
+            self.audit(s, "user.created", actor=username, entity_type="user", entity_id=user.id,
+                       details={"role": ADMIN_ROLE, "initial_setup": True})
+
+    # ---- login / logout ---------------------------------------------------
+    def login(self, username: str, password: str, *, client: str = "desktop") -> Principal:
+        uname = clean(username).lower()
+        if not uname or not password:
+            raise AuthenticationError("Enter your username and password.")
+        self._apply_throttle(uname)
+        max_attempts = int(self.ctx.settings.value("max_login_attempts"))
+        lockout = int(self.ctx.settings.value("lockout_minutes"))
+        now = datetime.now()
+
+        error: AuthenticationError | None = None
+        with self.db.session() as s:
+            # Rejections are captured (not raised) inside the transaction so that
+            # failure counters and audit entries are committed.
+            try:
+                principal, token = self._attempt_login(s, uname, password, client, now, max_attempts, lockout)
+            except AuthenticationError as exc:
+                error = exc
+        if error is not None:
+            raise error
+
+        self._throttle.pop(uname, None)
+        self.ctx.tokens.set(token)
+        with self._lock:
+            self._cache[security.token_digest(token)] = (time.monotonic(), principal)
+        return principal
+
+    def _attempt_login(self, s, uname: str, password: str, client: str, now: datetime, max_attempts: int,
+                       lockout: int) -> tuple[Principal, str]:
+        user = s.scalar(select(User).where(User.username == uname))
+        if user is None:
+            security.burn_verification_time(password)
+            self._record_failure(uname)
+            self.audit(s, "auth.login_failed", actor=uname[:64], result="failure",
+                       details={"reason": "invalid_credentials"})
+            raise AuthenticationError("Invalid username or password.")
+
+        if user.locked_until and user.locked_until > now:
+            mins = max(1, int((user.locked_until - now).total_seconds() // 60) + 1)
+            self.audit(s, "auth.login_failed", actor=uname, entity_type="user", entity_id=user.id,
+                       result="failure", details={"reason": "locked"})
+            raise AuthenticationError(f"Too many failed attempts. Try again in {mins} minute(s).")
+
+        if not security.verify_password(user.password_hash, password):
+            user.failed_attempts += 1
+            reason = "invalid_credentials"
+            if user.failed_attempts >= max_attempts:
+                user.locked_until = now + timedelta(minutes=lockout * (2 ** min(3, user.failed_attempts // max_attempts - 1)))
+                reason = "locked"
+            self._record_failure(uname)
+            self.audit(s, "auth.login_failed", actor=uname, entity_type="user", entity_id=user.id,
+                       result="failure", details={"reason": reason})
+            raise AuthenticationError("Invalid username or password.")
+
+        if not user.is_active:
+            self.audit(s, "auth.login_failed", actor=uname, entity_type="user", entity_id=user.id,
+                       result="failure", details={"reason": "disabled"})
+            raise AuthenticationError("This account is disabled. Contact your administrator.")
+
+        if security.needs_rehash(user.password_hash):
+            user.password_hash = security.hash_password(password)
+        user.failed_attempts = 0
+        user.locked_until = None
+        user.last_login_at = now
+
+        token = security.new_session_token()
+        timeout = int(self.ctx.settings.value("session_timeout_minutes"))
+        session = UserSession(user_id=user.id, token_hash=security.token_digest(token), client=client[:120],
+                              created_at=now, last_seen_at=now, expires_at=now + timedelta(hours=12))
+        s.add(session)
+        s.flush()
+        self.audit(s, "auth.login", actor=uname, entity_type="user", entity_id=user.id,
+                   details={"client": client, "idle_timeout_min": timeout})
+        return self._principal_from(user, session.id), token
+
+    def issue_token_login(self, username: str, password: str, *, client: str) -> tuple[str, Principal]:
+        """Login variant for the HTTP API: returns the raw token to the caller."""
+        principal = self.login(username, password, client=client)
+        return self.ctx.tokens.get() or "", principal
+
+    def logout(self) -> None:
+        token = self.ctx.tokens.get()
+        if not token:
+            return
+        digest = security.token_digest(token)
+        with self.db.session() as s:
+            sess = s.scalar(select(UserSession).where(UserSession.token_hash == digest))
+            if sess and sess.revoked_at is None:
+                sess.revoked_at = datetime.now()
+                self.audit(s, "auth.logout", actor=sess.user.username, entity_type="user", entity_id=sess.user_id)
+        with self._lock:
+            self._cache.pop(digest, None)
+        self.ctx.tokens.set(None)
+
+    # ---- session validation ------------------------------------------------
+    def current_principal(self) -> Principal:
+        token = self.ctx.tokens.get()
+        if not token:
+            raise SessionExpiredError("Please sign in.")
+        digest = security.token_digest(token)
+        with self._lock:
+            cached = self._cache.get(digest)
+            if cached and time.monotonic() - cached[0] < self._PRINCIPAL_TTL:
+                return cached[1]
+
+        now = datetime.now()
+        timeout = timedelta(minutes=int(self.ctx.settings.value("session_timeout_minutes")))
+        with self.db.session() as s:
+            sess = s.scalar(select(UserSession).where(UserSession.token_hash == digest))
+            invalid = (sess is None or sess.revoked_at is not None or sess.expires_at <= now
+                       or not sess.user.is_active or now - sess.last_seen_at > timeout)
+            if invalid:
+                if sess is not None and sess.revoked_at is None:
+                    sess.revoked_at = now
+                    self.audit(s, "auth.session_expired", actor=sess.user.username, entity_type="user",
+                               entity_id=sess.user_id)
+                principal = None
+            else:
+                if (now - sess.last_seen_at).total_seconds() > self._TOUCH_INTERVAL:
+                    sess.last_seen_at = now
+                principal = self._principal_from(sess.user, sess.id)
+        if principal is None:
+            with self._lock:
+                self._cache.pop(digest, None)
+            self.ctx.tokens.set(None)
+            raise SessionExpiredError("Your session has expired. Please sign in again.")
+        with self._lock:
+            self._cache[digest] = (time.monotonic(), principal)
+        return principal
+
+    def touch(self) -> None:
+        """Mark user activity (keeps the idle timer alive)."""
+        token = self.ctx.tokens.get()
+        if not token:
+            return
+        with self.db.session() as s:
+            sess = s.scalar(select(UserSession).where(UserSession.token_hash == security.token_digest(token)))
+            if sess and sess.revoked_at is None:
+                sess.last_seen_at = datetime.now()
+
+    def invalidate_cache(self) -> None:
+        with self._lock:
+            self._cache.clear()
+
+    def change_own_password(self, current: str, new: str, confirm: str) -> None:
+        p = self.principal()
+        if new != confirm:
+            raise ValidationError("Passwords do not match.", field="confirm")
+        security.validate_password_strength(new)
+        with self.db.session() as s:
+            user = s.get(User, p.user_id)
+            if user is None or not security.verify_password(user.password_hash, current):
+                raise ValidationError("Current password is incorrect.", field="current")
+            now = datetime.now()
+            user.password_hash = security.hash_password(new)
+            user.password_changed_at = now
+            # Revoke all other sessions of this user across other devices/tabs.
+            q = update(UserSession).where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+            if p.session_id is not None:
+                q = q.where(UserSession.id != p.session_id)
+            s.execute(q.values(revoked_at=now))
+            self.audit(s, "user.password_changed", principal=p, entity_type="user", entity_id=user.id,
+                       details={"self_service": True})
+        self.invalidate_cache()
+
+    # ---- helpers ------------------------------------------------------------
+    @staticmethod
+    def _principal_from(user: User, session_id: int | None) -> Principal:
+        return Principal(user_id=user.id, username=user.username, name=user.name, role=user.role.name,
+                         permissions=user.role.permission_codes, session_id=session_id)
+
+    def _record_failure(self, uname: str) -> None:
+        now_m = time.monotonic()
+        with self._lock:
+            if len(self._throttle) >= 1024 and uname not in self._throttle:
+                # Evict stale entries before accepting new keys (prevents memory exhaustion).
+                self._throttle = {
+                    k: [t for t in ts if now_m - t < 300]
+                    for k, ts in self._throttle.items()
+                    if any(now_m - t < 300 for t in ts)
+                }
+                if len(self._throttle) >= 1024:
+                    self._throttle.pop(next(iter(self._throttle)))
+            self._throttle.setdefault(uname, []).append(now_m)
+
+    def _apply_throttle(self, uname: str) -> None:
+        """Progressive in-process delay against rapid guessing (also for unknown users)."""
+        now_m = time.monotonic()
+        with self._lock:
+            window = [t for t in self._throttle.get(uname, []) if now_m - t < 300]
+            if window:
+                self._throttle[uname] = window
+            else:
+                self._throttle.pop(uname, None)
+            count = len(window)
+        if count >= 15:
+            raise AuthenticationError("Too many attempts. Please wait a few minutes.")
+        if count >= 3:
+            time.sleep(min(4.0, 0.5 * (count - 2)))
+
+
+__all__ = ["AuthService", "normalise_username", "validate_name", "P"]

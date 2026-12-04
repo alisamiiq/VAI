@@ -1,0 +1,1900 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>VAI — Verified Attendance Intelligence</title>
+<style>
+  :root {
+    --bg-base: #070a10;
+    --bg-mid: #0c111c;
+    --glass: rgba(20, 27, 42, 0.64);
+    --glass-strong: rgba(16, 22, 35, 0.84);
+    --glass-hover: rgba(30, 41, 62, 0.78);
+    --glass-input: rgba(10, 14, 24, 0.72);
+    --border: rgba(226, 232, 240, 0.11);
+    --border-strong: rgba(226, 232, 240, 0.22);
+    --specular: rgba(255, 255, 255, 0.16);
+    --text: #f1f5f9;
+    --text-2: #cbd5e1;
+    --muted: #7c8ba1;
+    --cyan: #38bdf8;
+    --violet: #a78bfa;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --danger: #f87171;
+    --shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    --grid: rgba(148, 163, 184, 0.055);
+  }
+  [data-theme="light"] {
+    --bg-base: #eaf0f8;
+    --bg-mid: #e2eaf4;
+    --glass: rgba(255, 255, 255, 0.68);
+    --glass-strong: rgba(255, 255, 255, 0.88);
+    --glass-hover: rgba(255, 255, 255, 0.88);
+    --glass-input: rgba(255, 255, 255, 0.82);
+    --border: rgba(15, 23, 42, 0.09);
+    --border-strong: rgba(15, 23, 42, 0.18);
+    --specular: rgba(255, 255, 255, 0.85);
+    --text: #0f172a;
+    --text-2: #334155;
+    --muted: #64748b;
+    --cyan: #0284c7;
+    --violet: #7c3aed;
+    --emerald: #059669;
+    --amber: #d97706;
+    --danger: #dc2626;
+    --shadow: 0 18px 44px rgba(15, 23, 42, 0.09);
+    --grid: rgba(15, 23, 42, 0.045);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--text); background: var(--bg-base); overflow: hidden; transition: background 0.45s ease, color 0.35s ease; }
+
+  /* Dynamic Background */
+  #bg-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+  .aurora { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
+    background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 56px 56px; }
+  .orb { position: absolute; border-radius: 50%; filter: blur(90px); opacity: 0.34; will-change: transform; animation: drift 22s ease-in-out infinite alternate; }
+  .orb-1 { width: 520px; height: 520px; background: var(--cyan); top: -120px; left: -80px; }
+  .orb-2 { width: 560px; height: 560px; background: var(--violet); top: 10%; right: -140px; animation-duration: 28s; animation-delay: -6s; }
+  .orb-3 { width: 420px; height: 420px; background: var(--emerald); bottom: -140px; left: 38%; opacity: 0.18; animation-duration: 32s; animation-delay: -12s; }
+  @keyframes drift { 0% { transform: translate(0, 0) scale(1); } 100% { transform: translate(65px, 45px) scale(1.12); } }
+
+  /* Glass Surface */
+  .glass {
+    background: var(--glass);
+    backdrop-filter: blur(22px) saturate(150%);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow), inset 0 1px 0 var(--specular);
+    border-radius: 18px;
+    transition: background 0.3s ease, border-color 0.25s ease, transform 0.25s cubic-bezier(.22,1,.36,1), box-shadow 0.25s ease;
+  }
+  .glass-hover:hover { background: var(--glass-hover); border-color: rgba(56,189,248,0.36); transform: translateY(-2px); }
+
+  /* Splash Screen */
+  #splash { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    background: var(--bg-base); transition: opacity 0.5s ease, transform 0.5s ease, visibility 0.5s; }
+  #splash.hide { opacity: 0; transform: scale(1.04); visibility: hidden; pointer-events: none; }
+  #splash .splash-logo { opacity: 0; transform: translateY(14px) scale(0.95); animation: splashIn 0.65s cubic-bezier(.22,1,.36,1) 0.1s forwards; }
+  #splash .splash-sub { opacity: 0; letter-spacing: 3.6px; font-size: 12px; color: var(--text-2); text-transform: uppercase; animation: splashIn 0.6s ease 0.4s forwards; }
+  @keyframes splashIn { to { opacity: 1; transform: none; } }
+
+  /* Auth Screen */
+  #auth-screen { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center; padding: 24px; }
+  #auth-screen.active { display: flex; animation: pageIn 0.38s cubic-bezier(.22,1,.36,1); }
+  .auth-card { width: 100%; max-width: 430px; padding: 36px 34px; }
+  .auth-card.shake { animation: shake 0.36s ease; }
+  @keyframes shake { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-9px)} 45%{transform:translateX(9px)} 70%{transform:translateX(-5px)} }
+
+  /* Main App Shell */
+  #app-shell { position: relative; z-index: 10; display: none; height: 100vh; padding: 16px; gap: 16px; }
+  #app-shell.active { display: flex; animation: pageIn 0.35s cubic-bezier(.22,1,.36,1); }
+
+  /* Sidebar */
+  .sidebar { width: 244px; flex-shrink: 0; display: flex; flex-direction: column; padding: 20px 14px 16px; }
+  .brand-box { padding: 4px 8px 18px; }
+  .brand-sub { font-size: 10px; letter-spacing: 2px; color: var(--muted); text-transform: uppercase; margin-top: 4px; }
+  .nav-list { position: relative; display: flex; flex-direction: column; gap: 4px; flex: 1; overflow-y: auto; }
+  .nav-indicator {
+    position: absolute; left: 0; right: 0; height: 42px; border-radius: 12px;
+    background: linear-gradient(90deg, rgba(56,189,248,0.18), rgba(167,139,250,0.10));
+    border: 1px solid rgba(56,189,248,0.38);
+    box-shadow: 0 0 22px rgba(56,189,248,0.16);
+    transition: transform 0.28s cubic-bezier(.22,1,.36,1), opacity 0.2s;
+    pointer-events: none; opacity: 0;
+  }
+  .nav-indicator::before { content: ""; position: absolute; left: 3px; top: 9px; bottom: 9px; width: 3.5px; border-radius: 3px; background: var(--cyan); }
+  .nav-item {
+    position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 14px;
+    border-radius: 12px; border: none; background: transparent; color: var(--text-2); font-size: 13.5px; font-weight: 500;
+    cursor: pointer; text-align: left; transition: color 0.2s, background 0.2s;
+  }
+  .nav-item:hover { color: var(--text); background: rgba(148,163,184,0.08); }
+  .nav-item.active { color: var(--text); font-weight: 700; }
+  .nav-item.active svg { color: var(--cyan); }
+  .nav-item.hidden { display: none; }
+
+  .sidebar-footer { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .user-pill { padding: 12px; border-radius: 14px; background: rgba(148,163,184,0.06); border: 1px solid var(--border); }
+  .user-pill .u-name { font-weight: 700; font-size: 13px; }
+  .user-pill .u-role { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  /* Content Stage */
+  .main-stage { flex: 1; min-width: 0; position: relative; overflow-y: auto; overflow-x: hidden; padding: 4px 6px 24px; }
+  .page { display: none; flex-direction: column; gap: 18px; }
+  .page.active { display: flex; animation: pageIn 0.32s cubic-bezier(.22,1,.36,1); }
+  .page.leaving { display: flex; position: absolute; inset: 0; pointer-events: none; animation: pageOut 0.2s ease forwards; }
+  @keyframes pageIn { from { opacity: 0; transform: translateY(14px) scale(0.985); filter: blur(4px); } to { opacity: 1; transform: none; filter: blur(0); } }
+  @keyframes pageOut { to { opacity: 0; transform: scale(0.97); filter: blur(6px); } }
+
+  /* Typography & Layout */
+  .page-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .page-title { font-size: 25px; font-weight: 700; letter-spacing: -0.4px; }
+  .page-sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .section-title { font-size: 15px; font-weight: 700; }
+  .muted { color: var(--muted); font-size: 12.5px; }
+
+  /* Controls */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 9px 16px; border-radius: 11px; border: 1px solid var(--border);
+    background: var(--glass); color: var(--text); font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: all 0.2s cubic-bezier(.22,1,.36,1);
+  }
+  .btn:hover { background: var(--glass-hover); border-color: var(--border-strong); transform: translateY(-1px); }
+  .btn:active { transform: scale(0.97); }
+  .btn-primary { background: linear-gradient(135deg, var(--cyan), var(--violet)); border: none; color: #fff; box-shadow: 0 8px 22px rgba(56,189,248,0.24); }
+  .btn-primary:hover { filter: brightness(1.08); background: linear-gradient(135deg, var(--cyan), var(--violet)); }
+  .btn-emerald { background: rgba(52,211,153,0.16); border-color: var(--emerald); color: var(--emerald); }
+  .btn-emerald:hover { background: var(--emerald); color: #052e1e; }
+  .btn-danger { background: rgba(248,113,113,0.14); border-color: var(--danger); color: var(--danger); }
+  .btn-danger:hover { background: var(--danger); color: #fff; }
+  .btn-ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+  .btn-ghost:hover { background: rgba(148,163,184,0.12); color: var(--text); border-color: var(--border); }
+  .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+
+  input, select, textarea {
+    width: 100%; padding: 10px 13px; border-radius: 11px; border: 1px solid var(--border);
+    background: var(--glass-input); color: var(--text); font-size: 13px; outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(56,189,248,0.16); }
+  label.field-lbl { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
+  .field { margin-bottom: 12px; }
+  .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px 14px; }
+  .toolbar input, .toolbar select { width: auto; flex: 1; min-width: 150px; }
+
+  /* KPI Grid & Charts */
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 14px; }
+  .kpi-card { padding: 18px 20px; position: relative; overflow: hidden; opacity: 0; transform: translateY(14px); animation: cardIn 0.45s cubic-bezier(.22,1,.36,1) forwards; }
+  @keyframes cardIn { to { opacity: 1; transform: none; } }
+  .kpi-label { font-size: 11px; font-weight: 700; letter-spacing: 0.8px; color: var(--muted); text-transform: uppercase; display: flex; justify-content: space-between; align-items: center; }
+  .kpi-val { font-size: 30px; font-weight: 700; margin-top: 8px; letter-spacing: -0.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+  .charts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .chart-card { padding: 18px 20px; }
+  .chart-wrap { height: 195px; margin-top: 10px; }
+  .split-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 1024px) { .charts-grid, .split-2 { grid-template-columns: 1fr; } }
+
+  /* Tables */
+  .table-card { padding: 10px 14px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; padding: 11px 12px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); border-bottom: 1px solid var(--border); }
+  td { padding: 11px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tbody tr { transition: background 0.18s; }
+  tbody tr:hover { background: rgba(56,189,248,0.08); }
+
+  /* Badges */
+  .badge { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 99px; font-size: 11px; font-weight: 700; text-transform: capitalize; border: 1px solid currentColor; }
+  .b-present, .b-active, .b-success { color: var(--emerald); background: rgba(52,211,153,0.14); }
+  .b-late, .b-suspended, .b-warning { color: var(--amber); background: rgba(251,191,36,0.14); }
+  .b-absent, .b-disabled, .b-failure, .b-error { color: var(--danger); background: rgba(248,113,113,0.14); }
+  .b-scheduled { color: var(--cyan); background: rgba(56,189,248,0.14); }
+  .b-closed { color: var(--muted); background: rgba(148,163,184,0.12); }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 6px; }
+  .tab-btn { padding: 8px 18px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--muted); font-weight: 600; cursor: pointer; transition: all 0.2s; }
+  .tab-btn.active { background: rgba(56,189,248,0.15); color: var(--cyan); border-color: rgba(56,189,248,0.38); }
+
+  /* VAI SCANNER */
+  .scanner-layout { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; align-items: stretch; }
+  @media (max-width: 1080px) { .scanner-layout { grid-template-columns: 1fr; } }
+  .scanner-stage { padding: 22px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; min-height: 460px; position: relative; }
+  .scanner-ring-wrap { position: relative; width: 250px; height: 250px; display: flex; align-items: center; justify-content: center; margin: 14px 0; }
+  .scanner-ring {
+    --sc: var(--cyan);
+    position: relative; width: 196px; height: 196px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(15,23,42,0.85), rgba(15,23,42,0.55));
+    border: 2px solid var(--sc);
+    box-shadow: 0 0 42px color-mix(in srgb, var(--sc) 40%, transparent), inset 0 0 28px color-mix(in srgb, var(--sc) 24%, transparent);
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+    transition: border-color 0.3s, box-shadow 0.3s;
+  }
+  .scanner-ring.state-ready { --sc: var(--cyan); }
+  .scanner-ring.state-scanning { --sc: var(--violet); }
+  .scanner-ring.state-success { --sc: var(--emerald); }
+  .scanner-ring.state-warning { --sc: var(--amber); }
+  .scanner-ring.state-error { --sc: var(--danger); }
+  .scanner-ring.state-idle { --sc: var(--muted); }
+  .radar-wave { position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid var(--sc, var(--cyan)); opacity: 0; pointer-events: none; animation: radar 2.4s cubic-bezier(.16,.8,.3,1) infinite; }
+  .radar-wave.w2 { animation-delay: 0.8s; }
+  .radar-wave.w3 { animation-delay: 1.6s; }
+  @keyframes radar { 0% { transform: scale(0.78); opacity: 0.65; } 100% { transform: scale(1.36); opacity: 0; } }
+  .scan-laser {
+    position: absolute; left: 8%; right: 8%; height: 3px; border-radius: 3px;
+    background: linear-gradient(90deg, transparent, #fff, transparent);
+    box-shadow: 0 0 18px 6px var(--sc);
+    animation: laser 2.1s ease-in-out infinite alternate;
+  }
+  .scanner-ring.state-scanning .scan-laser { animation-duration: 0.55s; }
+  .scanner-ring.state-idle .scan-laser { display: none; }
+  @keyframes laser { 0% { top: 18%; } 100% { top: 82%; } }
+
+  /* Modal */
+  .modal-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(4, 8, 16, 0.58); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; padding: 20px; }
+  .modal-backdrop.open { display: flex; animation: fadeIn 0.2s ease; }
+  .modal-box { width: 100%; max-width: 500px; max-height: 88vh; overflow-y: auto; padding: 24px; background: var(--glass-strong); animation: modalPop 0.26s cubic-bezier(.22,1,.36,1); }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes modalPop { from { opacity: 0; transform: scale(0.94) translateY(12px); } to { opacity: 1; transform: none; } }
+
+  /* Toast */
+  #toast-host { position: fixed; right: 24px; bottom: 24px; z-index: 90; display: flex; flex-direction: column; gap: 8px; }
+  .toast { padding: 11px 18px; border-radius: 12px; background: var(--glass-strong); backdrop-filter: blur(18px); border: 1px solid var(--cyan);
+    box-shadow: var(--shadow); font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 10px; animation: pageIn 0.25s ease; }
+  .empty-state { padding: 48px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .err-banner { background: rgba(248,113,113,0.14); border: 1px solid var(--danger); color: var(--danger); padding: 9px 12px; border-radius: 10px; font-size: 12.5px; margin-bottom: 12px; display: none; }
+  .err-banner.show { display: block; }
+  .check-list { max-height: 150px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .check-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; }
+  .check-row input { width: auto; }
+  /* RTL Arabic Support */
+  [dir="rtl"] th, [dir="rtl"] td, [dir="rtl"] .nav-item { text-align: right; }
+  [dir="rtl"] .nav-indicator::before { left: auto; right: 3px; }
+  [dir="rtl"] #toast-host { right: auto; left: 24px; }
+</style>
+</head>
+<body>
+  <div class="aurora">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+  <canvas id="bg-canvas"></canvas>
+
+  <!-- Splash Screen -->
+  <div id="splash">
+    <div class="splash-logo" id="splash-logo-slot"></div>
+    <div class="splash-sub">Verified Attendance Intelligence</div>
+    <div style="font-size:12px;color:var(--muted);margin-top:6px;letter-spacing:0.5px">برمجة : علي سامي مهنا الحسيني</div>
+  </div>
+
+  <!-- Auth Screen (First-Run Create Admin / Unified VAI Login) -->
+  <div id="auth-screen">
+    <button class="btn btn-sm" id="auth-lang-btn" onclick="toggleLang()" style="position:fixed;top:20px;right:24px;z-index:30">English</button>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:14px;width:100%;max-width:430px">
+      <div class="glass auth-card" id="auth-card"></div>
+      <div style="font-size:12px;color:var(--muted);text-align:center">برمجة : علي سامي مهنا الحسيني</div>
+    </div>
+  </div>
+
+  <!-- Main Workspace -->
+  <div id="app-shell">
+    <aside class="glass sidebar">
+      <div class="brand-box">
+        <div id="sidebar-logo-slot"></div>
+        <div class="brand-sub">Verified Attendance</div>
+      </div>
+      <nav class="nav-list" id="nav-list">
+        <div class="nav-indicator" id="nav-indicator"></div>
+      </nav>
+      <div class="sidebar-footer">
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-ghost btn-sm" id="theme-toggle-btn" style="flex:1;justify-content:flex-start"></button>
+          <button class="btn btn-ghost btn-sm" id="lang-toggle-btn" onclick="toggleLang()" title="Switch Language">EN</button>
+        </div>
+        <div class="user-pill">
+          <div class="u-name" id="u-name">—</div>
+          <div class="u-role" id="u-role">—</div>
+          <button class="btn btn-ghost btn-sm" id="logout-btn" style="margin-top:8px;width:100%;justify-content:flex-start">Sign Out</button>
+        </div>
+        <div style="font-size:11px;color:var(--muted);text-align:center;padding-top:2px">برمجة : علي سامي مهنا الحسيني</div>
+      </div>
+    </aside>
+
+    <main class="main-stage" id="main-stage">
+      <section class="page" id="page-dashboard"></section>
+      <section class="page" id="page-students"></section>
+      <section class="page" id="page-subjects"></section>
+      <section class="page" id="page-sections"></section>
+      <section class="page" id="page-lectures"></section>
+      <section class="page" id="page-attendance"></section>
+      <section class="page" id="page-reports"></section>
+      <section class="page" id="page-accounts"></section>
+      <section class="page" id="page-settings"></section>
+    </main>
+  </div>
+
+  <!-- Glass Modal -->
+  <div class="modal-backdrop" id="modal-backdrop">
+    <div class="glass modal-box" id="modal-box"></div>
+  </div>
+  <div id="toast-host"></div>
+<script src="/static/jsQR.js"></script>
+<script>
+/* ---------- Minimal Geometric SVG Brand Mark & Icons (Zero Emojis) ---------- */
+function vaiLogoSVG(h = 34) {
+  const w = Math.round(h * 2.55);
+  return `<svg width="${w}" height="${h}" viewBox="0 0 110 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <defs><linearGradient id="vaiGrad" x1="0" y1="0" x2="110" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="var(--cyan)"/><stop offset="100%" stop-color="var(--violet)"/>
+    </linearGradient></defs>
+    <path d="M8 7L24 37L40 7" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M48 37L65 6L82 37" stroke="url(#vaiGrad)" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="65" cy="27.5" r="3.4" fill="url(#vaiGrad)"/>
+    <path d="M97 7V37" stroke="currentColor" stroke-width="4.4" stroke-linecap="round"/>
+  </svg>`;
+}
+
+const ICONS = {
+  dashboard: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/>',
+  students: '<circle cx="10" cy="7" r="3.5"/><path d="M3 20c0-3.8 3.2-6 7-6s7 2.2 7 6"/><circle cx="18" cy="8.5" r="2.5"/><path d="M18 14c2.1.4 3.5 1.8 3.5 5"/>',
+  subjects: '<rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 3v18M11 8.5h6M11 13h6"/>',
+  sections: '<rect x="3.5" y="4" width="7" height="7" rx="1.8"/><rect x="13.5" y="4" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
+  lectures: '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4M16 3v4M8 15h5"/>',
+  attendance: '<path d="M12 12v8"/><path d="M7.5 11.5a4.5 4.5 0 0 1 9 0v3"/><path d="M4.5 11.5a7.5 7.5 0 0 1 15 0v2"/><circle cx="12" cy="11.5" r="1.5"/>',
+  reports: '<path d="M4 20h16M7 20v-7M12 20V7M17 20v-10"/>',
+  accounts: '<path d="M12 3l7.5 3v6c0 4.5-3.5 7.5-7.5 9-4-1.5-7.5-4.5-7.5-9V6L12 3z"/><path d="M9 12.2l2 2 4-4"/>',
+  settings: '<circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8"/>',
+  moon: '<path d="M16 4.5A7.5 7.5 0 1 0 19.5 17 6 6 0 0 1 16 4.5z"/>',
+  fingerprint: '<path d="M12 11v6"/><path d="M9 11a3 3 0 0 1 6 0v3.5"/><path d="M6.2 11a5.8 5.8 0 0 1 11.6 0v3"/><path d="M3.5 11a8.5 8.5 0 0 1 17 0v2"/>',
+  camera: '<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.4-2h4.2l1.4 2h2A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/>',
+  qr_reader: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><rect x="7.5" y="7.5" width="3.5" height="3.5" rx="0.6"/><rect x="13" y="7.5" width="3.5" height="3.5" rx="0.6"/><rect x="7.5" y="13" width="3.5" height="3.5" rx="0.6"/><path d="M13 13h3.5v3.5"/>',
+};
+function icon(name, size = 18) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
+}
+
+/* ---------- Soft Ambient Particles Canvas ---------- */
+(function initParticles() {
+  const c = document.getElementById('bg-canvas');
+  const ctx = c.getContext('2d');
+  let pts = [];
+  function resize() {
+    c.width = window.innerWidth; c.height = window.innerHeight;
+    pts = Array.from({length: 30}, (_, i) => ({
+      x: Math.random() * c.width, y: Math.random() * c.height,
+      r: 1.2 + Math.random() * 1.8, vx: (Math.random() - 0.5) * 0.25, vy: -0.12 - Math.random() * 0.25,
+      ph: i * 0.7, col: i % 2 ? '56,189,248' : '167,139,250'
+    }));
+  }
+  resize(); window.addEventListener('resize', resize);
+  let t = 0;
+  function tick() {
+    t += 0.015;
+    ctx.clearRect(0, 0, c.width, c.height);
+    for (const p of pts) {
+      p.x = (p.x + p.vx + c.width) % c.width;
+      p.y = (p.y + p.vy + c.height) % c.height;
+      const a = 0.16 + 0.18 * Math.sin(t + p.ph);
+      ctx.fillStyle = `rgba(${p.col},${a})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+})();
+
+/* ---------- State & API Helper ---------- */
+const state = { user: null, page: 'dashboard', activeLectureId: null, attendanceTab: 'scanner', accountsTab: 'users', biometricDevice: '', scanMode: 'camera' };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const hasPerm = (...ps) => !!state.user && ps.every(p => state.user.permissions.includes(p));
+const hasAny = (...ps) => !!state.user && ps.some(p => state.user.permissions.includes(p));
+
+function localizeMsg(msg) {
+  if (!msg || state.lang !== 'ar') return String(msg ?? '');
+  const s = String(msg).trim();
+  const exact = {
+    'This section already has a lecture during that time.': 'هذه الشعبة لديها محاضرة مسجلة بالفعل في نفس هذا الوقت.',
+    'End time must be after start time.': 'يجب أن يكون وقت النهاية بعد وقت البداية.',
+    'Closed lectures cannot be edited.': 'لا يمكن تعديل محاضرة مغلقة.',
+    'Select a subject.': 'يرجى اختيار المادة الدراسية.',
+    'Select a section.': 'يرجى اختيار الشعبة.',
+    'Invalid username or password.': 'اسم المستخدم أو كلمة المرور غير صحيحة.',
+    'Enter your username and password.': 'يرجى إدخال اسم المستخدم وكلمة المرور.',
+    'This account is disabled. Contact your administrator.': 'هذا الحساب معطّل. يرجى التواصل مع المدير.',
+    'Passwords do not match.': 'كلمتا المرور غير متطابقتين.',
+    'Password must be at least 8 characters.': 'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل.',
+    'Use a mix of letters, numbers or symbols.': 'استخدم مزيجًا من الأحرف والأرقام أو الرموز.',
+    'This section already exists in the department.': 'هذه الشعبة موجودة مسبقًا في نفس القسم.',
+    'This section has lectures. Delete its lectures first.': 'تحتوي هذه الشعبة على محاضرات. احذف محاضراتها أولًا.',
+    'This subject has lectures. Delete its lectures first.': 'تحتوي هذه المادة على محاضرات. احذف محاضراتها أولًا.',
+    'This fingerprint ID is already linked to another student.': 'معرف البصمة هذا مرتبط بطالب آخر بالفعل.',
+    'You cannot disable your own account.': 'لا يمكنك تعطيل حسابك الشخصي.',
+    'You cannot delete your own account.': 'لا يمكنك حذف حسابك الشخصي.',
+    'You cannot change your own role.': 'لا يمكنك تغيير دورك الشخصي.',
+    'Your session has expired. Please sign in again.': 'انتهت صلاحية الجلسة. يرجى تسجيل الدخول مجددًا.',
+    'Current password is incorrect.': 'كلمة المرور الحالية غير صحيحة.',
+    'An unexpected server error occurred.': 'حدث خطأ غير متوقع في الخادم.',
+    'Request failed': 'تعذّر تنفيذ الطلب.',
+    'Student saved.': 'تم حفظ بيانات الطالب بنجاح.',
+    'Student removed.': 'تم حذف الطالب.',
+    'Subject saved.': 'تم حفظ المادة بنجاح.',
+    'Subject deleted.': 'تم حذف المادة.',
+    'Section saved.': 'تم حفظ الشعبة بنجاح.',
+    'Section deleted.': 'تم حذف الشعبة.',
+    'Lecture created.': 'تم إنشاء المحاضرة بنجاح.',
+    'Lecture deleted.': 'تم حذف المحاضرة.',
+    'Session is now LIVE.': 'تم فتح جلسة الحضور بنجاح.',
+    'Session closed.': 'تم إنهاء الجلسة وتسجيل الغيابات.',
+    'Account created.': 'تم إنشاء الحساب بنجاح.',
+    'Account updated.': 'تم تحديث الحساب بنجاح.',
+    'Account status updated.': 'تم تحديث حالة الحساب.',
+    'Account deleted.': 'تم حذف الحساب.',
+    'Password updated.': 'تم تحديث كلمة المرور بنجاح.',
+    'Role saved.': 'تم حفظ الدور والصلاحيات بنجاح.',
+    'Role deleted.': 'تم حذف الدور.',
+    'Settings saved.': 'تم حفظ الإعدادات بنجاح.',
+    'Signed out.': 'تم تسجيل الخروج.',
+    'QR code copied.': 'تم نسخ رمز QR.',
+    'Updated.': 'تم التحديث.',
+    'Deleted.': 'تم الحذف.',
+    'Administrator created. Please sign in.': 'تم إنشاء حساب المدير بنجاح. يمكنك تسجيل الدخول الآن.',
+    'No active students in this section.': 'لا يوجد طلاب نشطون في هذه الشعبة.',
+    'Select a lecture first.': 'يرجى اختيار محاضرة أولًا.',
+    'Selected student has no enrolled Fingerprint ID.': 'الطالب المحدد لا يملك معرف بصمة مسجّل.',
+  };
+  if (exact[s]) return exact[s];
+  let m;
+  if ((m = s.match(/^Section (.+) is not assigned to ([A-Z0-9_-]+)\./i)))
+    return `الشعبة (${m[1]}) غير مرتبطة بالمادة (${m[2]}). اربطها أولًا من صفحة المواد الدراسية.`;
+  if ((m = s.match(/^Student ID (.+) already exists\.$/i)))
+    return `الرقم الجامعي (${m[1]}) مسجّل مسبقًا.`;
+  if ((m = s.match(/^Subject code (.+) already exists\.$/i)))
+    return `رمز المادة (${m[1]}) مسجّل مسبقًا.`;
+  if ((m = s.match(/^The username "(.+)" is already taken\.$/i)))
+    return `اسم المستخدم (${m[1]}) مستخدم مسبقًا، اختر اسمًا آخر.`;
+  if ((m = s.match(/^Too many failed attempts\. Try again in (\d+) minute/i)))
+    return `عدد محاولات فاشلة كبير جدًا. حاول مجددًا بعد ${m[1]} دقيقة.`;
+  if ((m = s.match(/^Imported (\d+) student\(s\) \((\d+) skipped\)\.$/i)))
+    return `تم استيراد ${m[1]} طالب بنجاح (تم تخطي ${m[2]} مكرر).`;
+  if ((m = s.match(/^Assigned (\d+) student\(s\)\.$/i)))
+    return `تم ربط ${m[1]} طالب بالشعبة بنجاح.`;
+  if ((m = s.match(/^You do not have permission to perform this action/i)))
+    return s.includes('primary_administrator_protected')
+      ? 'الحساب الرئيسي محمي ولا يمكن تعديله أو تعطيله أو حذفه من حساب آخر.'
+      : 'ليس لديك الصلاحية اللازمة لتنفيذ هذا الإجراء.';
+  return s;
+}
+
+async function api(path, opts = {}) {
+  const method = opts.method || 'GET';
+  const hdrs = {};
+  if (opts.body) hdrs['Content-Type'] = 'application/json';
+  if (method !== 'GET') hdrs['X-VAI-CSRF'] = '1';
+  const res = await fetch('/api' + path, {
+    method,
+    headers: hdrs,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && path !== '/auth/login' && path !== '/auth/status') {
+      state.user = null; showAuth();
+    }
+    throw new Error(localizeMsg(data.error || 'Request failed'));
+  }
+  return data;
+}
+
+function toast(msg, kind = 'info') {
+  const cols = { info: 'var(--cyan)', success: 'var(--emerald)', warning: 'var(--amber)', error: 'var(--danger)' };
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.style.borderColor = cols[kind] || cols.info;
+  el.innerHTML = `<span class="dot" style="background:${cols[kind] || cols.info}"></span><span>${esc(localizeMsg(msg))}</span>`;
+  document.getElementById('toast-host').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(8px)'; el.style.transition = 'all .25s'; setTimeout(() => el.remove(), 260); }, 2800);
+}
+
+function openModal(title, bodyHTML) {
+  const box = document.getElementById('modal-box');
+  box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+    <div style="font-size:17px;font-weight:700">${esc(title)}</div>
+    <button class="btn btn-ghost btn-sm" onclick="closeModal()">Close</button>
+  </div><div class="err-banner" id="modal-err"></div>${bodyHTML}`;
+  document.getElementById('modal-backdrop').classList.add('open');
+}
+function closeModal() { document.getElementById('modal-backdrop').classList.remove('open'); }
+function modalError(msg) { const e = document.getElementById('modal-err'); if (e) { e.textContent = localizeMsg(msg); e.classList.add('show'); } }
+document.getElementById('modal-backdrop').addEventListener('click', e => { if (e.target.id === 'modal-backdrop') closeModal(); });
+
+function vaiConfirm(message, { title = null, confirmText = null, danger = true } = {}) {
+  return new Promise(resolve => {
+    const ar = state.lang === 'ar';
+    const t = title || (ar ? 'تأكيد الإجراء' : 'Confirm Action');
+    const okTxt = confirmText || (ar ? 'تأكيد الحذف' : 'Delete');
+    const cancelTxt = ar ? 'إلغاء' : 'Cancel';
+    const wrap = document.createElement('div');
+    wrap.className = 'modal-backdrop open';
+    wrap.style.zIndex = '80';
+    wrap.innerHTML = `<div class="glass modal-box" style="max-width:410px;border-color:${danger?'rgba(248,113,113,0.42)':'rgba(56,189,248,0.42)'}">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+        <span class="dot" style="width:10px;height:10px;background:${danger?'var(--danger)':'var(--cyan)'}"></span>
+        <div style="font-size:16px;font-weight:700">${esc(t)}</div>
+      </div>
+      <p style="color:var(--text-2);font-size:13.5px;line-height:1.6;margin-bottom:20px">${esc(message)}</p>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button type="button" class="btn btn-ghost" data-act="no">${esc(cancelTxt)}</button>
+        <button type="button" class="btn ${danger?'btn-danger':'btn-primary'}" data-act="yes">${esc(okTxt)}</button>
+      </div>
+    </div>`;
+    const finish = val => { wrap.remove(); resolve(val); };
+    wrap.addEventListener('click', e => {
+      if (e.target === wrap || e.target.dataset.act === 'no') finish(false);
+      else if (e.target.dataset.act === 'yes') finish(true);
+    });
+    document.body.appendChild(wrap);
+  });
+}
+
+/* ---------- Theme ---------- */
+function setTheme(name) {
+  document.documentElement.setAttribute('data-theme', name);
+  const btn = document.getElementById('theme-toggle-btn');
+  if (btn) btn.innerHTML = (name === 'dark' ? icon('sun', 16) + ' Light Glass' : icon('moon', 16) + ' Dark Glass');
+}
+document.getElementById('theme-toggle-btn').addEventListener('click', () => {
+  const cur = document.documentElement.getAttribute('data-theme');
+  setTheme(cur === 'dark' ? 'light' : 'dark');
+});
+
+/* ---------- Charts (Animated SVG) ---------- */
+function lineChartSVG(items, color) {
+  if (!items || !items.length) return `<div class="muted" style="padding:70px 0;text-align:center">No attendance data yet</div>`;
+  const W = 520, H = 185, ml = 34, mr = 14, mt = 14, mb = 24, pw = W - ml - mr, ph = H - mt - mb;
+  const pts = items.map((d, i) => [ml + (items.length > 1 ? pw * i / (items.length - 1) : pw / 2), mt + ph * (1 - Math.min(100, Math.max(0, d.value || 0)) / 100)]);
+  let dLine = `M ${pts[0][0]} ${pts[0][1]}`;
+  for (let i = 1; i < pts.length; i++) {
+    const mx = (pts[i - 1][0] + pts[i][0]) / 2;
+    dLine += ` C ${mx} ${pts[i - 1][1]}, ${mx} ${pts[i][1]}, ${pts[i][0]} ${pts[i][1]}`;
+  }
+  const dArea = `${dLine} L ${pts[pts.length - 1][0]} ${mt + ph} L ${pts[0][0]} ${mt + ph} Z`;
+  const gid = 'g' + Math.random().toString(36).slice(2, 7);
+  const grid = [0, 50, 100].map(p => {
+    const y = mt + ph * (1 - p / 100);
+    return `<line x1="${ml}" y1="${y}" x2="${W - mr}" y2="${y}" stroke="var(--border)"/><text x="${ml - 6}" y="${y + 3}" text-anchor="end" font-size="9" fill="var(--muted)">${p}%</text>`;
+  }).join('');
+  const step = Math.max(1, Math.floor(items.length / 6));
+  const labels = pts.map((pt, i) => (i % step === 0 || i === items.length - 1) ? `<text x="${pt[0]}" y="${H - 6}" text-anchor="middle" font-size="9" fill="var(--muted)">${esc(items[i].label)}</text>` : '').join('');
+  const dots = pts.map(pt => `<circle cx="${pt[0]}" cy="${pt[1]}" r="3" fill="${color}"/>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%">
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${color}" stop-opacity="0.34"/><stop offset="100%" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
+    ${grid}<path d="${dArea}" fill="url(#${gid})"/><path d="${dLine}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round"/>${dots}${labels}
+  </svg>`;
+}
+
+function barChartSVG(items, c1, c2) {
+  if (!items || !items.length) return `<div class="muted" style="padding:70px 0;text-align:center">No data available</div>`;
+  const W = 520, H = 185, ml = 34, mr = 14, mt = 18, mb = 24, pw = W - ml - mr, ph = H - mt - mb;
+  const gid = 'b' + Math.random().toString(36).slice(2, 7);
+  const slot = pw / items.length, bw = Math.min(36, Math.max(14, slot * 0.52));
+  const bars = items.map((d, i) => {
+    const val = Math.min(100, Math.max(0, d.value || 0));
+    const bh = ph * (val / 100);
+    const x = ml + slot * (i + 0.5) - bw / 2, y = mt + ph - bh;
+    return `<rect x="${x}" y="${y}" width="${bw}" height="${Math.max(2, bh)}" rx="6" fill="url(#${gid})"/>
+      <text x="${x + bw / 2}" y="${y - 5}" text-anchor="middle" font-size="9.5" fill="var(--text-2)">${Math.round(val)}%</text>
+      <text x="${x + bw / 2}" y="${H - 6}" text-anchor="middle" font-size="9.5" fill="var(--muted)">${esc(String(d.label).slice(0, 9))}</text>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%">
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}" stop-opacity="0.72"/></linearGradient></defs>
+    <line x1="${ml}" y1="${mt + ph}" x2="${W - mr}" y2="${mt + ph}" stroke="var(--border)"/>${bars}
+  </svg>`;
+}
+
+function animateCounter(el, target, suffix = '', dec = 0) {
+  const start = performance.now(), dur = 620;
+  function step(now) {
+    const t = Math.min(1, (now - start) / dur), eased = 1 - Math.pow(1 - t, 3);
+    const v = target * eased;
+    el.textContent = (dec > 0 ? v.toFixed(dec) : Math.round(v).toLocaleString()) + suffix;
+    if (t < 1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+/* ---------- Navigation & Sliding Indicator ---------- */
+const NAV_SPECS = [
+  ['dashboard', 'Dashboard', 'dashboard', () => true],
+  ['students', 'Students', 'students', () => hasAny('manage_students','view_students','view_department_data','view_assigned_subjects','record_attendance')],
+  ['subjects', 'Subjects', 'subjects', () => hasAny('manage_subjects','view_assigned_subjects','view_department_data')],
+  ['sections', 'Sections', 'sections', () => hasAny('manage_sections','view_department_data','manage_students')],
+  ['lectures', 'Lectures', 'lectures', () => hasAny('manage_lectures','manage_assigned_lectures','record_attendance','view_department_data')],
+  ['attendance', 'Attendance', 'attendance', () => hasAny('record_attendance','view_attendance','manage_attendance','view_own_attendance','view_own_records')],
+  ['reports', 'Reports', 'reports', () => hasPerm('view_reports')],
+  ['accounts', 'Accounts', 'accounts', () => hasAny('manage_users','manage_roles','view_audit_logs')],
+  ['settings', 'Settings', 'settings', () => true],
+];
+
+function buildNav() {
+  const list = document.getElementById('nav-list');
+  list.querySelectorAll('.nav-item').forEach(n => n.remove());
+  for (const [key, label, ic, can] of NAV_SPECS) {
+    const btn = document.createElement('button');
+    btn.className = 'nav-item' + (can() ? '' : ' hidden');
+    btn.dataset.page = key;
+    btn.innerHTML = `${icon(ic, 18)}<span>${label}</span>`;
+    btn.onclick = () => navigate(key);
+    list.appendChild(btn);
+  }
+}
+
+function moveIndicator(key) {
+  const ind = document.getElementById('nav-indicator');
+  const btn = document.querySelector(`.nav-item[data-page="${key}"]`);
+  if (!btn || btn.classList.contains('hidden')) return;
+  ind.style.opacity = '1';
+  ind.style.transform = `translateY(${btn.offsetTop}px)`;
+}
+
+function navigate(key) {
+  if (typeof stopQrCamera === 'function' && state.page === 'attendance' && key !== 'attendance') stopQrCamera();
+  const prev = document.querySelector('.page.active');
+  const next = document.getElementById('page-' + key);
+  if (!next) return;
+  if (prev && prev !== next) {
+    prev.classList.remove('active');
+    prev.classList.add('leaving');
+    setTimeout(() => prev.classList.remove('leaving'), 200);
+  }
+  state.page = key;
+  next.classList.add('active');
+  document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === key));
+  moveIndicator(key);
+  const loaders = {
+    dashboard: loadDashboard, students: loadStudents, subjects: loadSubjects, sections: loadSections,
+    lectures: loadLectures, attendance: loadAttendance, reports: loadReports, accounts: loadAccounts, settings: loadSettings,
+  };
+  loaders[key]?.();
+}
+
+/* ---------- Auth & First-Run Setup ---------- */
+async function showAuth() {
+  document.getElementById('app-shell').classList.remove('active');
+  const screen = document.getElementById('auth-screen');
+  const card = document.getElementById('auth-card');
+  const status = await api('/auth/status');
+  state.biometricDevice = status.biometric_device || 'VAI Virtual Biometric Sensor';
+  if (status.user) { enterApp(status.user); return; }
+
+  screen.classList.add('active');
+  if (!status.has_administrator) {
+    card.innerHTML = `
+      <div style="text-align:center;margin-bottom:20px">${vaiLogoSVG(44)}
+        <div class="brand-sub" style="margin-top:6px">Verified Attendance Intelligence</div>
+        <h2 style="margin-top:16px;font-size:21px">Create Administrator</h2>
+        <p class="muted" style="margin-top:4px">First-time setup. Create the primary administrator account.</p>
+      </div>
+      <div class="err-banner" id="auth-err"></div>
+      <form id="setup-form">
+        <div class="field"><label class="field-lbl">Name</label><input name="name" required placeholder="Full Name"/></div>
+        <div class="field"><label class="field-lbl">Username</label><input name="username" required placeholder="e.g. admin"/></div>
+        <div class="field"><label class="field-lbl">Password</label><input name="password" type="password" required placeholder="Min 8 chars, mixed"/></div>
+        <div class="field"><label class="field-lbl">Confirm Password</label><input name="confirm" type="password" required placeholder="Repeat password"/></div>
+        <button class="btn btn-primary" style="width:100%;height:42px;margin-top:6px" type="submit">Create Administrator</button>
+      </form>`;
+    document.getElementById('setup-form').onsubmit = async e => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target));
+      try {
+        await api('/auth/setup', { method: 'POST', body: fd });
+        toast('Administrator created. Please sign in.', 'success');
+        showAuth();
+      } catch (err) {
+        const el = document.getElementById('auth-err'); el.textContent = err.message; el.classList.add('show');
+        card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+      }
+    };
+  } else {
+    card.innerHTML = `
+      <div style="text-align:center;margin-bottom:22px">${vaiLogoSVG(44)}
+        <div class="brand-sub" style="margin-top:6px">Verified Attendance Intelligence</div>
+        <h2 style="margin-top:16px;font-size:21px">VAI Login</h2>
+        <p class="muted" style="margin-top:4px">Sign in with your university account</p>
+      </div>
+      <div class="err-banner" id="auth-err"></div>
+      <form id="login-form">
+        <div class="field"><label class="field-lbl">Username</label><input name="username" required autocomplete="username" placeholder="Enter username"/></div>
+        <div class="field"><label class="field-lbl">Password</label>
+          <div style="display:flex;gap:6px"><input id="login-pw" name="password" type="password" required autocomplete="current-password" placeholder="Enter password"/>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="const p=document.getElementById('login-pw');p.type=p.type==='password'?'text':'password'">Show</button></div>
+        </div>
+        <button class="btn btn-primary" id="login-btn" style="width:100%;height:42px;margin-top:8px" type="submit">Sign In</button>
+      </form>`;
+    document.getElementById('login-form').onsubmit = async e => {
+      e.preventDefault();
+      const btn = document.getElementById('login-btn'); btn.disabled = true; btn.textContent = 'Verifying...';
+      const fd = Object.fromEntries(new FormData(e.target));
+      try {
+        const res = await api('/auth/login', { method: 'POST', body: fd });
+        enterApp(res.user);
+      } catch (err) {
+        const el = document.getElementById('auth-err'); el.textContent = err.message; el.classList.add('show');
+        card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+        btn.disabled = false; btn.textContent = 'Sign In';
+      }
+    };
+  }
+}
+
+function enterApp(user) {
+  state.user = user;
+  document.getElementById('auth-screen').classList.remove('active');
+  document.getElementById('u-name').textContent = user.name;
+  document.getElementById('u-role').textContent = `${user.role} · @${user.username}`;
+  buildNav();
+  document.getElementById('app-shell').classList.add('active');
+  requestAnimationFrame(() => navigate('dashboard'));
+}
+
+document.getElementById('logout-btn').onclick = async () => {
+  await api('/auth/logout', { method: 'POST' }).catch(() => {});
+  state.user = null;
+  toast('Signed out.', 'info');
+  showAuth();
+};
+
+/* ---------- Dashboard ---------- */
+async function loadDashboard() {
+  const el = document.getElementById('page-dashboard');
+  const h = new Date().getHours(), greet = h < 12 ? 'Good Morning' : h < 18 ? 'Good Afternoon' : 'Good Evening';
+  const d = await api('/dashboard');
+  if (d.mode === 'student') {
+    let profHTML = `<div class="glass" style="padding:28px"><div class="section-title">Your Attendance</div><p class="muted" style="margin-top:6px">Open the Attendance tab in the sidebar to view your attendance history.</p></div>`;
+    try {
+      const p = await api('/students/me/profile'), s = p.student, st = p.stats;
+      profHTML = `
+        <div class="kpi-grid">
+          <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">Attendance Rate</div><div class="kpi-val" style="color:var(--cyan)">${st.rate ?? '—'}%</div></div>
+          <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">Present</div><div class="kpi-val" style="color:var(--emerald)">${st.present}</div></div>
+          <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">Late</div><div class="kpi-val" style="color:var(--amber)">${st.late}</div></div>
+          <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">Absent</div><div class="kpi-val" style="color:var(--danger)">${st.absent}</div></div>
+        </div>
+        <div class="glass chart-card"><div class="section-title">${esc(s.full_name)} (${esc(s.student_number)}) — ${esc(s.section)}</div>
+          <div class="muted">${esc(s.department)}</div><div class="chart-wrap">${barChartSVG(p.monthly, 'var(--cyan)', 'var(--violet)')}</div></div>`;
+    } catch (_) {}
+    el.innerHTML = `<div class="page-header"><div><div class="page-title">${greet}, ${esc(state.user.name)}</div>
+      <div class="page-sub">Welcome to VAI — Verified Attendance Intelligence</div></div></div>${profHTML}`;
+    return;
+  }
+  const k = d.kpis;
+  const kpis = [
+    ['Total Students', k.total_students, '', 0, 'var(--cyan)'],
+    ['Present Today', k.present_today, '', 0, 'var(--emerald)'],
+    ['Absent Today', k.absent_today, '', 0, 'var(--amber)'],
+    ['Attendance Rate', k.attendance_rate, '%', 1, 'var(--violet)'],
+    ['Active Lectures', k.active_lectures, '', 0, 'var(--cyan)'],
+    ['Subjects', k.subjects, '', 0, 'var(--muted)'],
+  ];
+  const instLine = [d.university_name, d.college_name].filter(Boolean).join(' · ');
+  el.innerHTML = `
+    <div class="page-header">
+      <div><div class="page-title">${greet}, ${esc(state.user.name)}</div>
+      <div class="page-sub">${instLine ? esc(instLine) + ' — ' : ''}Welcome to VAI — Verified Attendance Intelligence</div></div>
+      <button class="btn" onclick="loadDashboard()">Refresh</button>
+    </div>
+    <div class="kpi-grid">${kpis.map((x, i) => `
+      <div class="glass glass-hover kpi-card" style="animation-delay:${i * 45}ms">
+        <div class="kpi-label"><span>${x[0]}</span><span class="dot" style="background:${x[4]}"></span></div>
+        <div class="kpi-val" data-target="${x[1]}" data-suffix="${x[2]}" data-dec="${x[3]}">0</div>
+      </div>`).join('')}</div>
+    <div class="charts-grid">
+      <div class="glass chart-card"><div class="section-title">Daily Attendance</div><div class="muted">Last 14 days</div><div class="chart-wrap">${lineChartSVG(d.daily, 'var(--cyan)')}</div></div>
+      <div class="glass chart-card"><div class="section-title">Weekly Attendance</div><div class="muted">8-week trend</div><div class="chart-wrap">${lineChartSVG(d.weekly, 'var(--violet)')}</div></div>
+      <div class="glass chart-card"><div class="section-title">Attendance by Section</div><div class="muted">30-day breakdown</div><div class="chart-wrap">${barChartSVG(d.by_section, 'var(--cyan)', 'var(--emerald)')}</div></div>
+      <div class="glass chart-card"><div class="section-title">Attendance by Subject</div><div class="muted">30-day breakdown</div><div class="chart-wrap">${barChartSVG(d.by_subject, 'var(--violet)', 'var(--cyan)')}</div></div>
+    </div>
+    <div class="split-2">
+      <div class="glass" style="padding:18px 20px"><div class="section-title" style="margin-bottom:12px">Today's Lectures</div>
+        ${d.today_lectures.length ? d.today_lectures.map(l => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
+          <div><b>${esc(l.subject_code)}</b> · ${esc(l.section)} <span class="muted">${esc(l.start_time.slice(0,5))}-${esc(l.end_time.slice(0,5))} · ${esc(l.room)}</span></div>
+          <div style="display:flex;gap:8px;align-items:center"><span class="badge b-${l.status}">${l.status}</span>
+          ${d.can_record && l.status !== 'closed' ? `<button class="btn btn-sm btn-emerald" onclick="openScannerFor(${l.id})">${l.status==='active'?'Scan':'Start'}</button>` : ''}</div>
+        </div>`).join('') : '<div class="muted">No lectures scheduled for today.</div>'}
+      </div>
+      <div class="glass" style="padding:18px 20px"><div class="section-title" style="margin-bottom:12px">Recent Check-Ins</div>
+        ${d.recent.length ? d.recent.map(r => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
+          <div><b>${esc(r.student)}</b> <span class="muted">${esc(r.subject_code)} · ${esc(String(r.time).slice(11,16))}</span></div>
+          <span class="badge b-${r.status}">${r.status}</span>
+        </div>`).join('') : '<div class="muted">No attendance records yet.</div>'}
+      </div>
+    </div>
+    ${(d.at_risk && d.at_risk.length) ? `<div class="glass" style="padding:18px 20px;border-color:rgba(251,191,36,0.38)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <div class="section-title" style="color:var(--amber)">Absence Warnings & Critical Alerts</div>
+        <span class="muted">${d.at_risk.length} student(s)</span>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px">
+        ${d.at_risk.map(x => {
+          const bcls = x.level === 'dismissal' ? 'b-error' : 'b-warning';
+          const lbl = x.level === 'dismissal' ? 'Dismissal Risk (20%+)' : (x.level === 'final' ? 'Final Warning (15%+)' : 'First Warning (10%+)');
+          return `<div class="glass" style="padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer" onclick="viewProfile(${x.id})">
+            <div><b>${esc(x.full_name)}</b> <span class="muted">(${esc(x.student_number)}) · ${esc(x.section)}</span><div class="muted">${x.absent}/${x.expected} (${x.absence_pct}%)</div></div>
+            <span class="badge ${bcls}">${lbl}</span>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>` : ''}`;
+  el.querySelectorAll('.kpi-val').forEach(v => animateCounter(v, parseFloat(v.dataset.target || 0), v.dataset.suffix, parseInt(v.dataset.dec || 0)));
+}
+
+/* ---------- Students ---------- */
+async function loadStudents() {
+  const el = document.getElementById('page-students');
+  const can = hasPerm('manage_students');
+  const [sections, rows] = await Promise.all([api('/sections').catch(() => []), api('/students')]);
+  el.innerHTML = `
+    <div class="page-header"><div><div class="page-title">Students</div><div class="page-sub">Directory, biometric templates and individual profiles</div></div>
+      ${can ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn btn-ghost" href="/api/students/excel-template" download>Excel Template</a><label class="btn" style="cursor:pointer">Import Excel (.xlsx)<input type="file" accept=".xlsx" style="display:none" onchange="importStudentsExcel(this)"/></label><button class="btn btn-primary" onclick="editStudent()">Add Student</button></div>` : ''}
+    </div>
+    <div class="glass toolbar">
+      <input id="st-q" placeholder="Search name, Student ID or fingerprint..." oninput="filterStudents()"/>
+      <select id="st-sec" onchange="filterStudents()"><option value="">All Sections</option>${sections.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join('')}</select>
+      <select id="st-st" onchange="filterStudents()"><option value="">All Statuses</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="graduated">Graduated</option></select>
+    </div>
+    <div id="st-host"></div>`;
+  window._studentsCache = rows; window._sectionsCache = sections;
+  renderStudentsTable(rows);
+}
+async function filterStudents() {
+  const q = encodeURIComponent(document.getElementById('st-q')?.value || '');
+  const sec = document.getElementById('st-sec')?.value || '';
+  const st = document.getElementById('st-st')?.value || '';
+  const rows = await api(`/students?search=${q}&section_id=${sec}&status=${st}`);
+  window._studentsCache = rows; renderStudentsTable(rows);
+}
+function renderStudentsTable(rows) {
+  const host = document.getElementById('st-host'), can = hasPerm('manage_students');
+  if (!rows.length) {
+    host.innerHTML = `<div class="glass empty-state">${icon('students', 38)}<div class="section-title">No Students Yet</div><div class="muted">Add your first student to begin tracking biometric attendance.</div>${can ? `<button class="btn btn-primary" onclick="editStudent()">Add Student</button>` : ''}</div>`;
+    return;
+  }
+  host.innerHTML = `<div class="glass table-card"><table><thead><tr><th>Student ID</th><th>Full Name</th><th>Department</th><th>Section</th><th>Fingerprint ID</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+    ${rows.map(s => `<tr><td><b>${esc(s.student_number)}</b></td><td>${esc(s.full_name)}</td><td>${esc(s.department)}</td><td>${esc(s.section)}</td><td><code>${esc(s.fingerprint_id || 'Not Enrolled')}</code></td><td><span class="badge b-${s.status}">${s.status}</span></td>
+      <td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="viewProfile(${s.id})">Profile</button><button class="btn btn-ghost btn-sm" onclick="viewIdCard(${s.id})">ID Card (QR)</button>
+      ${can ? `<button class="btn btn-ghost btn-sm" onclick="editStudent(${s.id})">Edit</button><button class="btn btn-danger btn-sm" onclick="delStudent(${s.id})">Delete</button>` : ''}</td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+async function editStudent(id = null) {
+  const s = id ? (window._studentsCache || []).find(x => x.id === id) : null;
+  const secs = await api('/sections').catch(() => window._sectionsCache || []);
+  window._sectionsCache = secs;
+  const depts = [...new Set(secs.map(x => x.department).filter(Boolean))].sort();
+  const curDept = (s && s.department && s.department !== '—') ? s.department : '';
+  if (curDept && !depts.includes(curDept)) depts.push(curDept);
+
+  openModal(s ? 'Edit Student' : 'Add Student', `<form id="st-form">
+    <div class="field"><label class="field-lbl">Student ID *</label><input name="student_number" required value="${esc(s?.student_number || '')}"/></div>
+    <div class="field"><label class="field-lbl">Full Name *</label><input name="full_name" required value="${esc(s?.full_name || '')}"/></div>
+    <div class="field"><label class="field-lbl">Department</label><select id="st-dept-sel" name="department"><option value="">Select Department</option>${depts.map(d => `<option value="${esc(d)}" ${curDept===d?'selected':''}>${esc(d)}</option>`).join('')}</select></div>
+    <div class="field"><label class="field-lbl">Section</label><select id="st-sec-sel" name="section_id"></select></div>
+    <div class="field"><label class="field-lbl">Phone</label><input name="phone" value="${esc(s?.phone || '')}"/></div>
+    <div class="field"><label class="field-lbl">Email</label><input name="email" value="${esc(s?.email || '')}"/></div>
+    <div class="field"><label class="field-lbl">Fingerprint ID</label><div style="display:flex;gap:8px"><input id="fp-in" name="fingerprint_id" value="${esc(s?.fingerprint_id || '')}"/><button type="button" class="btn" onclick="enrollFp()">Enroll</button></div></div>
+    <div class="field"><label class="field-lbl">Status</label><select name="status">${['active','suspended','graduated','withdrawn'].map(x => `<option value="${x}" ${s?.status===x?'selected':''}>${x}</option>`).join('')}</select></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Student</button></div>
+  </form>`);
+
+  const deptSel = document.getElementById('st-dept-sel');
+  const secSel = document.getElementById('st-sec-sel');
+  function syncSections(selectedSecId = null) {
+    const chosenDept = deptSel.value;
+    const filtered = chosenDept ? secs.filter(x => x.department === chosenDept) : secs;
+    secSel.innerHTML = `<option value="">Unassigned</option>` + filtered.map(x =>
+      `<option value="${x.id}" ${Number(selectedSecId)===x.id?'selected':''}>${esc(chosenDept ? x.name : x.label)}</option>`
+    ).join('');
+    translateNode(secSel);
+  }
+  deptSel.onchange = () => syncSections(null);
+  syncSections(s?.section_id || null);
+
+  document.getElementById('st-form').onsubmit = async e => {
+    e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
+    try { await api(s ? `/students/${s.id}` : '/students', { method: s ? 'PUT' : 'POST', body: fd }); closeModal(); toast('Student saved.', 'success'); loadStudents(); }
+    catch (err) { modalError(err.message); }
+  };
+}
+async function enrollFp() { const r = await api('/students/enroll', { method: 'POST' }); document.getElementById('fp-in').value = r.fingerprint_id; }
+async function importStudentsExcel(input) {
+  const file = input.files?.[0]; if (!file) return;
+  try {
+    const res = await fetch('/api/students/import-excel', { method: 'POST', headers: { 'X-VAI-CSRF': '1' }, body: await file.arrayBuffer() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Import failed');
+    toast(`Imported ${data.added} student(s) (${data.skipped} skipped).`, 'success');
+    loadStudents();
+  } catch (err) { toast(err.message, 'error'); }
+  input.value = '';
+}
+async function delStudent(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذا الطالب وسجلاته؟':'Delete this student and their records?'))) return; await api(`/students/${id}`, { method: 'DELETE' }); toast('Student removed.', 'warning'); loadStudents(); }
+async function viewIdCard(id) {
+  const d = await api(`/students/${id}/id-card`), s = d.student;
+  const ar = state.lang === 'ar';
+  const lbl = ar
+    ? { title: 'بطاقة حضور المحاضرات', name: 'اسم الطالب', id: 'الرقم الجامعي', dept: 'القسم', sec: 'الشعبة', qrCap: 'رمز الحضور',
+        note: 'ملاحظة: هذه البطاقة مخصصة لتسجيل حضور المحاضرات فقط ولا تُعد هوية جامعية رسمية.' }
+    : { title: 'Lecture Attendance Card', name: 'Student Name', id: 'Student ID', dept: 'Department', sec: 'Section', qrCap: 'Attendance QR',
+        note: 'Note: This card is for lecture attendance recording only and is not an official university ID.' };
+  const cardHTML = `
+    <div id="printable-id-card" dir="${ar ? 'rtl' : 'ltr'}" style="background:linear-gradient(135deg,#0b1120 0%,#152036 60%,#1a1c38 100%);color:#f8fafc;border:1px solid rgba(56,189,248,0.45);border-radius:18px;overflow:hidden;box-shadow:0 18px 40px rgba(0,0,0,0.48)">
+      <div style="padding:14px 20px;background:rgba(56,189,248,0.10);border-bottom:1px solid rgba(226,232,240,0.12);display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div>
+          <div style="font-size:14px;font-weight:700;color:#f8fafc">${esc(d.university_name)}</div>
+          <div style="font-size:12px;color:#38bdf8;margin-top:2px">${esc(d.college_name ? d.college_name + ' · ' + lbl.title : lbl.title)}</div>
+        </div>
+        <div>${vaiLogoSVG(24)}</div>
+      </div>
+      <div style="padding:18px 20px;display:flex;gap:16px;align-items:center;justify-content:space-between">
+        <div style="flex:1;min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:10px 14px">
+          <div style="grid-column:1/-1">
+            <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.name}</div>
+            <div style="font-size:17px;font-weight:700;color:#ffffff;margin-top:2px">${esc(s.full_name)}</div>
+          </div>
+          <div>
+            <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.id}</div>
+            <div style="font-size:13px;font-weight:700;color:#38bdf8;margin-top:2px;font-family:monospace">${esc(s.student_number)}</div>
+          </div>
+          <div>
+            <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.sec}</div>
+            <div style="font-size:13px;font-weight:600;color:#e2e8f0;margin-top:2px">${esc(s.section)}</div>
+          </div>
+          <div style="grid-column:1/-1">
+            <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.dept}</div>
+            <div style="font-size:13px;font-weight:600;color:#e2e8f0;margin-top:2px">${esc(s.department)}</div>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:5px;flex-shrink:0">
+          <div style="width:94px;height:94px;background:#ffffff;padding:4px;border-radius:10px;border:1px solid rgba(56,189,248,0.4)">${d.qr_svg}</div>
+          <div style="font-size:9px;color:#94a3b8;letter-spacing:0.4px">${lbl.qrCap}</div>
+        </div>
+      </div>
+      <div style="padding:9px 20px;background:rgba(15,23,42,0.55);border-top:1px solid rgba(226,232,240,0.10);font-size:10.5px;color:#94a3b8;text-align:center">${lbl.note}</div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+      <button class="btn" onclick="navigator.clipboard?.writeText('${esc(d.qr_payload)}');toast('QR code copied.','info')">Copy QR Code</button>
+      <button class="btn btn-primary" onclick="printIdCard()">Print ID Card</button>
+    </div>`;
+  openModal(`${s.full_name} — ${lbl.title}`, cardHTML);
+}
+function printIdCard() {
+  const el = document.getElementById('printable-id-card'); if (!el) return;
+  const w = window.open('', '_blank', 'width=640,height=440');
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>VAI Student ID Card</title><style>*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}body{margin:32px;font-family:"Segoe UI",sans-serif;display:flex;justify-content:center;background:#fff}@media print{body{margin:0}}</style></head><body>${el.outerHTML}<script>window.onload=()=>window.print()<\/script></body></html>`);
+  w.document.close();
+}
+async function viewProfile(id) {
+  const d = await api(`/students/${id}/profile`), s = d.student, st = d.stats;
+  openModal(`${s.full_name} — Student Profile`, `
+    <div class="split-2" style="margin-bottom:14px">
+      <div class="muted">Student ID: <b style="color:var(--text)">${esc(s.student_number)}</b></div>
+      <div class="muted">Department: <b style="color:var(--text)">${esc(s.department)}</b></div>
+      <div class="muted">Section: <b style="color:var(--text)">${esc(s.section)}</b></div>
+      <div class="muted">Fingerprint: <b style="color:var(--text)">${esc(s.fingerprint_id || 'None')}</b></div>
+    </div>
+    <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px">
+      <div class="glass" style="padding:10px 12px"><div class="kpi-label">Rate</div><div style="font-size:20px;font-weight:700;color:var(--cyan)">${st.rate ?? '—'}%</div></div>
+      <div class="glass" style="padding:10px 12px"><div class="kpi-label">Present</div><div style="font-size:20px;font-weight:700;color:var(--emerald)">${st.present}</div></div>
+      <div class="glass" style="padding:10px 12px"><div class="kpi-label">Late</div><div style="font-size:20px;font-weight:700;color:var(--amber)">${st.late}</div></div>
+      <div class="glass" style="padding:10px 12px"><div class="kpi-label">Absent</div><div style="font-size:20px;font-weight:700;color:var(--danger)">${st.absent}</div></div>
+    </div>
+    <div class="section-title" style="margin-bottom:6px">Monthly Attendance</div>
+    <div style="height:170px">${barChartSVG(d.monthly, 'var(--cyan)', 'var(--violet)')}</div>`);
+}
+
+/* ---------- Subjects ---------- */
+async function loadSubjects() {
+  const el = document.getElementById('page-subjects'), can = hasPerm('manage_subjects');
+  const [rows, secs] = await Promise.all([api('/subjects'), api('/sections').catch(() => [])]);
+  window._subjectsCache = rows; window._sectionsCache = secs;
+  el.innerHTML = `<div class="page-header"><div><div class="page-title">Subjects</div><div class="page-sub">Manage courses, instructors and section assignments</div></div>
+    ${can ? `<button class="btn btn-primary" onclick="editSubject()">Add Subject</button>` : ''}</div>
+    ${rows.length ? `<div class="glass table-card"><table><thead><tr><th>Code</th><th>Subject Name</th><th>Instructor</th><th>Sections</th><th>Lectures</th><th>Actions</th></tr></thead><tbody>
+      ${rows.map(s => `<tr><td><b>${esc(s.code)}</b></td><td>${esc(s.name)}</td><td>${esc(s.instructor)}</td><td>${esc(s.sections)}</td><td>${s.lectures}</td>
+        <td style="display:flex;gap:6px">${can ? `<button class="btn btn-ghost btn-sm" onclick="editSubject(${s.id})">Edit</button><button class="btn btn-danger btn-sm" onclick="delSubject(${s.id})">Delete</button>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>` : `<div class="glass empty-state">${icon('subjects', 38)}<div class="section-title">No Subjects Yet</div><div class="muted">Create your first academic subject.</div>${can ? `<button class="btn btn-primary" onclick="editSubject()">Add Subject</button>` : ''}</div>`}`;
+}
+function editSubject(id = null) {
+  const s = id ? (window._subjectsCache || []).find(x => x.id === id) : null;
+  const secs = window._sectionsCache || [];
+  openModal(s ? 'Edit Subject' : 'Add Subject', `<form id="sub-form">
+    <div class="field"><label class="field-lbl">Subject Code *</label><input name="code" required value="${esc(s?.code || '')}" placeholder="e.g. CS301"/></div>
+    <div class="field"><label class="field-lbl">Subject Name *</label><input name="name" required value="${esc(s?.name || '')}" placeholder="e.g. Software Engineering"/></div>
+    <div class="field"><label class="field-lbl">Instructor Name</label><input name="instructor_name" value="${esc(s?.instructor_name || '')}"/></div>
+    <div class="field"><label class="field-lbl">Assigned Sections</label><div class="check-list">${secs.map(x => `<label class="check-row"><input type="checkbox" name="sec" value="${x.id}" ${(s?.section_ids||[]).includes(x.id)?'checked':''}/>${esc(x.label)}</label>`).join('') || '<span class="muted">Create sections first</span>'}</div></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Subject</button></div>
+  </form>`);
+  document.getElementById('sub-form').onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    const section_ids = [...f.querySelectorAll('input[name=sec]:checked')].map(c => Number(c.value));
+    try { await api(s ? `/subjects/${s.id}` : '/subjects', { method: s ? 'PUT' : 'POST', body: { code: f.code.value, name: f.name.value, instructor_name: f.instructor_name.value, section_ids } }); closeModal(); toast('Subject saved.', 'success'); loadSubjects(); }
+    catch (err) { modalError(err.message); }
+  };
+}
+async function delSubject(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذه المادة الدراسية؟':'Delete this subject?'))) return; try { await api(`/subjects/${id}`, { method: 'DELETE' }); toast('Subject deleted.', 'warning'); loadSubjects(); } catch (e) { toast(e.message, 'error'); } }
+
+/* ---------- Sections ---------- */
+async function loadSections() {
+  const el = document.getElementById('page-sections'), can = hasPerm('manage_sections');
+  const [rows, subs] = await Promise.all([api('/sections'), api('/subjects').catch(() => [])]);
+  window._sectionsCache = rows; window._subjectsCache = subs;
+  el.innerHTML = `<div class="page-header"><div><div class="page-title">Sections</div><div class="page-sub">Departments, student cohorts and linked subjects</div></div>
+    ${can ? `<button class="btn btn-primary" onclick="editSection()">Add Section</button>` : ''}</div>
+    ${rows.length ? `<div class="glass table-card"><table><thead><tr><th>Section</th><th>Department</th><th>Students</th><th>Subjects</th><th>Actions</th></tr></thead><tbody>
+      ${rows.map(s => `<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.department)}</td><td>${s.students}</td><td>${esc(s.subjects)}</td>
+        <td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="printSectionCards(${s.id})">Print Cards (A4)</button>${can ? `<button class="btn btn-ghost btn-sm" onclick="assignSecStudents(${s.id},'${esc(s.name)}')">Students</button><button class="btn btn-ghost btn-sm" onclick="editSection(${s.id})">Edit</button><button class="btn btn-danger btn-sm" onclick="delSection(${s.id})">Delete</button>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>` : `<div class="glass empty-state">${icon('sections', 38)}<div class="section-title">No Sections Yet</div><div class="muted">Create a section to group students and subjects.</div>${can ? `<button class="btn btn-primary" onclick="editSection()">Add Section</button>` : ''}</div>`}`;
+}
+async function assignSecStudents(secId, secName) {
+  const students = await api('/students');
+  openModal(`${secName} — Students`, `<form id="asg-form">
+    <div class="check-list" style="max-height:260px">${students.map(st=>`<label class="check-row"><input type="checkbox" name="st" value="${st.id}" ${st.section_id===secId?'checked':''}/><span><b>${esc(st.full_name)}</b> (${esc(st.student_number)}) — ${esc(st.section)}</span></label>`).join('') || '<span class="muted">No Students Yet</span>'}</div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Changes</button></div>
+  </form>`);
+  document.getElementById('asg-form').onsubmit = async e => {
+    e.preventDefault();
+    const student_ids = [...e.target.querySelectorAll('input[name=st]:checked')].map(c => Number(c.value));
+    try { const r = await api(`/sections/${secId}/students`, { method: 'POST', body: { student_ids } }); closeModal(); toast(`Assigned ${r.count} student(s).`, 'success'); loadSections(); }
+    catch (err) { modalError(err.message); }
+  };
+}
+function editSection(id = null) {
+  const s = id ? (window._sectionsCache || []).find(x => x.id === id) : null;
+  const subs = window._subjectsCache || [];
+  openModal(s ? 'Edit Section' : 'Add Section', `<form id="sec-form">
+    <div class="field"><label class="field-lbl">Section Name or Number *</label><input name="name" required value="${esc(s?.name || '')}" placeholder="e.g. 1, 2, A, or Section A"/></div>
+    <div class="field"><label class="field-lbl">Department *</label><input name="department" required value="${esc(s?.department || '')}" placeholder="e.g. Computer Science"/></div>
+    <div class="field"><label class="field-lbl">Linked Subjects</label><div class="check-list">${subs.map(x => `<label class="check-row"><input type="checkbox" name="sub" value="${x.id}" ${(s?.subject_ids||[]).includes(x.id)?'checked':''}/>${esc(x.label)}</label>`).join('') || '<span class="muted">No subjects yet</span>'}</div></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Section</button></div>
+  </form>`);
+  document.getElementById('sec-form').onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    const subject_ids = [...f.querySelectorAll('input[name=sub]:checked')].map(c => Number(c.value));
+    try { await api(s ? `/sections/${s.id}` : '/sections', { method: s ? 'PUT' : 'POST', body: { name: f.name.value, department: f.department.value, subject_ids } }); closeModal(); toast('Section saved.', 'success'); loadSections(); }
+    catch (err) { modalError(err.message); }
+  };
+}
+async function delSection(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذه الشعبة؟':'Delete this section?'))) return; try { await api(`/sections/${id}`, { method: 'DELETE' }); toast('Section deleted.', 'warning'); loadSections(); } catch (e) { toast(e.message, 'error'); } }
+async function printSectionCards(secId) {
+  try {
+    const d = await api(`/sections/${secId}/id-cards`);
+    if (!d.cards.length) { toast('No active students in this section.', 'warning'); return; }
+    const ar = state.lang === 'ar';
+    const lbl = ar
+      ? { title: 'بطاقة حضور المحاضرات', name: 'اسم الطالب', id: 'الرقم الجامعي', dept: 'القسم', sec: 'الشعبة', qrCap: 'رمز الحضور',
+          note: 'ملاحظة: هذه البطاقة مخصصة لتسجيل حضور المحاضرات فقط ولا تُعد هوية جامعية رسمية.' }
+      : { title: 'Lecture Attendance Card', name: 'Student Name', id: 'Student ID', dept: 'Department', sec: 'Section', qrCap: 'Attendance QR',
+          note: 'Note: This card is for lecture attendance recording only and is not an official university ID.' };
+    const cardsHTML = d.cards.map(c => {
+      const s = c.student;
+      return `<div class="card">
+        <div class="chdr"><div><div class="uni">${esc(d.university_name)}</div><div class="col">${esc(d.college_name ? d.college_name + ' · ' + lbl.title : lbl.title)}</div></div><div>${vaiLogoSVG(18)}</div></div>
+        <div class="cbody">
+          <div class="cinfo">
+            <div class="span2"><span class="k">${lbl.name}</span><div class="v big">${esc(s.full_name)}</div></div>
+            <div><span class="k">${lbl.id}</span><div class="v cyan">${esc(s.student_number)}</div></div>
+            <div><span class="k">${lbl.sec}</span><div class="v">${esc(s.section)}</div></div>
+            <div class="span2"><span class="k">${lbl.dept}</span><div class="v">${esc(s.department)}</div></div>
+          </div>
+          <div class="cqr"><div class="qrbox">${c.qr_svg}</div><div class="qrcap">${lbl.qrCap}</div></div>
+        </div>
+        <div class="cnote">${lbl.note}</div>
+      </div>`;
+    }).join('');
+    const w = window.open('', '_blank', 'width=960,height=780');
+    w.document.write(`<!DOCTYPE html><html dir="${ar?'rtl':'ltr'}"><head><meta charset="UTF-8"><title>${esc(d.section)} — ${lbl.title}</title>
+      <style>*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      body{margin:12mm;font-family:"Segoe UI",sans-serif;background:#fff}
+      .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8mm}
+      .card{background:linear-gradient(135deg,#0b1120,#152036 60%,#1a1c38);color:#f8fafc;border:1px solid #38bdf8;border-radius:12px;overflow:hidden;page-break-inside:avoid}
+      .chdr{padding:8px 12px;background:rgba(56,189,248,0.12);border-bottom:1px solid rgba(226,232,240,0.14);display:flex;justify-content:space-between;align-items:center}
+      .uni{font-size:11px;font-weight:700}.col{font-size:9.5px;color:#38bdf8;margin-top:1px}
+      .cbody{padding:10px 12px;display:flex;gap:10px;align-items:center;justify-content:space-between}
+      .cinfo{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:6px 8px}.span2{grid-column:1/-1}
+      .k{font-size:8.5px;color:#94a3b8;display:block}.v{font-size:10.5px;font-weight:600}.v.big{font-size:13px;font-weight:700}.v.cyan{color:#38bdf8;font-family:monospace}
+      .cqr{display:flex;flex-direction:column;align-items:center;gap:3px}.qrbox{width:76px;height:76px;background:#fff;padding:3px;border-radius:7px}.qrcap{font-size:8px;color:#94a3b8}
+      .cnote{padding:5px 10px;background:rgba(15,23,42,0.55);border-top:1px solid rgba(226,232,240,0.1);font-size:8.5px;color:#cbd5e1;text-align:center}
+      @page{size:A4;margin:10mm}</style></head>
+      <body><div class="grid">${cardsHTML}</div><script>window.onload=()=>window.print()<\/script></body></html>`);
+    w.document.close();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+/* ---------- Lectures ---------- */
+async function loadLectures() {
+  const el = document.getElementById('page-lectures');
+  const can = hasAny('manage_lectures','manage_assigned_lectures'), canRec = hasPerm('record_attendance');
+  const [rows, subs, secs] = await Promise.all([api('/lectures'), api('/subjects').catch(()=>[]), api('/sections').catch(()=>[])]);
+  window._lecturesCache = rows; window._subjectsCache = subs; window._sectionsCache = secs;
+  el.innerHTML = `<div class="page-header"><div><div class="page-title">Lectures</div><div class="page-sub">Schedule lectures and open biometric attendance sessions</div></div>
+    ${can ? `<button class="btn btn-primary" onclick="editLecture()">Create Lecture</button>` : ''}</div>
+    ${rows.length ? `<div class="glass table-card"><table><thead><tr><th>Date</th><th>Time</th><th>Subject</th><th>Section</th><th>Room</th><th>Attendance</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+      ${rows.map(l => `<tr><td>${esc(l.date)}</td><td>${esc(l.start_time.slice(0,5))}-${esc(l.end_time.slice(0,5))}</td><td><b>${esc(l.subject_code)}</b> · ${esc(l.subject)}</td><td>${esc(l.section)}</td><td>${esc(l.room)}</td><td>${l.attended}/${l.enrolled}</td><td><span class="badge b-${l.status}">${l.status}</span></td>
+        <td style="display:flex;gap:6px;flex-wrap:wrap">
+          ${canRec && l.status==='scheduled' ? `<button class="btn btn-emerald btn-sm" onclick="startLecture(${l.id})">Start</button>` : ''}
+          ${canRec && l.status==='active' ? `<button class="btn btn-primary btn-sm" onclick="openScannerFor(${l.id})">Scanner</button><button class="btn btn-ghost btn-sm" onclick="closeLecture(${l.id})">Close</button>` : ''}
+          <a class="btn btn-ghost btn-sm" href="/api/lectures/${l.id}/print" target="_blank">Print / PDF</a>
+          <a class="btn btn-ghost btn-sm" href="/api/lectures/${l.id}/excel" download>Excel</a>
+          ${can ? `<button class="btn btn-danger btn-sm" onclick="delLecture(${l.id})">Delete</button>` : ''}
+        </td></tr>`).join('')}
+    </tbody></table></div>` : `<div class="glass empty-state">${icon('lectures', 38)}<div class="section-title">No Lectures Scheduled</div><div class="muted">Create a lecture and start its session to launch VAI Scanner.</div>${can ? `<button class="btn btn-primary" onclick="editLecture()">Create Lecture</button>` : ''}</div>`}`;
+}
+function editLecture() {
+  const subs = window._subjectsCache || [], secs = window._sectionsCache || [];
+  const today = new Date().toISOString().slice(0, 10);
+  openModal('Create Lecture', `<form id="lec-form">
+    <div class="field"><label class="field-lbl">Subject *</label><select name="subject_id" required>${subs.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join('')}</select></div>
+    <div class="field"><label class="field-lbl">Section *</label><select name="section_id" required>${secs.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join('')}</select></div>
+    <div class="field"><label class="field-lbl">Date *</label><input name="date" type="date" required value="${today}"/></div>
+    <div class="split-2"><div class="field"><label class="field-lbl">Start *</label><input name="start_time" type="time" required value="09:00"/></div>
+      <div class="field"><label class="field-lbl">End *</label><input name="end_time" type="time" required value="10:30"/></div></div>
+    <div class="field"><label class="field-lbl">Room</label><input name="room" placeholder="e.g. Hall B-204"/></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Lecture</button></div>
+  </form>`);
+  document.getElementById('lec-form').onsubmit = async e => {
+    e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
+    try { await api('/lectures', { method: 'POST', body: fd }); closeModal(); toast('Lecture created.', 'success'); loadLectures(); }
+    catch (err) { modalError(err.message); }
+  };
+}
+async function startLecture(id) { await api(`/lectures/${id}/start`, { method: 'POST' }); toast('Session is now LIVE.', 'success'); openScannerFor(id); }
+async function closeLecture(id) { await api(`/lectures/${id}/close`, { method: 'POST' }); toast('Session closed.', 'info'); loadLectures(); }
+async function delLecture(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذه المحاضرة؟':'Delete this lecture?'))) return; try { await api(`/lectures/${id}`, { method: 'DELETE' }); toast('Lecture deleted.', 'warning'); loadLectures(); } catch (e) { toast(e.message, 'error'); } }
+function openScannerFor(id) { state.activeLectureId = id; state.attendanceTab = 'scanner'; navigate('attendance'); }
+
+/* ---------- Attendance & VAI SCANNER ---------- */
+async function loadAttendance() {
+  const el = document.getElementById('page-attendance'), canRec = hasPerm('record_attendance');
+  if (!canRec) state.attendanceTab = 'records';
+  el.innerHTML = `<div class="page-header"><div><div class="page-title">Attendance</div><div class="page-sub">Centerpiece VAI Scanner and verified attendance logs</div></div>
+    <div class="tabs">${canRec ? `<button class="tab-btn ${state.attendanceTab==='scanner'?'active':''}" onclick="state.attendanceTab='scanner';loadAttendance()">VAI Scanner</button>` : ''}
+      <button class="tab-btn ${state.attendanceTab==='records'?'active':''}" onclick="state.attendanceTab='records';loadAttendance()">Attendance Records</button>
+    </div></div><div id="att-body"></div>`;
+  if (state.attendanceTab === 'scanner' && canRec) await renderScanner();
+  else await renderAttendanceRecords();
+}
+
+async function renderScanner() {
+  stopQrCamera();
+  const host = document.getElementById('att-body');
+  const [lecs, cands] = await Promise.all([api('/lectures'), api('/attendance/candidates')]);
+  const openLecs = lecs.filter(l => l.status !== 'closed');
+  if (!state.activeLectureId && openLecs.length) state.activeLectureId = (openLecs.find(l => l.status === 'active') || openLecs[0]).id;
+  const snap = state.activeLectureId ? await api(`/attendance/session/${state.activeLectureId}`).catch(() => null) : null;
+  const isLive = snap && snap.lecture.status === 'active';
+  const mode = state.scanMode || 'camera';
+  const ar = state.lang === 'ar';
+  const modeMeta = {
+    camera: { icon: 'camera', ready: ar ? 'جاهز لمسح QR بالكاميرا' : 'Ready for Camera QR', label: ar ? 'كاميرا QR' : 'Camera QR' },
+    reader: { icon: 'qr_reader', ready: ar ? 'جاهز لقارئ QR' : 'Ready for QR Reader', label: ar ? 'قارئ QR' : 'QR Reader' },
+    fingerprint: { icon: 'fingerprint', ready: ar ? 'جاهز لمسح البصمة' : 'Ready for Fingerprint', label: ar ? 'البصمة' : 'Fingerprint' },
+  };
+  const curMeta = modeMeta[mode] || modeMeta.camera;
+
+  host.innerHTML = `
+    <div class="glass toolbar" style="margin-bottom:14px">
+      <select id="sc-lec" onchange="state.activeLectureId=Number(this.value);renderScanner()">
+        ${openLecs.length ? openLecs.map(l => `<option value="${l.id}" ${l.id===state.activeLectureId?'selected':''}>${l.status==='active'?'[LIVE] ':''}${esc(l.label)}</option>`).join('') : '<option value="">No open lectures</option>'}
+      </select>
+      ${snap && !isLive ? `<button class="btn btn-emerald" onclick="startLecture(${snap.lecture.id})">Start Session</button>` : ''}
+      ${isLive ? `<button class="btn btn-danger" onclick="closeLecture(${snap.lecture.id}).then(()=>renderScanner())">Close Session</button>` : ''}
+      ${snap ? `<a class="btn" href="/api/lectures/${snap.lecture.id}/excel" download>Export Lecture Excel</a>` : ''}
+    </div>
+    <div class="scanner-layout">
+      <div class="glass scanner-stage">
+        <div style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${(['camera','reader','fingerprint']).map(m => `<button type="button" class="tab-btn ${mode===m?'active':''}" style="display:inline-flex;align-items:center;gap:6px;padding:7px 14px;font-size:12.5px" onclick="setScanMode('${m}')">${icon(modeMeta[m].icon, 16)}<span>${modeMeta[m].label}</span></button>`).join('')}
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="sound-btn" onclick="state.soundMuted=!state.soundMuted;this.textContent=state.soundMuted?(state.lang==='ar'?'صوت: صامت':'Sound: Off'):(state.lang==='ar'?'صوت: مفعل':'Sound: On')">${state.soundMuted ? 'Sound: Off' : 'Sound: On'}</button>
+        </div>
+        <div class="scanner-ring-wrap">
+          <div class="radar-wave"></div><div class="radar-wave w2"></div><div class="radar-wave w3"></div>
+          <div class="scanner-ring ${isLive ? 'state-ready' : 'state-idle'}" id="scanner-ring">
+            <div id="scanner-center-icon" style="color:var(--sc);opacity:0.92">${icon(curMeta.icon, 80)}</div>
+            <div class="scan-laser"></div>
+          </div>
+        </div>
+        <div style="text-align:center">
+          <div id="sc-head" style="font-size:20px;font-weight:700;color:${isLive?'var(--cyan)':'var(--muted)'}">${isLive ? curMeta.ready : (ar ? 'الجلسة لم تبدأ بعد' : 'Session Not Started')}</div>
+          <div id="sc-sub" class="muted" style="margin-top:4px">${isLive ? esc(snap.lecture.subject_code + ' · ' + snap.lecture.section) : (ar ? 'ابدأ جلسة المحاضرة لتفعيل المسح' : 'Start a lecture session to activate scanning')}</div>
+        </div>
+        <div id="sc-result" class="glass" style="width:100%;padding:12px 16px;margin-top:14px;font-size:13px">${ar ? 'بانتظار المسح...' : 'Waiting for scan...'}</div>
+
+        ${mode === 'camera' ? `
+        <div class="glass" style="width:100%;padding:10px 12px;margin-top:12px;display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="cam-sel" onchange="if(_camStream){stopQrCamera();toggleQrCamera();}" style="flex:1;min-width:180px"><option value="">Default Camera (Laptop / USB)</option></select>
+            <button type="button" class="btn btn-primary btn-sm" id="cam-toggle-btn" onclick="toggleQrCamera()">Start Camera QR</button>
+          </div>
+          <div id="cam-box" style="display:none;position:relative;border-radius:12px;overflow:hidden;border:1px solid rgba(56,189,248,0.45);background:#000;max-height:240px">
+            <video id="qr-video" autoplay playsinline muted style="width:100%;max-height:240px;object-fit:cover;display:block"></video>
+            <canvas id="qr-canvas" style="display:none"></canvas>
+            <div style="position:absolute;inset:14% 24%;border:2px solid var(--cyan);border-radius:12px;box-shadow:0 0 0 999px rgba(0,0,0,0.32);pointer-events:none"></div>
+            <div id="cam-status" style="position:absolute;bottom:8px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.82);color:#38bdf8;font-size:11px;font-weight:600;padding:3px 12px;border-radius:99px;pointer-events:none">Scanning for QR...</div>
+          </div>
+          <input id="qr-scan-in" type="hidden"/>
+        </div>` : ''}
+
+        ${mode === 'reader' ? `
+        <form onsubmit="event.preventDefault();triggerQrScan()" style="width:100%;display:flex;gap:8px;margin-top:12px">
+          <input id="qr-scan-in" placeholder="Scan Student QR Card here (USB QR Reader) or enter Student ID..." autocomplete="off"/>
+          <button class="btn btn-emerald" type="submit">Scan QR</button>
+        </form>` : ''}
+
+        ${mode === 'fingerprint' ? `
+        <div style="width:100%;display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center">
+          <select id="mock-fp" style="flex:1;min-width:200px">${cands.map(c => `<option value="${esc(c.fingerprint_id || '')}">${esc(c.label)} [${esc(c.section)}] (${esc(c.fingerprint_id || 'NO-FP')})</option>`).join('')}</select>
+          <button class="btn btn-primary" onclick="triggerScan()">Simulate Fingerprint</button>
+          <button class="btn btn-ghost" onclick="triggerScan('FP-UNKNOWN-000')">Test Unknown</button>
+        </div>` : ''}
+      </div>
+      <div class="glass" style="padding:18px;display:flex;flex-direction:column;gap:12px">
+        <div class="section-title">Session Summary</div>
+        <div class="muted" id="sc-stats">${snap ? (ar ? `الحضور: <b>${snap.present}</b> · متأخر: <b>${snap.late}</b> · المتبقي: <b>${snap.remaining}</b> / ${snap.enrolled}` : `Present: <b>${snap.present}</b> · Late: <b>${snap.late}</b> · Remaining: <b>${snap.remaining}</b> / ${snap.enrolled}`) : 'No active session'}</div>
+        <div class="section-title" style="margin-top:6px">Live Check-Ins</div>
+        <div style="overflow-y:auto;max-height:330px"><table><thead><tr><th>Student</th><th>Time</th><th>Status</th></tr></thead><tbody id="sc-feed">
+          ${(snap?.feed || []).map(r => `<tr><td>${esc(r.student)}</td><td>${esc(String(r.time).slice(11,16))}</td><td><span class="badge b-${r.status}">${r.status}</span></td></tr>`).join('') || '<tr><td colspan="3" class="muted">No scans yet</td></tr>'}
+        </tbody></table></div>
+      </div>
+    </div>`;
+  if (mode === 'reader' && isLive) setTimeout(() => document.getElementById('qr-scan-in')?.focus(), 80);
+  if (mode === 'camera') populateCameraList();
+}
+function setScanMode(mode) {
+  stopQrCamera();
+  state.scanMode = mode;
+  renderScanner();
+}
+
+let _camStream = null, _camLoopId = null, _lastQr = { code: '', at: 0 };
+async function populateCameraList() {
+  const sel = document.getElementById('cam-sel');
+  if (!sel || !navigator.mediaDevices?.enumerateDevices) return;
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    if (devs.length) {
+      const cur = sel.value;
+      sel.innerHTML = `<option value="">Default Camera (Laptop / USB)</option>` + devs.map((d, i) =>
+        `<option value="${esc(d.deviceId)}" ${cur===d.deviceId?'selected':''}>${esc(d.label || ('Camera ' + (i + 1)))}</option>`
+      ).join('');
+    }
+  } catch (_) {}
+}
+function stopQrCamera() {
+  if (_camLoopId) { cancelAnimationFrame(_camLoopId); _camLoopId = null; }
+  if (_camStream) { _camStream.getTracks().forEach(t => t.stop()); _camStream = null; }
+  const box = document.getElementById('cam-box'), btn = document.getElementById('cam-toggle-btn');
+  if (box) box.style.display = 'none';
+  if (btn) btn.textContent = state.lang === 'ar' ? 'فتح كاميرا QR' : 'Start Camera QR';
+}
+async function toggleQrCamera() {
+  if (_camStream) { stopQrCamera(); return; }
+  if (!navigator.mediaDevices?.getUserMedia) { toast('Camera API is not available in this browser.', 'error'); return; }
+  const sel = document.getElementById('cam-sel'), video = document.getElementById('qr-video'), canvas = document.getElementById('qr-canvas'), box = document.getElementById('cam-box'), btn = document.getElementById('cam-toggle-btn'), st = document.getElementById('cam-status');
+  try {
+    const devId = sel?.value;
+    const constraints = devId
+      ? { video: { deviceId: { exact: devId }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }
+      : { video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
+    _camStream = await navigator.mediaDevices.getUserMedia(constraints);
+    video.srcObject = _camStream;
+    await video.play();
+    box.style.display = 'block';
+    btn.textContent = state.lang === 'ar' ? 'إيقاف الكاميرا' : 'Stop Camera';
+    if (st) st.textContent = state.lang === 'ar' ? 'وجّه رمز QR أمام الكاميرا...' : 'Hold QR code in front of camera...';
+    await populateCameraList();
+
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    let lastTick = 0;
+    const scanFrame = async (ts) => {
+      if (!_camStream) return;
+      if (ts - lastTick >= 120 && video.readyState >= 2 && video.videoWidth > 0) {
+        lastTick = ts;
+        const scale = Math.min(1, 640 / video.videoWidth);
+        const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
+        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+        ctx.drawImage(video, 0, 0, w, h);
+        const img = ctx.getImageData(0, 0, w, h);
+        let val = '';
+        if (typeof window.jsQR === 'function') {
+          const hit = window.jsQR(img.data, w, h, { inversionAttempts: 'attemptBoth' });
+          if (hit && hit.data) val = hit.data.trim();
+        }
+        if (val) {
+          const now = Date.now();
+          if (val !== _lastQr.code || now - _lastQr.at > 2600) {
+            _lastQr = { code: val, at: now };
+            if (st) { st.textContent = (state.lang === 'ar' ? 'تمت القراءة: ' : 'Detected: ') + val; st.style.color = '#34d399'; }
+            const inp = document.getElementById('qr-scan-in');
+            if (inp) { inp.value = val; await triggerQrScan(); }
+            setTimeout(() => { if (st) { st.textContent = state.lang === 'ar' ? 'وجّه رمز QR أمام الكاميرا...' : 'Hold QR code in front of camera...'; st.style.color = '#38bdf8'; } }, 1800);
+          }
+        }
+      }
+      _camLoopId = requestAnimationFrame(scanFrame);
+    };
+    _camLoopId = requestAnimationFrame(scanFrame);
+  } catch (err) {
+    stopQrCamera();
+    toast('Camera access denied or unavailable: ' + err.message, 'error');
+  }
+}
+
+async function triggerQrScan() {
+  const inp = document.getElementById('qr-scan-in');
+  const code = (inp?.value || '').trim();
+  if (!code) return;
+  inp.value = '';
+  const ring = document.getElementById('scanner-ring'), head = document.getElementById('sc-head'), sub = document.getElementById('sc-sub');
+  ring.className = 'scanner-ring state-scanning';
+  head.textContent = 'Scanning QR Code...'; head.style.color = 'var(--violet)';
+  sub.textContent = 'Verifying Student ID Card';
+  await new Promise(r => setTimeout(r, 260));
+  try {
+    const res = await api('/attendance/scan-qr', { method: 'POST', body: { lecture_id: state.activeLectureId, qr_payload: code } });
+    await showScanOutcome(res);
+  } catch (err) { toast(err.message, 'error'); }
+  inp?.focus();
+}
+
+function playScanTone(kind) {
+  if (state.soundMuted) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    const ctx = window._vaiAudio || (window._vaiAudio = new AC());
+    const freqs = kind === 'success' ? [660, 880] : kind === 'warning' ? [440, 390] : [260];
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = 'sine'; osc.frequency.value = f;
+      const t0 = ctx.currentTime + idx * 0.09;
+      g.gain.setValueAtTime(0.001, t0); g.gain.exponentialRampToValueAtTime(0.11, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
+      osc.connect(g); g.connect(ctx.destination); osc.start(t0); osc.stop(t0 + 0.15);
+    });
+  } catch (_) {}
+}
+
+function localizeScanResult(res) {
+  if (state.lang !== 'ar') return { title: res.title, message: res.message, status: res.status || '' };
+  const titles = {
+    success: 'تم تسجيل الحضور بنجاح',
+    duplicate: 'تم تسجيل الحضور مسبقًا',
+    not_assigned: 'الطالب غير مسجل في هذه الشعبة',
+    not_found: 'الطالب غير موجود',
+    inactive: 'حساب الطالب غير نشط',
+    no_session: 'لا توجد جلسة محاضرة نشطة',
+  };
+  const stMap = { present: 'حاضر', late: 'متأخر', absent: 'غائب' };
+  let msg = res.message || '';
+  if (res.outcome === 'duplicate') {
+    const t = res.recorded_at ? String(res.recorded_at).slice(11, 16) : (msg.match(/\d{2}:\d{2}/)?.[0] || '');
+    msg = t ? `تم تسجيل الحضور مسبقًا الساعة ${t}.` : 'تم تسجيل حضور هذا الطالب مسبقًا في هذه المحاضرة.';
+  } else if (res.outcome === 'not_assigned') {
+    msg = res.student && res.lecture
+      ? `${res.student.full_name} ينتمي إلى الشعبة ${res.student.section} وليس الشعبة ${res.lecture.section}.`
+      : 'هذا الطالب مسجل في شعبة أخرى.';
+  } else if (res.outcome === 'not_found') {
+    msg = msg.includes('QR') ? 'رمز QR غير صالح أو غير مرتبط بأي طالب.' : 'هذه البصمة أو البطاقة غير مرتبطة بأي طالب.';
+  } else if (res.outcome === 'no_session') {
+    msg = 'ابدأ جلسة المحاضرة أولًا قبل تسجيل الحضور.';
+  } else if (res.outcome === 'inactive') {
+    msg = 'حالة الطالب غير نشطة حاليًا.';
+  } else if (res.outcome === 'success') {
+    msg = res.status === 'late' ? 'حضور متأخر' : 'في الوقت المحدد';
+  }
+  return { title: titles[res.outcome] || res.title, message: msg, status: stMap[res.status] || res.status || '' };
+}
+
+async function showScanOutcome(res) {
+  const ring = document.getElementById('scanner-ring'), head = document.getElementById('sc-head'), sub = document.getElementById('sc-sub'), box = document.getElementById('sc-result');
+  const ar = state.lang === 'ar';
+  const loc = localizeScanResult(res);
+  if (res.ok) {
+    playScanTone('success');
+    ring.className = 'scanner-ring state-success'; head.textContent = ar ? 'تم التحقق بنجاح' : 'SUCCESS'; head.style.color = 'var(--emerald)';
+    sub.textContent = `${res.student.full_name} · ${loc.status}`;
+    box.innerHTML = `<b style="color:var(--emerald)">${ar ? 'تم تسجيل الحضور' : 'VERIFIED'}</b> | <b>${esc(res.student.full_name)}</b> (${esc(res.student.student_number)}) · ${esc(res.lecture.subject_code)} · ${esc(res.student.section)} · <b>${esc(loc.status.toUpperCase())}</b>`;
+    toast((ar ? 'تم تسجيل حضور: ' : 'Attendance recorded: ') + res.student.full_name, 'success');
+    const lid = res.lecture?.id || state.activeLectureId;
+    if (lid) {
+      const snap = await api(`/attendance/session/${lid}`);
+      document.getElementById('sc-stats').innerHTML = ar
+        ? `الحضور: <b>${snap.present}</b> · متأخر: <b>${snap.late}</b> · المتبقي: <b>${snap.remaining}</b> / ${snap.enrolled}`
+        : `Present: <b>${snap.present}</b> · Late: <b>${snap.late}</b> · Remaining: <b>${snap.remaining}</b> / ${snap.enrolled}`;
+      document.getElementById('sc-feed').innerHTML = snap.feed.map(r => `<tr><td>${esc(r.student)}</td><td>${esc(String(r.time).slice(11,16))}</td><td><span class="badge b-${r.status}">${r.status}</span></td></tr>`).join('');
+    }
+  } else if (['duplicate','not_assigned','inactive'].includes(res.outcome)) {
+    playScanTone('warning');
+    ring.className = 'scanner-ring state-warning'; head.textContent = loc.title; head.style.color = 'var(--amber)';
+    sub.textContent = loc.message; box.innerHTML = `<b style="color:var(--amber)">${esc(loc.title)}</b> — ${esc(loc.message)}`;
+    toast(loc.title, 'warning');
+  } else {
+    playScanTone('error');
+    ring.className = 'scanner-ring state-error'; head.textContent = loc.title; head.style.color = 'var(--danger)';
+    sub.textContent = loc.message; box.innerHTML = `<b style="color:var(--danger)">${esc(loc.title)}</b> — ${esc(loc.message)}`;
+    toast(loc.title, 'error');
+  }
+  setTimeout(() => {
+    if (document.getElementById('scanner-ring')) {
+      document.getElementById('scanner-ring').className = 'scanner-ring state-ready';
+      const readyTxt = state.scanMode === 'camera' ? (ar ? 'جاهز لمسح QR بالكاميرا' : 'Ready for Camera QR')
+        : state.scanMode === 'reader' ? (ar ? 'جاهز لقارئ QR' : 'Ready for QR Reader')
+        : (ar ? 'جاهز لمسح البصمة' : 'Ready for Fingerprint');
+      document.getElementById('sc-head').textContent = readyTxt;
+      document.getElementById('sc-head').style.color = 'var(--cyan)';
+    }
+  }, 2400);
+}
+
+async function triggerScan(forcedFp = null) {
+  if (!state.activeLectureId) { toast('Select a lecture first.', 'warning'); return; }
+  const fp = forcedFp ?? document.getElementById('mock-fp')?.value;
+  if (!fp) { toast('Selected student has no enrolled Fingerprint ID.', 'warning'); return; }
+  const ring = document.getElementById('scanner-ring'), head = document.getElementById('sc-head'), sub = document.getElementById('sc-sub');
+  ring.className = 'scanner-ring state-scanning';
+  head.textContent = 'Scanning Fingerprint...'; head.style.color = 'var(--violet)';
+  sub.textContent = 'Verifying biometric template';
+  await new Promise(r => setTimeout(r, 420));
+  try {
+    const res = await api('/attendance/scan', { method: 'POST', body: { lecture_id: state.activeLectureId, fingerprint_id: fp } });
+    await showScanOutcome(res);
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+async function renderAttendanceRecords() {
+  const host = document.getElementById('att-body');
+  const [subs, secs] = await Promise.all([api('/subjects').catch(()=>[]), api('/sections').catch(()=>[])]);
+  const today = new Date().toISOString().slice(0, 10);
+  const d30 = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+  host.innerHTML = `
+    <div class="glass toolbar" style="margin-bottom:12px">
+      <input id="ar-q" placeholder="Search student, ID or subject..." oninput="filterAttendanceRecords()"/>
+      <input id="ar-from" type="date" value="${d30}" onchange="filterAttendanceRecords()"/>
+      <input id="ar-to" type="date" value="${today}" onchange="filterAttendanceRecords()"/>
+      <select id="ar-sub" onchange="filterAttendanceRecords()"><option value="">All Subjects</option>${subs.map(s=>`<option value="${s.id}">${esc(s.label)}</option>`).join('')}</select>
+      <select id="ar-sec" onchange="filterAttendanceRecords()"><option value="">All Sections</option>${secs.map(s=>`<option value="${s.id}">${esc(s.label)}</option>`).join('')}</select>
+      <select id="ar-st" onchange="filterAttendanceRecords()"><option value="">All Statuses</option><option value="present">Present</option><option value="late">Late</option><option value="absent">Absent</option></select>
+    </div>
+    <div id="ar-table-host"></div>`;
+  await filterAttendanceRecords();
+}
+async function filterAttendanceRecords() {
+  const can = hasPerm('manage_attendance');
+  const qs = new URLSearchParams({
+    search: document.getElementById('ar-q')?.value || '',
+    date_from: document.getElementById('ar-from')?.value || '',
+    date_to: document.getElementById('ar-to')?.value || '',
+    subject_id: document.getElementById('ar-sub')?.value || '',
+    section_id: document.getElementById('ar-sec')?.value || '',
+    status: document.getElementById('ar-st')?.value || '',
+  });
+  const rows = await api('/attendance?' + qs.toString());
+  document.getElementById('ar-table-host').innerHTML = `<div class="glass table-card"><table><thead><tr><th>Date</th><th>Time</th><th>Student ID</th><th>Student</th><th>Subject</th><th>Section</th><th>Method</th><th>Status</th>${can?'<th>Actions</th>':''}</tr></thead><tbody>
+    ${rows.map(r => {
+      const nxt = r.status === 'present' ? 'late' : 'present';
+      return `<tr><td>${esc(r.date)}</td><td>${esc(String(r.time).slice(11,16))}</td><td>${esc(r.student_number)}</td><td><b>${esc(r.student)}</b></td><td>${esc(r.subject_code)}</td><td>${esc(r.section)}</td><td class="muted">${esc(r.method)}</td><td><span class="badge b-${r.status}">${r.status}</span></td>
+        ${can ? `<td style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" onclick="api('/attendance/${r.id}',{method:'PUT',body:{status:'${nxt}'}}).then(()=>{toast('Updated.','success');filterAttendanceRecords()})">Mark ${nxt}</button><button class="btn btn-danger btn-sm" onclick="api('/attendance/${r.id}',{method:'DELETE'}).then(()=>{toast('Deleted.','warning');filterAttendanceRecords()})">Delete</button></td>` : ''}</tr>`;
+    }).join('') || '<tr><td colspan="9" class="muted">No attendance records match the filters.</td></tr>'}
+  </tbody></table></div>`;
+}
+
+/* ---------- Reports Center & Excel Export ---------- */
+async function loadReports() {
+  const el = document.getElementById('page-reports'), canXls = hasPerm('export_excel');
+  const type = window._repType || 'student';
+  const rep = await api(`/reports?type=${type}`);
+  el.innerHTML = `<div class="page-header"><div><div class="page-title">Reports Center</div><div class="page-sub">${esc(rep.title)} · ${esc(rep.subtitle)}</div></div>
+    ${canXls ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="/api/reports/excel-all" download>Export All Data (.xlsx)</a><a class="btn btn-primary" href="/api/reports/excel?type=${type}" download>Export Excel (.xlsx)</a></div>` : ''}</div>
+    <div class="glass toolbar">
+      <select onchange="window._repType=this.value;loadReports()">${rep.types.map(([k, t]) => `<option value="${k}" ${k===type?'selected':''}>${esc(t)}</option>`).join('')}</select>
+    </div>
+    <div class="kpi-grid">${Object.entries(rep.summary).map(([k, v]) => `<div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${esc(k)}</div><div class="kpi-val" style="font-size:22px;color:var(--cyan)">${esc(v)}</div></div>`).join('')}</div>
+    <div class="glass table-card"><table><thead><tr>${rep.columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>
+      ${rep.rows.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${rep.columns.length}" class="muted">No data for this report yet.</td></tr>`}
+    </tbody></table></div>`;
+}
+
+/* ---------- Access Control (Accounts, Roles, Audit Logs) ---------- */
+async function loadAccounts() {
+  const el = document.getElementById('page-accounts');
+  const t = state.accountsTab;
+  el.innerHTML = `<div class="page-header"><div><div class="page-title">Access Control</div><div class="page-sub">Accounts, Role-Based Access Control (RBAC) and Audit Logs</div></div>
+    <div class="tabs">
+      ${hasPerm('manage_users') ? `<button class="tab-btn ${t==='users'?'active':''}" onclick="state.accountsTab='users';loadAccounts()">Account Management</button>` : ''}
+      ${hasPerm('manage_roles') ? `<button class="tab-btn ${t==='roles'?'active':''}" onclick="state.accountsTab='roles';loadAccounts()">Roles & Permissions</button>` : ''}
+      ${hasPerm('view_audit_logs') ? `<button class="tab-btn ${t==='audit'?'active':''}" onclick="state.accountsTab='audit';loadAccounts()">Audit Logs</button>` : ''}
+    </div></div><div id="acc-body"></div>`;
+  const host = document.getElementById('acc-body');
+  if (t === 'users' && hasPerm('manage_users')) {
+    const rdata = await api('/roles');
+    window._rolesCache = rdata.roles;
+    host.innerHTML = `
+      <div class="glass toolbar" style="margin-bottom:12px">
+        <input id="u-q" placeholder="Search by name or username..." oninput="filterUsers()"/>
+        <select id="u-role" onchange="filterUsers()"><option value="">All Roles</option>${rdata.roles.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
+        <select id="u-st" onchange="filterUsers()"><option value="">All Statuses</option><option value="active">Active</option><option value="disabled">Disabled</option></select>
+        <button class="btn btn-primary" onclick="editAccountModal()">Add Account</button>
+      </div>
+      <div id="u-table-host"></div>`;
+    await filterUsers();
+  } else if (t === 'roles' && hasPerm('manage_roles')) {
+    const rdata = await api('/roles');
+    window._rolesCache = rdata.roles; window._permsCache = rdata.permissions;
+    host.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="btn btn-primary" onclick="editRoleModal()">New Role</button></div>
+      <div class="glass table-card"><table><thead><tr><th>Role</th><th>Description</th><th>Users</th><th>Permissions</th><th>Actions</th></tr></thead><tbody>
+      ${rdata.roles.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${esc(r.description)}</td><td>${r.users}</td><td>${r.permissions.length} permission(s)</td>
+        <td style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" onclick="editRoleModal(${r.id})">Edit</button>${r.locked?'':`<button class="btn btn-danger btn-sm" onclick="delRole(${r.id})">Delete</button>`}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  } else if (hasPerm('view_audit_logs')) {
+    const logs = await api('/audit');
+    host.innerHTML = `<div class="glass table-card"><table><thead><tr><th>Timestamp</th><th>Actor</th><th>Action</th><th>Entity</th><th>Result</th><th>Details</th></tr></thead><tbody>
+      ${logs.map(l => `<tr><td>${esc(String(l.created_at).replace('T',' ').slice(0,19))}</td><td><b>${esc(l.actor)}</b></td><td><code>${esc(l.action)}</code></td><td>${esc(l.entity_type)} #${esc(l.entity_id)}</td><td><span class="badge b-${l.result}">${l.result}</span></td><td class="muted">${esc(l.details)}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  }
+}
+async function filterUsers() {
+  const qs = new URLSearchParams({
+    search: document.getElementById('u-q')?.value || '',
+    role_id: document.getElementById('u-role')?.value || '',
+    status: document.getElementById('u-st')?.value || '',
+  });
+  const users = await api('/users?' + qs.toString());
+  window._usersCache = users;
+  document.getElementById('u-table-host').innerHTML = `<div class="glass table-card"><table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+    ${users.map(u => {
+      const canTouch = !u.is_primary || state.user?.user_id === u.id;
+      const primTag = u.is_primary ? ` <span class="badge b-scheduled" style="font-size:10px;margin-inline-start:6px">${state.lang==='ar'?'الحساب الرئيسي':'Primary'}</span>` : '';
+      return `<tr><td><b>${esc(u.name)}</b>${primTag}</td><td>@${esc(u.username)}</td><td>${esc(u.role)}</td><td><span class="badge b-${u.status.toLowerCase()}">${u.status}</span></td>
+      <td style="display:flex;gap:6px;flex-wrap:wrap">
+        ${canTouch ? `<button class="btn btn-ghost btn-sm" onclick="editAccountModal(${u.id})">Edit</button>
+        <button class="btn btn-emerald btn-sm" onclick="changePwModal(${u.id},'${esc(u.username)}')">Change Password</button>` : ''}
+        ${!u.is_primary ? `<button class="btn btn-ghost btn-sm" onclick="toggleUser(${u.id},${!u.is_active})">${u.is_active?'Disable':'Enable'}</button>
+        <button class="btn btn-danger btn-sm" onclick="delUser(${u.id})">Delete</button>` : ''}
+      </td></tr>`;
+    }).join('') || '<tr><td colspan="5" class="muted">No accounts found.</td></tr>'}
+  </tbody></table></div>`;
+}
+function editAccountModal(id = null) {
+  const u = id ? (window._usersCache || []).find(x => x.id === id) : null;
+  const roles = window._rolesCache || [];
+  openModal(u ? 'Edit Account' : 'Add Account', `<form id="acc-form">
+    <div class="field"><label class="field-lbl">Name *</label><input name="name" required value="${esc(u?.name||'')}" placeholder="e.g. Ahmed Ali"/></div>
+    <div class="field"><label class="field-lbl">Username *</label><input name="username" required value="${esc(u?.username||'')}" placeholder="e.g. ahmed"/></div>
+    <div class="field"><label class="field-lbl">${u ? 'New Password (Optional)' : 'Password *'}</label>
+      <div style="display:flex;gap:6px"><input id="acc-pw-in" name="password" type="password" ${u?'':'required'} placeholder="Min 8 chars, mixed"/>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="const p=document.getElementById('acc-pw-in');p.type=p.type==='password'?'text':'password'">Show</button></div>
+    </div>
+    <div class="field"><label class="field-lbl">Role *</label><select name="role_id" ${u && state.user?.user_id===u.id ? 'disabled' : ''}>${roles.map(r => `<option value="${r.id}" ${u?.role_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">${u?'Save Changes':'Create Account'}</button></div>
+  </form>`);
+  document.getElementById('acc-form').onsubmit = async e => {
+    e.preventDefault();
+    const sel = e.target.querySelector('select[name=role_id]'); const wasDis = sel?.disabled; if (sel) sel.disabled = false;
+    const fd = Object.fromEntries(new FormData(e.target));
+    if (sel) sel.disabled = wasDis;
+    try { await api(u ? `/users/${u.id}` : '/users', { method: u ? 'PUT' : 'POST', body: fd }); closeModal(); toast(u ? 'Account updated.' : 'Account created.', 'success'); filterUsers(); }
+    catch (err) { modalError(err.message); }
+  };
+}
+function changePwModal(id, username) {
+  openModal(`${state.lang==='ar'?'تغيير كلمة المرور':'Change Password'} — @${username}`, `<form id="pw-form">
+    <div class="field"><label class="field-lbl">New Password *</label>
+      <div style="display:flex;gap:6px"><input id="chg-pw-1" name="password" type="password" required placeholder="Min 8 chars, mixed"/>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="const p=document.getElementById('chg-pw-1'),q=document.getElementById('chg-pw-2');const t=p.type==='password'?'text':'password';p.type=q.type=t">Show</button></div>
+    </div>
+    <div class="field"><label class="field-lbl">Confirm Password *</label><input id="chg-pw-2" name="confirm" type="password" required/></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Update Password</button></div>
+  </form>`);
+  document.getElementById('pw-form').onsubmit = async e => {
+    e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
+    try { await api(`/users/${id}/password`, { method: 'POST', body: fd }); closeModal(); toast('Password updated.', 'success'); }
+    catch (err) { modalError(err.message); }
+  };
+}
+function editRoleModal(id = null) {
+  const r = id ? (window._rolesCache || []).find(x => x.id === id) : null;
+  const perms = window._permsCache || [];
+  openModal(r ? `Edit Role — ${r.name}` : 'Create Role', `<form id="role-form">
+    <div class="field"><label class="field-lbl">Role Name *</label><input name="name" required value="${esc(r?.name||'')}" ${r?.locked?'disabled':''}/></div>
+    <div class="field"><label class="field-lbl">Description</label><input name="description" value="${esc(r?.description||'')}"/></div>
+    <div class="field"><label class="field-lbl">Permissions</label><div class="check-list" style="max-height:220px">${perms.map(p=>`<label class="check-row"><input type="checkbox" name="perm" value="${esc(p.code)}" ${(r?.permissions||[]).includes(p.code)?'checked':''} ${r?.locked?'disabled':''}/><span><b>${esc(p.code)}</b> — ${esc(p.description)}</span></label>`).join('')}</div></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Role</button></div>
+  </form>`);
+  document.getElementById('role-form').onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    const permissions = [...f.querySelectorAll('input[name=perm]:checked')].map(c => c.value);
+    try { await api(r ? `/roles/${r.id}` : '/roles', { method: r ? 'PUT' : 'POST', body: { name: r?.locked ? r.name : f.name.value, description: f.description.value, permissions } }); closeModal(); toast('Role saved.', 'success'); loadAccounts(); }
+    catch (err) { modalError(err.message); }
+  };
+}
+async function delRole(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذا الدور؟':'Delete this role?'))) return; try { await api(`/roles/${id}`, { method: 'DELETE' }); toast('Role deleted.', 'warning'); loadAccounts(); } catch (e) { toast(e.message, 'error'); } }
+async function toggleUser(id, active) { try { await api(`/users/${id}/active`, { method: 'POST', body: { active } }); toast('Account status updated.', 'info'); filterUsers(); } catch (e) { toast(e.message, 'error'); } }
+async function delUser(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذا الحساب؟':'Delete this account?'))) return; try { await api(`/users/${id}`, { method: 'DELETE' }); toast('Account deleted.', 'warning'); filterUsers(); } catch (e) { toast(e.message, 'error'); } }
+
+/* ---------- Settings & Backup ---------- */
+async function loadSettings() {
+  const el = document.getElementById('page-settings');
+  const cfg = await api('/settings');
+  const curTheme = document.documentElement.getAttribute('data-theme');
+  el.innerHTML = `<div class="page-header"><div><div class="page-title">Settings</div><div class="page-sub">Appearance, institution policy and data backup</div></div></div>
+    <div class="glass" style="padding:20px;max-width:680px">
+      <div class="section-title" style="margin-bottom:12px">Glass Theme</div>
+      <div style="display:flex;gap:10px;margin-bottom:16px">
+        <button class="btn ${curTheme==='dark'?'btn-primary':''}" onclick="setTheme('dark');loadSettings()">Dark Glass</button>
+        <button class="btn ${curTheme==='light'?'btn-primary':''}" onclick="setTheme('light');loadSettings()">Light Glass</button>
+      </div>
+      <div class="section-title" style="margin-bottom:10px">Language / اللغة</div>
+      <div style="display:flex;gap:10px">
+        <button class="btn ${state.lang==='ar'?'btn-primary':''}" onclick="setLang('ar')">العربية (RTL)</button>
+        <button class="btn ${state.lang==='en'?'btn-primary':''}" onclick="setLang('en')">English (LTR)</button>
+      </div>
+    </div>
+    <div class="glass" style="padding:20px;max-width:680px">
+      <div class="section-title" style="margin-bottom:12px">Account Security — Change Password</div>
+      <form id="self-pw-form">
+        <div class="field"><label class="field-lbl">Current Password *</label><input name="current" type="password" required autocomplete="current-password"/></div>
+        <div class="split-2">
+          <div class="field"><label class="field-lbl">New Password *</label><input name="password" type="password" required autocomplete="new-password" placeholder="Min 8 chars, mixed"/></div>
+          <div class="field"><label class="field-lbl">Confirm Password *</label><input name="confirm" type="password" required autocomplete="new-password"/></div>
+        </div>
+        <button class="btn btn-primary" type="submit">Update Password</button>
+      </form>
+    </div>
+    ${hasPerm('manage_settings') ? `<div class="glass" style="padding:20px;max-width:680px">
+      <div class="section-title" style="margin-bottom:12px">Institution & Attendance Policy</div>
+      <form id="set-form">
+        <div class="field"><label class="field-lbl">University Name</label><input name="university_name" value="${esc(cfg.university_name)}"/></div>
+        <div class="field"><label class="field-lbl">College Name</label><input name="college_name" value="${esc(cfg.college_name || '')}" placeholder="e.g. College of Computer Science"/></div>
+        <div class="field"><label class="field-lbl">Default Department</label><input name="department_name" value="${esc(cfg.department_name)}"/></div>
+        <div class="field"><label class="field-lbl">Attendance Recording Timing</label>
+          <select id="att-timing-sel" name="attendance_timing" onchange="syncLateTiming()">
+            <option value="start" ${(cfg.attendance_timing||'start')==='start'?'selected':''}>At Start of Lecture (Apply Late Threshold)</option>
+            <option value="end" ${cfg.attendance_timing==='end'?'selected':''}>At End of Lecture / Exit (Disable Late Threshold)</option>
+          </select>
+        </div>
+        <div class="split-2">
+          <div class="field"><label class="field-lbl">Late Threshold (min)</label><input id="late-min-in" name="late_threshold_minutes" type="number" value="${cfg.late_threshold_minutes}"/><div id="late-note" class="muted" style="font-size:11px;margin-top:4px;display:none">Late threshold is disabled when recording attendance at lecture exit.</div></div>
+          <div class="field"><label class="field-lbl">Session Timeout (min)</label><input name="session_timeout_minutes" type="number" value="${cfg.session_timeout_minutes}"/></div>
+        </div>
+        <button class="btn btn-primary" type="submit">Save Settings</button>
+      </form>
+    </div>` : ''}
+    ${hasPerm('manage_backup') ? `<div class="glass" style="padding:20px;max-width:680px">
+      <div class="section-title" style="margin-bottom:8px">Backup & Portability</div>
+      <p class="muted" style="margin-bottom:12px">Create a local SQLite snapshot or export portable JSON.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn btn-emerald" onclick="api('/backup/db',{method:'POST'}).then(r=>toast('Backup saved: '+r.file,'success')).catch(e=>toast(e.message,'error'))">Backup Database</button>
+        ${hasPerm('export_excel') ? `<a class="btn btn-primary" href="/api/reports/excel-all" download>Export All Data (.xlsx)</a>` : ''}
+        <a class="btn" href="/api/backup/json" download>Export JSON</a>
+        <label class="btn" style="cursor:pointer">Import JSON<input type="file" accept=".json" style="display:none" onchange="importJsonFile(this)"/></label>
+      </div>
+    </div>` : ''}`;
+  window.importJsonFile = async input => {
+    const file = input.files?.[0]; if (!file) return;
+    try {
+      const payload = JSON.parse(await file.text());
+      const res = await api('/backup/import-json', { method: 'POST', body: payload });
+      toast(`Imported ${res.counts.students} students, ${res.counts.attendance} records.`, 'success');
+    } catch (err) { toast(err.message, 'error'); }
+    input.value = '';
+  };
+  window.syncLateTiming = () => {
+    const sel = document.getElementById('att-timing-sel'), inp = document.getElementById('late-min-in'), note = document.getElementById('late-note');
+    if (!sel || !inp) return;
+    const isEnd = sel.value === 'end';
+    inp.disabled = isEnd;
+    inp.style.opacity = isEnd ? '0.45' : '1';
+    if (note) note.style.display = isEnd ? 'block' : 'none';
+  };
+  syncLateTiming();
+  const sf = document.getElementById('set-form');
+  if (sf) sf.onsubmit = async e => {
+    e.preventDefault();
+    const inp = document.getElementById('late-min-in');
+    const wasDis = inp?.disabled; if (inp) inp.disabled = false;
+    const fd = Object.fromEntries(new FormData(e.target));
+    if (inp) inp.disabled = wasDis;
+    try { await api('/settings', { method: 'PUT', body: fd }); toast('Settings saved.', 'success'); } catch (err) { toast(err.message, 'error'); }
+  };
+  const pf = document.getElementById('self-pw-form');
+  if (pf) pf.onsubmit = async e => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    try { await api('/auth/change-password', { method: 'POST', body: fd }); e.target.reset(); toast('Password updated.', 'success'); }
+    catch (err) { toast(err.message, 'error'); }
+  };
+}
+
+/* ---------- Bilingual i18n (Arabic RTL / English LTR) ---------- */
+const AR_DICT = {
+  "Verified Attendance": "نظام الحضور الذكي",
+  "Create Administrator": "إنشاء المدير الأول",
+  "First-time setup. Create the primary administrator account.": "الإعداد الأولي للنظام — أنشئ حساب المدير الرئيسي.",
+  "VAI Login": "تسجيل الدخول — VAI",
+  "Sign in with your university account": "سجّل الدخول بحسابك الجامعي",
+  "Name": "الاسم", "Name *": "الاسم *", "Username": "اسم المستخدم", "Username *": "اسم المستخدم *",
+  "Password": "كلمة المرور", "Password *": "كلمة المرور *", "Confirm Password": "تأكيد كلمة المرور",
+  "Confirm Password *": "تأكيد كلمة المرور *", "New Password *": "كلمة المرور الجديدة *", "Current Password *": "كلمة المرور الحالية *",
+  "Account Security — Change Password": "أمان الحساب — تغيير كلمة المرور",
+  "Sign In": "تسجيل الدخول", "Verifying...": "جارٍ التحقق...", "Show": "إظهار", "Sign Out": "تسجيل الخروج",
+  "Light Glass": "الزجاج الفاتح", "Dark Glass": "الزجاج الداكن",
+  "Dashboard": "لوحة التحكم", "Students": "الطلاب", "Subjects": "المواد الدراسية", "Sections": "الشعب",
+  "Lectures": "المحاضرات", "Attendance": "الحضور", "Reports": "التقارير", "Accounts": "الحسابات", "Settings": "الإعدادات",
+  "Welcome to VAI — Verified Attendance Intelligence": "مرحبًا بك في VAI — نظام الذكاء الموثّق للحضور الجامعي",
+  "Refresh": "تحديث", "Total Students": "إجمالي الطلاب", "Present Today": "الحضور اليوم", "Absent Today": "الغياب اليوم",
+  "Attendance Rate": "نسبة الحضور", "Active Lectures": "المحاضرات النشطة", "Daily Attendance": "الحضور اليومي",
+  "Weekly Attendance": "الحضور الأسبوعي", "Attendance by Section": "الحضور حسب الشعبة", "Attendance by Subject": "الحضور حسب المادة",
+  "Last 14 days": "آخر 14 يومًا", "8-week trend": "اتجاه آخر 8 أسابيع", "30-day breakdown": "تفصيل آخر 30 يومًا",
+  "Today's Lectures": "محاضرات اليوم", "Recent Check-Ins": "آخر عمليات الحضور",
+  "No lectures scheduled for today.": "لا توجد محاضرات مجدولة اليوم.", "No attendance records yet.": "لا توجد سجلات حضور بعد.",
+  "No attendance data yet": "لا توجد بيانات حضور بعد", "No data available": "لا توجد بيانات متاحة",
+  "Directory, biometric templates and individual profiles": "دليل الطلاب، معرفات البصمة والملفات الشخصية",
+  "Add Student": "إضافة طالب", "Edit Student": "تعديل طالب", "Save Student": "حفظ الطالب",
+  "Import Excel (.xlsx)": "استيراد من Excel", "Excel Template": "قالب Excel", "Print Cards (A4)": "بطاقات الشعبة (A4)",
+  "Student ID": "الرقم الجامعي", "Student ID *": "الرقم الجامعي *", "Full Name": "الاسم الكامل", "Full Name *": "الاسم الكامل *",
+  "Department": "القسم", "Department *": "القسم *", "Section": "الشعبة", "Section *": "الشعبة *",
+  "Phone": "رقم الهاتف", "Email": "البريد الإلكتروني", "Fingerprint ID": "معرف البصمة", "Enroll": "تسجيل بصمة",
+  "Status": "الحالة", "Actions": "إجراءات", "Profile": "الملف", "ID Card (QR)": "بطاقة الحضور (QR)",
+  "Copy QR Code": "نسخ رمز QR", "Print ID Card": "طباعة البطاقة", "Scan QR": "مسح QR",
+  "Scanning QR Code...": "جارٍ قراءة رمز QR...", "Verifying Student ID Card": "جارٍ التحقق من بطاقة الحضور",
+  "Edit": "تعديل", "Delete": "حذف", "Cancel": "إلغاء", "Close": "إغلاق",
+  "All Sections": "كل الشعب", "All Subjects": "كل المواد", "All Statuses": "كل الحالات", "All Roles": "كل الأدوار",
+  "Select Department": "اختر القسم", "Unassigned": "غير معيّن",
+  "No Students Yet": "لا يوجد طلاب بعد", "Add your first student to begin tracking biometric attendance.": "أضف أول طالب لبدء تتبع الحضور بالبصمة.",
+  "Manage courses, instructors and section assignments": "إدارة المواد الدراسية والمدرسين والشعب المرتبطة",
+  "Add Subject": "إضافة مادة", "Edit Subject": "تعديل مادة", "Save Subject": "حفظ المادة",
+  "Code": "الرمز", "Subject Code *": "رمز المادة *", "Subject Name": "اسم المادة", "Subject Name *": "اسم المادة *",
+  "Instructor": "المدرس", "Instructor Name": "اسم المدرس", "Assigned Sections": "الشعب المرتبطة",
+  "No Subjects Yet": "لا توجد مواد بعد", "Create your first academic subject.": "أنشئ أول مادة دراسية.",
+  "Departments, student cohorts and linked subjects": "الأقسام والشعب الدراسية والمواد المرتبطة",
+  "Add Section": "إضافة شعبة", "Edit Section": "تعديل شعبة", "Save Section": "حفظ الشعبة",
+  "Section Name *": "اسم أو رقم الشعبة *", "Section Name or Number *": "اسم أو رقم الشعبة *", "Linked Subjects": "المواد المرتبطة",
+  "No Sections Yet": "لا توجد شعب بعد", "Create a section to group students and subjects.": "أنشئ شعبة لتنظيم الطلاب والمواد.",
+  "Schedule lectures and open biometric attendance sessions": "جدولة المحاضرات وفتح جلسات الحضور بالبصمة",
+  "Create Lecture": "إنشاء محاضرة", "Save Lecture": "حفظ المحاضرة", "Date": "التاريخ", "Date *": "التاريخ *",
+  "Time": "الوقت", "Start *": "البداية *", "End *": "النهاية *", "Room": "القاعة", "Subject": "المادة", "Subject *": "المادة *",
+  "Start": "بدء", "Scan": "مسح", "Scanner": "الماسح", "Start Session": "بدء الجلسة", "Close Session": "إنهاء الجلسة",
+  "No Lectures Scheduled": "لا توجد محاضرات مجدولة", "Create a lecture and start its session to launch VAI Scanner.": "أنشئ محاضرة وابدأ جلستها لتفعيل ماسح VAI.",
+  "Centerpiece VAI Scanner and verified attendance logs": "شاشة مسح البصمة VAI وسجل الحضور الموثّق",
+  "VAI Scanner": "ماسح VAI", "Attendance Records": "سجلات الحضور",
+  "Ready for Scan": "جاهز لمسح البصمة", "Session Not Started": "الجلسة لم تبدأ بعد",
+  "Start a lecture session to activate biometric scanning": "ابدأ جلسة المحاضرة لتفعيل المسح البيومتري",
+  "Scanning Fingerprint...": "جارٍ فحص البصمة...", "Verifying biometric template": "جارٍ التحقق من البصمة",
+  "SUCCESS": "تم التحقق بنجاح", "Waiting for biometric scan...": "بانتظار مسح البصمة...",
+  "Simulate Fingerprint": "محاكاة البصمة", "Test Unknown": "اختبار غير معروف",
+  "Session Summary": "ملخص الجلسة", "Live Check-Ins": "الحضور المباشر", "Student": "الطالب", "No scans yet": "لا توجد عمليات مسح بعد",
+  "Reports Center": "مركز التقارير", "Export Excel (.xlsx)": "تصدير التقرير (.xlsx)",
+  "Export All Data (.xlsx)": "تصدير كل البيانات (Excel)", "Export Lecture Excel": "تصدير حضور المحاضرة (Excel)", "Excel": "إكسل", "Print / PDF": "طباعة / PDF",
+  "Student Attendance": "حضور الطلاب", "Section Attendance": "حضور الشعب", "Subject Attendance": "حضور المواد",
+  "Monthly Attendance": "الحضور الشهري", "Absence Report": "تقرير الغيابات", "Attendance Percentage": "نسبة الحضور",
+  "Access Control": "إدارة الحسابات والصلاحيات", "Accounts, Role-Based Access Control (RBAC) and Audit Logs": "الحسابات، صلاحيات الأدوار (RBAC) وسجل التدقيق",
+  "Account Management": "إدارة الحسابات", "Roles & Permissions": "الأدوار والصلاحيات", "Audit Logs": "سجل التدقيق",
+  "Add Account": "إضافة حساب", "Edit Account": "تعديل الحساب", "Create Account": "إنشاء الحساب", "Save Changes": "حفظ التغييرات",
+  "Update Password": "تحديث كلمة المرور", "Change Password": "تغيير الرمز", "New Password (Optional)": "كلمة مرور جديدة (اختياري)",
+  "Administrator": "المدير الرئيسي (Administrator)", "Supervisor": "مشرف (Supervisor)", "Professor": "أستاذ (Professor)",
+  "Doctor": "دكتور (Doctor)", "Head of Department": "رئيس قسم (Head of Department)", "Student": "طالب (Student)",
+  "Disable": "تعطيل", "Enable": "تفعيل",
+  "Role": "الدور", "Role *": "الدور *", "New Role": "دور جديد", "Save Role": "حفظ الدور",
+  "Role Name *": "اسم الدور *", "Description": "الوصف", "Users": "المستخدمون", "Permissions": "الصلاحيات",
+  "Timestamp": "الوقت والتاريخ", "Actor": "المستخدم", "Action": "العملية", "Entity": "الكيان", "Result": "النتيجة", "Details": "التفاصيل",
+  "Appearance, institution policy and data backup": "المظهر، اللغة، سياسة الحضور والنسخ الاحتياطي",
+  "Glass Theme": "المظهر الزجاجي", "Institution & Attendance Policy": "بيانات الجامعة وسياسة الحضور",
+  "University Name": "اسم الجامعة", "College Name": "اسم الكلية", "Default Department": "القسم الافتراضي",
+  "Attendance Recording Timing": "توقيت تسجيل حضور الطلبة",
+  "At Start of Lecture (Apply Late Threshold)": "بداية المحاضرة (مع احتساب وقت التأخير)",
+  "At End of Lecture / Exit (Disable Late Threshold)": "نهاية المحاضرة / عند الخروج (إلغاء وقت التأخير)",
+  "Late threshold is disabled when recording attendance at lecture exit.": "يتم إلغاء احتساب التأخير تلقائيًا عند اختيار التسجيل في نهاية المحاضرة.",
+  "Late Threshold (min)": "حد التأخير (دقيقة)", "Session Timeout (min)": "مهلة انتهاء الجلسة (دقيقة)",
+  "Save Settings": "حفظ الإعدادات", "Backup & Portability": "النسخ الاحتياطي والاستيراد",
+  "Create a local SQLite snapshot or export portable JSON.": "أنشئ نسخة احتياطية لقاعدة البيانات أو صدّر/استورد ملف JSON.",
+  "Backup Database": "نسخ احتياطي للقاعدة", "Export JSON": "تصدير JSON", "Import JSON": "استيراد JSON",
+  "Active": "نشط", "Disabled": "معطّل", "active": "نشط", "disabled": "معطّل",
+  "present": "حاضر", "late": "متأخر", "absent": "غائب", "scheduled": "مجدولة", "closed": "مغلقة",
+  "success": "ناجح", "failure": "فشل", "suspended": "موقوف", "graduated": "متخرج", "withdrawn": "منسحب",
+  "Present": "حاضر", "Late": "متأخر", "Absent": "غائب", "Monthly Attendance": "الحضور الشهري", "Rate": "النسبة",
+  "Method": "الطريقة", "biometric": "بصمة", "qr": "QR", "manual": "يدوي", "system": "تلقائي",
+  "Absence Warnings & Critical Alerts": "تنبيهات الغياب والإنذارات الحرجة",
+  "First Warning (10%+)": "إنذار أول (10%+)", "Final Warning (15%+)": "إنذار نهائي (15%+)", "Dismissal Risk (20%+)": "حرمان بالغياب (20%+)",
+  "Default Camera (Laptop / USB)": "الكاميرا الافتراضية (لابتوب / USB)",
+  "Start Camera QR": "فتح كاميرا QR", "Stop Camera": "إيقاف الكاميرا",
+  "Sound: On": "صوت: مفعل", "Sound: Off": "صوت: صامت",
+  "Good Morning": "صباح الخير", "Good Afternoon": "مساء الخير", "Good Evening": "مساء الخير",
+};
+const AR_PLACEHOLDERS = {
+  "Full Name": "الاسم الكامل", "e.g. admin": "مثال: admin", "Min 8 chars, mixed": "8 أحرف على الأقل (أحرف وأرقام)",
+  "Repeat password": "أعد إدخال كلمة المرور", "Enter username": "أدخل اسم المستخدم", "Enter password": "أدخل كلمة المرور",
+  "Search name, Student ID or fingerprint...": "ابحث بالاسم أو الرقم الجامعي أو البصمة...",
+  "Search student, ID or subject...": "ابحث بالطالب أو الرقم أو المادة...",
+  "Search by name or username...": "ابحث بالاسم أو اسم المستخدم...",
+  "Auto-filled if section selected": "يُملأ تلقائيًا عند اختيار الشعبة",
+  "e.g. CS301": "مثال: CS301", "e.g. Software Engineering": "مثال: هندسة البرمجيات",
+  "e.g. Section A": "مثال: 1 أو 2 أو الشعبة أ", "e.g. 1, 2, A, or Section A": "مثال: 1 أو 2 أو أ أو الشعبة أ", "e.g. Computer Science": "مثال: علوم الحاسوب",
+  "e.g. Hall B-204": "مثال: قاعة B-204", "e.g. Ahmed Ali": "مثال: أحمد علي", "e.g. ahmed": "مثال: ahmed",
+  "e.g. College of Computer Science": "مثال: كلية علوم الحاسوب وتكنولوجيا المعلومات",
+  "Scan Student QR Card here (USB QR Reader) or enter Student ID...": "وجّه بطاقة QR للقارئ هنا أو أدخل الرقم الجامعي واضغط Enter...",
+};
+
+state.lang = localStorage.getItem('vai_lang') || 'ar';
+function translateNode(root) {
+  if (state.lang !== 'ar' || !root) return;
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let n;
+  while ((n = walk.nextNode())) {
+    const raw = n.nodeValue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (AR_DICT[trimmed]) {
+      n.nodeValue = raw.replace(trimmed, AR_DICT[trimmed]);
+    } else if (trimmed.startsWith('Good Morning, ') || trimmed.startsWith('Good Afternoon, ') || trimmed.startsWith('Good Evening, ')) {
+      const idx = trimmed.indexOf(', ');
+      const g = trimmed.slice(0, idx);
+      if (AR_DICT[g]) n.nodeValue = `${AR_DICT[g]}، ${trimmed.slice(idx + 2)}`;
+    }
+  }
+  root.querySelectorAll?.('[placeholder]').forEach(el => {
+    const ph = el.getAttribute('placeholder');
+    if (AR_PLACEHOLDERS[ph]) el.setAttribute('placeholder', AR_PLACEHOLDERS[ph]);
+  });
+}
+
+let _obsPaused = false;
+const _i18nObserver = new MutationObserver(muts => {
+  if (_obsPaused || state.lang !== 'ar') return;
+  _obsPaused = true;
+  for (const m of muts) {
+    m.addedNodes.forEach(node => {
+      if (node.nodeType === 1) translateNode(node);
+      else if (node.nodeType === 3 && node.parentElement) translateNode(node.parentElement);
+    });
+  }
+  _obsPaused = false;
+});
+_i18nObserver.observe(document.body, { childList: true, subtree: true });
+
+function setLang(lang) {
+  state.lang = lang;
+  localStorage.setItem('vai_lang', lang);
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  const lb = document.getElementById('lang-toggle-btn');
+  if (lb) lb.textContent = lang === 'ar' ? 'EN' : 'عربي';
+  const ab = document.getElementById('auth-lang-btn');
+  if (ab) ab.textContent = lang === 'ar' ? 'English' : 'العربية';
+  setTheme(document.documentElement.getAttribute('data-theme') || 'dark');
+  if (state.user) { buildNav(); navigate(state.page); }
+  else if (document.getElementById('auth-screen').classList.contains('active')) { showAuth(); }
+  translateNode(document.body);
+}
+function toggleLang() { setLang(state.lang === 'ar' ? 'en' : 'ar'); }
+
+/* ---------- Boot ---------- */
+document.getElementById('splash-logo-slot').innerHTML = vaiLogoSVG(68);
+document.getElementById('sidebar-logo-slot').innerHTML = vaiLogoSVG(32);
+document.documentElement.lang = state.lang;
+document.documentElement.dir = state.lang === 'ar' ? 'rtl' : 'ltr';
+setTheme('dark');
+const _lb0 = document.getElementById('lang-toggle-btn'); if (_lb0) _lb0.textContent = state.lang === 'ar' ? 'EN' : 'عربي';
+const _ab0 = document.getElementById('auth-lang-btn'); if (_ab0) _ab0.textContent = state.lang === 'ar' ? 'English' : 'العربية';
+setTimeout(async () => {
+  document.getElementById('splash').classList.add('hide');
+  await showAuth();
+  translateNode(document.body);
+}, 1150);
+</script>
+</body>
+</html>

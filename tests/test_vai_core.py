@@ -1,0 +1,288 @@
+"""End-to-end automated verification of VAI security, RBAC, attendance, reports and backup."""
+from __future__ import annotations
+
+import tempfile
+import unittest
+from datetime import date, time
+from pathlib import Path
+
+from openpyxl import load_workbook
+from sqlalchemy import select
+
+from app.core.config import AppConfig
+from app.core.exceptions import AuthenticationError, ConflictError, PermissionDeniedError
+from app.models import User
+from app.reports import export_report_to_excel
+from app.services.attendance_service import ScanOutcome
+from app.services.container import ServiceContainer
+
+
+class TestVAICore(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        p = Path(self._tmp.name)
+        cfg = AppConfig(data_dir=p, database_url="sqlite:///" + (p / "vai_test.db").as_posix())
+        cfg.ensure_dirs()
+        self.tmp_dir = p
+        self.svc = ServiceContainer(cfg)
+
+    def tearDown(self) -> None:
+        self.svc.shutdown()
+        self._tmp.cleanup()
+
+    def _setup_admin(self) -> None:
+        self.assertFalse(self.svc.auth.has_administrator())
+        self.svc.auth.create_initial_administrator("System Admin", "admin", "AdminPass123", "AdminPass123")
+        self.assertTrue(self.svc.auth.has_administrator())
+
+    def test_first_run_replay_and_argon2_hashing(self) -> None:
+        self._setup_admin()
+        # Replaying initial setup must be rejected
+        with self.assertRaises(ConflictError):
+            self.svc.auth.create_initial_administrator("Evil", "admin2", "AdminPass123", "AdminPass123")
+
+        # Password must be stored as Argon2id hash, never plaintext
+        with self.svc.db.session() as s:
+            u = s.scalar(select(User).where(User.username == "admin"))
+            self.assertTrue(u.password_hash.startswith("$argon2id$"))
+            self.assertNotIn("AdminPass123", u.password_hash)
+
+    def test_rbac_backend_enforcement_and_disabled_account(self) -> None:
+        self._setup_admin()
+        self.svc.auth.login("admin", "AdminPass123")
+        roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
+        prof = self.svc.users.create_user("Dr. Ahmed", "ahmed", "ProfPass123", roles["Professor"])
+
+        # Duplicate username must fail
+        with self.assertRaises(ConflictError):
+            self.svc.users.create_user("Other", "ahmed", "ProfPass123", roles["Professor"])
+
+        # Login as Professor -> cannot create users or manage settings
+        self.svc.auth.logout()
+        self.svc.auth.login("ahmed", "ProfPass123")
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.users.create_user("X", "userx", "Pass12345", roles["Student"])
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.settings.update({"university_name": "Hacked"})
+
+        # Disable Professor as Admin -> login must be blocked
+        self.svc.auth.logout()
+        self.svc.auth.login("admin", "AdminPass123")
+        self.svc.users.set_active(prof["id"], False)
+        self.svc.auth.logout()
+        with self.assertRaises(AuthenticationError):
+            self.svc.auth.login("ahmed", "ProfPass123")
+
+        # Re-enable Professor, reset password from Primary Admin, and verify login with new password
+        self.svc.auth.login("admin", "AdminPass123")
+        self.svc.users.set_active(prof["id"], True)
+        self.svc.users.set_password(prof["id"], "NewProfPass99", "NewProfPass99")
+        admin2 = self.svc.users.create_user("Second Admin", "admin2", "SecondAdm99", roles["Administrator"])
+        primary_id = self.svc.users.list_users()[0]["id"]
+
+        self.svc.auth.logout()
+        self.svc.auth.login("ahmed", "NewProfPass99")
+        self.svc.auth.logout()
+
+        # Secondary admin cannot delete, disable, or reset the Primary Administrator's password
+        self.svc.auth.login("admin2", "SecondAdm99")
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.users.set_password(primary_id, "HackPass99", "HackPass99")
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.users.set_active(primary_id, False)
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.users.delete_user(primary_id)
+        # Primary admin CAN reset secondary admin's password
+        self.svc.auth.logout()
+        self.svc.auth.login("admin", "AdminPass123")
+        self.svc.users.update_user(admin2["id"], "Second Admin", "admin2", roles["Administrator"],
+                                   new_password="ResetByRoot99")
+
+    def test_biometric_attendance_rules_reports_excel_and_backup(self) -> None:
+        self._setup_admin()
+        self.svc.auth.login("admin", "AdminPass123")
+
+        sec_a = self.svc.sections.save_section(None, "الشعبة أ", "علوم الحاسوب", [])
+        sec_b = self.svc.sections.save_section(None, "الشعبة ب", "علوم الحاسوب", [])
+        sub_id = self.svc.subjects.save_subject(None, "CS301", "هندسة البرمجيات", "د. علي", None, [sec_a])
+
+        fp1 = self.svc.biometric.enroll("s1")
+        fp2 = self.svc.biometric.enroll("s2")
+        self.svc.students.save_student(None, {"student_number": "2026101", "full_name": "محمد حسن",
+                                              "section_id": sec_a, "fingerprint_id": fp1})
+        self.svc.students.save_student(None, {"student_number": "2026102", "full_name": "سارة خالد",
+                                              "section_id": sec_b, "fingerprint_id": fp2})
+
+        lec_id = self.svc.lectures.save_lecture(None, {
+            "subject_id": sub_id, "section_id": sec_a, "date": date.today(),
+            "start_time": time(9, 0), "end_time": time(10, 30), "room": "قاعة 1",
+        })
+        self.svc.lectures.start_session(lec_id)
+
+        # 1. Valid scan -> SUCCESS
+        r_ok = self.svc.attendance.record_by_fingerprint(lec_id, fp1)
+        self.assertEqual(r_ok.outcome, ScanOutcome.SUCCESS)
+
+        # 2. Duplicate scan -> DUPLICATE
+        r_dup = self.svc.attendance.record_by_fingerprint(lec_id, fp1)
+        self.assertEqual(r_dup.outcome, ScanOutcome.DUPLICATE)
+
+        # 3. Wrong section -> NOT_ASSIGNED
+        r_sec = self.svc.attendance.record_by_fingerprint(lec_id, fp2)
+        self.assertEqual(r_sec.outcome, ScanOutcome.NOT_ASSIGNED)
+
+        # 4. Unknown fingerprint -> NOT_FOUND
+        r_unk = self.svc.attendance.record_by_fingerprint(lec_id, "FP-UNKNOWN")
+        self.assertEqual(r_unk.outcome, ScanOutcome.NOT_FOUND)
+
+        # 4b. Student QR ID Card generation + QR attendance auto-detecting active lecture
+        st3_id = self.svc.students.save_student(None, {"student_number": "2026103", "full_name": "زيد كريم",
+                                                       "section_id": sec_a})
+        card = self.svc.students.id_card(st3_id)
+        self.assertIn("<svg", card["qr_svg"])
+        r_qr = self.svc.attendance.record_by_qr(None, card["qr_payload"])
+        self.assertEqual(r_qr.outcome, ScanOutcome.SUCCESS)
+        r_qr_dup = self.svc.attendance.record_by_qr(None, card["qr_payload"])
+        self.assertEqual(r_qr_dup.outcome, ScanOutcome.DUPLICATE)
+        r_qr_bad = self.svc.attendance.record_by_qr(None, "VAI:STU:2026103:FAKE0000")
+        self.assertEqual(r_qr_bad.outcome, ScanOutcome.NOT_FOUND)
+
+        # 4c. Attendance timing = "end" disables late threshold (even for past start_time)
+        self.svc.settings.update({"attendance_timing": "end", "late_threshold_minutes": 1})
+        st4_id = self.svc.students.save_student(None, {"student_number": "2026104", "full_name": "نور علي",
+                                                       "section_id": sec_a})
+        lec_early = self.svc.lectures.save_lecture(None, {
+            "subject_id": sub_id, "section_id": sec_a, "date": date.today(),
+            "start_time": time(0, 1), "end_time": time(0, 30), "room": "قاعة 2",
+        })
+        self.svc.lectures.start_session(lec_early)
+        r_exit = self.svc.attendance.record_by_qr(lec_early, self.svc.students.id_card(st4_id)["qr_payload"])
+        self.assertEqual(r_exit.outcome, ScanOutcome.SUCCESS)
+        self.assertEqual(r_exit.status, "present")
+
+        # 5. All 7 report types + Arabic Excel export
+        for key in ("student", "section", "subject", "daily", "monthly", "absence", "percentage"):
+            rep = self.svc.reports.generate(key)
+            self.assertIsNotNone(rep.columns)
+        xlsx = export_report_to_excel(self.svc.reports.generate("student"), self.tmp_dir / "arabic.xlsx",
+                                      university_name="جامعة بغداد")
+        wb = load_workbook(str(xlsx))
+        vals = [cell.value for row in wb.active.iter_rows() for cell in row if cell.value]
+        self.assertTrue(any("محمد حسن" in str(v) for v in vals))
+
+        # 5b. Bulk Section A4 Attendance Cards + Excel Student Import
+        sec_cards = self.svc.students.section_id_cards(sec_a)
+        self.assertGreaterEqual(len(sec_cards["cards"]), 2)
+        from io import BytesIO
+        from openpyxl import Workbook
+        wb_in = Workbook()
+        ws_in = wb_in.active
+        ws_in.append(["الرقم الجامعي", "الاسم الكامل", "القسم", "الشعبة"])
+        ws_in.append(["2026999", "حسين كريم", "علوم الحاسوب", "1"])
+        buf = BytesIO()
+        wb_in.save(buf)
+        imp = self.svc.students.import_from_excel(buf.getvalue())
+        self.assertEqual(imp["added"], 1)
+
+        # 5c. Per-lecture Excel + Full All-Data multi-sheet Excel export
+        from app.reports import export_full_workbook
+        lec_rep = self.svc.reports.lecture_report(lec_id)
+        self.assertGreaterEqual(len(lec_rep.rows), 2)
+        lec_xlsx = export_report_to_excel(lec_rep, self.tmp_dir / "lecture.xlsx")
+        self.assertTrue(lec_xlsx.is_file())
+        full_xlsx = export_full_workbook([
+            ("Students", ["ID", "Name"], [["2026101", "محمد حسن"]]),
+            ("Attendance", ["ID", "Status"], [["2026101", "present"]]),
+        ], self.tmp_dir / "all_data.xlsx")
+        self.assertEqual(len(load_workbook(str(full_xlsx)).sheetnames), 2)
+
+        # 6. SQLite Backup + JSON Export/Import
+        bak = self.svc.backup.backup_database()
+        self.assertTrue(bak.is_file())
+        jpath = self.svc.backup.export_json(self.tmp_dir / "export.json")
+        counts = self.svc.backup.import_json(jpath)
+        self.assertEqual(counts["students"], 0)  # idempotent merge, zero duplicates
+
+        # 7. Audit logs recorded
+        logs = self.svc.audit.list_logs()
+        self.assertGreaterEqual(len(logs), 8)
+
+    def test_security_hardening_http_csrf_headers_and_formula_injection(self) -> None:
+        import json
+        import threading
+        from http.server import ThreadingHTTPServer
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+
+        from app.core.config import _normalise_db_url
+        from app.reports import ReportData
+        from app.services.base import ContextTokenStore
+        from app.web.server import make_handler
+
+        self.assertEqual(_normalise_db_url("postgres://u:p@h/db"), "postgresql+psycopg://u:p@h/db")
+        self.assertEqual(_normalise_db_url("postgresql://u:p@h/db"), "postgresql+psycopg://u:p@h/db")
+
+        # 1. Excel formula injection neutralization
+        rep = ReportData("sec", "Test/:*?[Sheet]", "Now", ["Col"], [["=CMD|' /C calc'!A0"]])
+        fx = export_report_to_excel(rep, self.tmp_dir / "safe.xlsx")
+        wb = load_workbook(str(fx))
+        self.assertNotIn("/", wb.active.title)
+        self.assertEqual(wb.active["A5"].value, "'=CMD|' /C calc'!A0")
+
+        # 2. HTTP security headers, CSRF enforcement, cookie flags & path traversal
+        web_svc = ServiceContainer(self.svc.config, tokens=ContextTokenStore())
+        web_svc.auth.create_initial_administrator("Admin", "admin", "AdminPass123", "AdminPass123")
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(web_svc))
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            # Security headers on GET
+            with urlopen(f"{base}/api/auth/status") as r:
+                self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
+                self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
+                self.assertIn("default-src 'self'", r.headers.get("Content-Security-Policy", ""))
+
+            # Path traversal blocked
+            req_trav = Request(f"{base}/static/..%2fserver.py")
+            with self.assertRaises(HTTPError) as ctx_trav:
+                urlopen(req_trav)
+            self.assertEqual(ctx_trav.exception.code, 404)
+            ctx_trav.exception.close()
+
+            # POST without CSRF header rejected with 403
+            body = json.dumps({"username": "admin", "password": "AdminPass123"}).encode("utf-8")
+            req_no_csrf = Request(f"{base}/api/auth/login", data=body,
+                                  headers={"Content-Type": "application/json"}, method="POST")
+            with self.assertRaises(HTTPError) as ctx_csrf:
+                urlopen(req_no_csrf)
+            self.assertEqual(ctx_csrf.exception.code, 403)
+            ctx_csrf.exception.close()
+
+            # POST with cross-site Origin rejected with 403
+            req_bad_origin = Request(
+                f"{base}/api/auth/login", data=body,
+                headers={"Content-Type": "application/json", "X-VAI-CSRF": "1", "Origin": "https://evil.example"},
+                method="POST",
+            )
+            with self.assertRaises(HTTPError) as ctx_orig:
+                urlopen(req_bad_origin)
+            self.assertEqual(ctx_orig.exception.code, 403)
+            ctx_orig.exception.close()
+
+            # Legitimate POST with X-VAI-CSRF succeeds & issues HttpOnly SameSite=Strict cookie
+            req_ok = Request(f"{base}/api/auth/login", data=body,
+                             headers={"Content-Type": "application/json", "X-VAI-CSRF": "1"}, method="POST")
+            with urlopen(req_ok) as r_login:
+                cookie = r_login.headers.get("Set-Cookie", "")
+                self.assertIn("HttpOnly", cookie)
+                self.assertIn("SameSite=Strict", cookie)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            web_svc.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()

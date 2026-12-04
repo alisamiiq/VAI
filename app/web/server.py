@@ -1,0 +1,692 @@
+"""VAI HTTP API & Glassmorphism Web Server.
+
+Backed by the exact same ``ServiceContainer`` as the desktop app, using
+``ContextTokenStore`` and ``HttpOnly; SameSite=Lax`` session cookies.
+Every endpoint enforces backend RBAC via the service layer.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import tempfile
+from datetime import date, datetime, time
+from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from app.core.exceptions import (
+    AuthenticationError, ConflictError, NotFoundError, PermissionDeniedError,
+    SessionExpiredError, VAIError, ValidationError,
+)
+from app.core.permissions import P
+from app.reports import export_full_workbook, export_report_to_excel, export_report_to_html
+from app.reports.report_service import REPORT_TYPES
+from app.services.base import ContextTokenStore
+from app.services.container import ServiceContainer
+from app.utils.formatting import fmt_date, fmt_time
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+COOKIE_NAME = "vai_session"
+CSRF_HEADER = "X-VAI-CSRF"
+MAX_JSON_BYTES = 2 * 1024 * 1024
+ALLOWED_STATIC_EXTS = {
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+}
+_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "connect-src 'self'; "
+    "media-src 'self' blob:; "
+    "font-src 'self' data:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'"
+)
+_log = logging.getLogger("vai.web")
+
+
+def _json_default(obj):
+    if isinstance(obj, (datetime, date, time)):
+        return obj.isoformat()
+    if isinstance(obj, (set, frozenset)):
+        return sorted(obj)
+    return str(obj)
+
+
+def _status_for(exc: VAIError) -> int:
+    if isinstance(exc, SessionExpiredError):
+        return HTTPStatus.UNAUTHORIZED
+    if isinstance(exc, AuthenticationError):
+        return HTTPStatus.UNAUTHORIZED
+    if isinstance(exc, PermissionDeniedError):
+        return HTTPStatus.FORBIDDEN
+    if isinstance(exc, NotFoundError):
+        return HTTPStatus.NOT_FOUND
+    if isinstance(exc, ConflictError):
+        return HTTPStatus.CONFLICT
+    if isinstance(exc, ValidationError):
+        return HTTPStatus.BAD_REQUEST
+    return HTTPStatus.BAD_REQUEST
+
+
+def _parse_date(val: str | None) -> date | None:
+    if not val:
+        return None
+    try:
+        return date.fromisoformat(val)
+    except ValueError:
+        return None
+
+
+def _parse_int(val: str | None) -> int | None:
+    if not val:
+        return None
+    try:
+        return int(val)
+    except ValueError:
+        return None
+
+
+def make_handler(services: ServiceContainer):
+    class VAIHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args) -> None:
+            pass
+
+        def _bind_token(self) -> None:
+            token = None
+            raw = self.headers.get("Cookie", "")
+            if raw and len(raw) <= 4096:
+                try:
+                    c = SimpleCookie()
+                    c.load(raw)
+                    if COOKIE_NAME in c:
+                        token = c[COOKIE_NAME].value or None
+                except CookieError:
+                    token = None
+            services.ctx.tokens.set(token)
+
+        def _send_security_headers(self) -> None:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "same-origin")
+            self.send_header("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
+            self.send_header("Content-Security-Policy", _CSP)
+
+        def _verify_csrf(self, method: str) -> None:
+            if method not in ("POST", "PUT", "DELETE"):
+                return
+            if self.headers.get(CSRF_HEADER) != "1":
+                raise PermissionDeniedError("csrf_protection")
+            origin = self.headers.get("Origin")
+            host = self.headers.get("Host")
+            if origin and host:
+                if urlparse(origin).netloc.lower() != host.lower():
+                    raise PermissionDeniedError("csrf_origin_mismatch")
+
+        def _is_https(self) -> bool:
+            return self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+
+        def _read_json(self) -> dict:
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                raise ValidationError("Invalid Content-Length header.") from None
+            if length <= 0:
+                return {}
+            if length > MAX_JSON_BYTES:
+                raise ValidationError("Request payload exceeds maximum allowed size (2 MB).")
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except Exception:
+                raise ValidationError("Invalid JSON request body.") from None
+            if not isinstance(payload, dict):
+                raise ValidationError("JSON body must be an object.")
+            return payload
+
+        def _send_json(self, data, status: int = 200, *, set_cookie: str | None = None,
+                       clear_cookie: bool = False) -> None:
+            body = json.dumps(data, ensure_ascii=False, default=_json_default).encode("utf-8")
+            self.send_response(status)
+            self._send_security_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            sec_flag = "; Secure" if self._is_https() else ""
+            if set_cookie is not None:
+                self.send_header("Set-Cookie", f"{COOKIE_NAME}={set_cookie}; HttpOnly; SameSite=Strict; Path=/{sec_flag}")
+            elif clear_cookie:
+                self.send_header("Set-Cookie", f"{COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{sec_flag}")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_bytes(self, data: bytes, content_type: str, filename: str | None = None) -> None:
+            self.send_response(200)
+            self._send_security_headers()
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            if filename:
+                safe_fn = "".join(c for c in filename if c.isalnum() or c in "._-") or "export"
+                self.send_header("Content-Disposition", f'attachment; filename="{safe_fn}"')
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self) -> None:
+            self._dispatch("GET")
+
+        def do_POST(self) -> None:
+            self._dispatch("POST")
+
+        def do_PUT(self) -> None:
+            self._dispatch("PUT")
+
+        def do_DELETE(self) -> None:
+            self._dispatch("DELETE")
+
+        def _dispatch(self, method: str) -> None:
+            self._bind_token()
+            parsed = urlparse(self.path)
+            path = parsed.path.rstrip("/") or "/"
+            qs = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+
+            if method == "GET" and path.startswith("/static/"):
+                rel = path[len("/static/"):]
+                if "/" in rel or "\\" in rel or ".." in rel:
+                    self._send_json({"error": "Not found"}, status=404)
+                    return
+                static_root = STATIC_DIR.resolve()
+                fpath = (static_root / rel).resolve()
+                ctype = ALLOWED_STATIC_EXTS.get(fpath.suffix.lower())
+                if ctype and fpath.parent == static_root and fpath.is_file():
+                    self._send_bytes(fpath.read_bytes(), ctype)
+                    return
+                self._send_json({"error": "Not found"}, status=404)
+                return
+
+            if method == "GET" and not path.startswith("/api"):
+                html = (STATIC_DIR / "index.html").read_bytes()
+                self._send_bytes(html, "text/html; charset=utf-8")
+                return
+
+            try:
+                self._verify_csrf(method)
+                self._route_api(method, path, qs)
+            except VAIError as exc:
+                self._send_json({"error": exc.message, "field": exc.field}, status=_status_for(exc))
+            except Exception:
+                _log.exception("Unhandled error on %s %s", method, path)
+                msg = "An unexpected server error occurred."
+                self._send_json({"error": msg}, status=500)
+            finally:
+                services.ctx.tokens.set(None)
+
+        def _route_api(self, method: str, path: str, qs: dict[str, str]) -> None:
+            parts = [p for p in path.split("/") if p]  # ['api', ...]
+            if len(parts) < 2 or parts[0] != "api":
+                raise NotFoundError("Endpoint not found.")
+
+            res = parts[1]
+
+            # ---- Auth & Bootstrap ----
+            if res == "auth":
+                sub = parts[2] if len(parts) > 2 else ""
+                if method == "GET" and sub == "status":
+                    has_admin = services.auth.has_administrator()
+                    me = None
+                    try:
+                        p = services.auth.current_principal()
+                        me = {"user_id": p.user_id, "username": p.username, "name": p.name,
+                              "role": p.role, "permissions": sorted(p.permissions)}
+                    except SessionExpiredError:
+                        pass
+                    self._send_json({"has_administrator": has_admin, "user": me,
+                                     "biometric_device": services.biometric.device_name,
+                                     "is_mock_biometric": services.biometric.is_mock})
+                    return
+                if method == "POST" and sub == "setup":
+                    b = self._read_json()
+                    services.auth.create_initial_administrator(
+                        b.get("name", ""), b.get("username", ""), b.get("password", ""), b.get("confirm", "")
+                    )
+                    self._send_json({"ok": True}, status=201)
+                    return
+                if method == "POST" and sub == "login":
+                    b = self._read_json()
+                    token, p = services.auth.issue_token_login(
+                        b.get("username", ""), b.get("password", ""), client="web"
+                    )
+                    self._send_json({
+                        "user": {"user_id": p.user_id, "username": p.username, "name": p.name,
+                                 "role": p.role, "permissions": sorted(p.permissions)}
+                    }, set_cookie=token)
+                    return
+                if method == "POST" and sub == "logout":
+                    services.auth.logout()
+                    self._send_json({"ok": True}, clear_cookie=True)
+                    return
+                if method == "POST" and sub == "change-password":
+                    b = self._read_json()
+                    services.auth.change_own_password(
+                        b.get("current", ""), b.get("password", ""), b.get("confirm", "")
+                    )
+                    self._send_json({"ok": True})
+                    return
+
+            # ---- Dashboard ----
+            if res == "dashboard" and method == "GET":
+                self._send_json(services.dashboard.overview())
+                return
+
+            # ---- Students ----
+            if res == "students":
+                if method == "GET" and len(parts) == 2:
+                    self._send_json(services.students.list_students(
+                        search=qs.get("search", ""), section_id=_parse_int(qs.get("section_id")),
+                        status=qs.get("status") or None,
+                    ))
+                    return
+                if method == "POST" and len(parts) == 2:
+                    sid = services.students.save_student(None, self._read_json())
+                    self._send_json({"id": sid}, status=201)
+                    return
+                if method == "POST" and len(parts) == 3 and parts[2] == "enroll":
+                    services.auth.current_principal().require(P.MANAGE_STUDENTS)
+                    self._send_json({"fingerprint_id": services.biometric.enroll()})
+                    return
+                if method == "POST" and len(parts) == 3 and parts[2] == "import-excel":
+                    length = int(self.headers.get("Content-Length", "0") or "0")
+                    if length <= 0 or length > 15 * 1024 * 1024:
+                        raise ValidationError("Invalid Excel file size.")
+                    raw_xlsx = self.rfile.read(length)
+                    self._send_json(services.students.import_from_excel(raw_xlsx))
+                    return
+                if method == "GET" and len(parts) == 3 and parts[2] == "excel-template":
+                    services.auth.current_principal().require(P.MANAGE_STUDENTS)
+                    from io import BytesIO
+                    from openpyxl import Workbook
+                    from openpyxl.styles import Font, PatternFill
+                    wb = Workbook()
+                    ws = wb.active
+                    ws.title = "Students"
+                    headers = ["الرقم الجامعي", "الاسم الكامل", "القسم", "الشعبة", "الهاتف", "البريد الإلكتروني"]
+                    ws.append(headers)
+                    ws.append(["2026001", "أحمد علي حسن", "علوم الحاسوب", "1", "07700000000", "ahmed@uni.edu"])
+                    fill = PatternFill("solid", fgColor="FF0F172A")
+                    font = Font(name="Segoe UI", size=11, bold=True, color="FFFFFFFF")
+                    for cell in ws[1]:
+                        cell.fill = fill
+                        cell.font = font
+                    for col, w in (("A", 18), ("B", 28), ("C", 22), ("D", 14), ("E", 18), ("F", 26)):
+                        ws.column_dimensions[col].width = w
+                    buf = BytesIO()
+                    wb.save(buf)
+                    self._send_bytes(
+                        buf.getvalue(),
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        filename="VAI_Students_Template.xlsx",
+                    )
+                    return
+                if method == "GET" and len(parts) == 4 and parts[2] == "me" and parts[3] == "profile":
+                    self._send_json(services.students.profile(None))
+                    return
+                if len(parts) >= 3:
+                    sid = _parse_int(parts[2])
+                    if method == "GET" and len(parts) == 4 and parts[3] == "profile":
+                        self._send_json(services.students.profile(sid))
+                        return
+                    if method == "GET" and len(parts) == 4 and parts[3] == "id-card":
+                        self._send_json(services.students.id_card(sid))
+                        return
+                    if method == "PUT" and len(parts) == 3:
+                        services.students.save_student(sid, self._read_json())
+                        self._send_json({"ok": True})
+                        return
+                    if method == "DELETE" and len(parts) == 3:
+                        services.students.delete_student(sid)
+                        self._send_json({"ok": True})
+                        return
+
+            # ---- Sections ----
+            if res == "sections":
+                if method == "GET" and len(parts) == 2:
+                    self._send_json(services.sections.list_sections(search=qs.get("search", "")))
+                    return
+                if method == "POST" and len(parts) == 2:
+                    b = self._read_json()
+                    sid = services.sections.save_section(None, b.get("name", ""), b.get("department", ""),
+                                                         b.get("subject_ids", []))
+                    self._send_json({"id": sid}, status=201)
+                    return
+                if len(parts) >= 3:
+                    sid = _parse_int(parts[2])
+                    if method == "PUT" and len(parts) == 3:
+                        b = self._read_json()
+                        services.sections.save_section(sid, b.get("name", ""), b.get("department", ""),
+                                                       b.get("subject_ids", []))
+                        self._send_json({"ok": True})
+                        return
+                    if method == "DELETE" and len(parts) == 3:
+                        services.sections.delete_section(sid)
+                        self._send_json({"ok": True})
+                        return
+                    if method == "POST" and len(parts) == 4 and parts[3] == "students":
+                        b = self._read_json()
+                        n = services.sections.assign_students(sid, [int(x) for x in b.get("student_ids", [])])
+                        self._send_json({"ok": True, "count": n})
+                        return
+                    if method == "GET" and len(parts) == 4 and parts[3] == "id-cards":
+                        self._send_json(services.students.section_id_cards(sid))
+                        return
+
+            # ---- Subjects ----
+            if res == "subjects":
+                if method == "GET" and len(parts) == 2:
+                    self._send_json(services.subjects.list_subjects(search=qs.get("search", "")))
+                    return
+                if method == "POST" and len(parts) == 2:
+                    b = self._read_json()
+                    sid = services.subjects.save_subject(
+                        None, b.get("code", ""), b.get("name", ""), b.get("instructor_name", ""),
+                        _parse_int(str(b.get("instructor_user_id") or "")), b.get("section_ids", []),
+                    )
+                    self._send_json({"id": sid}, status=201)
+                    return
+                if len(parts) == 3:
+                    sid = _parse_int(parts[2])
+                    if method == "PUT":
+                        b = self._read_json()
+                        services.subjects.save_subject(
+                            sid, b.get("code", ""), b.get("name", ""), b.get("instructor_name", ""),
+                            _parse_int(str(b.get("instructor_user_id") or "")), b.get("section_ids", []),
+                        )
+                        self._send_json({"ok": True})
+                        return
+                    if method == "DELETE":
+                        services.subjects.delete_subject(sid)
+                        self._send_json({"ok": True})
+                        return
+
+            # ---- Lectures ----
+            if res == "lectures":
+                if method == "GET" and len(parts) == 2:
+                    self._send_json(services.lectures.list_lectures(
+                        search=qs.get("search", ""), status=qs.get("status") or None
+                    ))
+                    return
+                if method == "POST" and len(parts) == 2:
+                    lid = services.lectures.save_lecture(None, self._read_json())
+                    self._send_json({"id": lid}, status=201)
+                    return
+                if len(parts) >= 3:
+                    lid = _parse_int(parts[2])
+                    if method == "PUT" and len(parts) == 3:
+                        services.lectures.save_lecture(lid, self._read_json())
+                        self._send_json({"ok": True})
+                        return
+                    if method == "DELETE" and len(parts) == 3:
+                        services.lectures.delete_lecture(lid)
+                        self._send_json({"ok": True})
+                        return
+                    if method == "POST" and len(parts) == 4 and parts[3] == "start":
+                        self._send_json(services.lectures.start_session(lid))
+                        return
+                    if method == "POST" and len(parts) == 4 and parts[3] == "close":
+                        self._send_json(services.lectures.close_session(lid))
+                        return
+                    if method == "GET" and len(parts) == 4 and parts[3] == "excel":
+                        services.auth.current_principal().require_any(P.EXPORT_EXCEL, P.RECORD_ATTENDANCE, P.VIEW_REPORTS)
+                        rep = services.reports.lecture_report(lid)
+                        uni = str(services.settings.value("university_name") or "VAI")
+                        col = str(services.settings.value("college_name") or "")
+                        banner = f"{uni} — {col}" if col else uni
+                        with tempfile.TemporaryDirectory() as td:
+                            out = export_report_to_excel(rep, Path(td) / f"VAI_lecture_{lid}.xlsx", university_name=banner)
+                            self._send_bytes(
+                                out.read_bytes(),
+                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                filename=f"VAI_Lecture_{lid}.xlsx",
+                            )
+                        return
+                    if method == "GET" and len(parts) == 4 and parts[3] == "print":
+                        services.auth.current_principal().require_any(P.EXPORT_EXCEL, P.RECORD_ATTENDANCE, P.VIEW_REPORTS)
+                        rep = services.reports.lecture_report(lid)
+                        uni = str(services.settings.value("university_name") or "VAI")
+                        col = str(services.settings.value("college_name") or "")
+                        banner = f"{uni} — {col}" if col else uni
+                        self._send_bytes(export_report_to_html(rep, university_name=banner).encode("utf-8"),
+                                         "text/html; charset=utf-8")
+                        return
+
+            # ---- Attendance & VAI Scanner ----
+            if res == "attendance":
+                if method == "GET" and len(parts) == 2:
+                    self._send_json(services.attendance.list_records(
+                        date_from=_parse_date(qs.get("date_from")),
+                        date_to=_parse_date(qs.get("date_to")),
+                        subject_id=_parse_int(qs.get("subject_id")),
+                        section_id=_parse_int(qs.get("section_id")),
+                        status=qs.get("status") or None,
+                        search=qs.get("search", ""),
+                    ))
+                    return
+                if method == "GET" and len(parts) == 3 and parts[2] == "candidates":
+                    self._send_json(services.attendance.scan_candidates())
+                    return
+                if method == "GET" and len(parts) == 4 and parts[2] == "session":
+                    self._send_json(services.attendance.session_snapshot(_parse_int(parts[3])))
+                    return
+                if method == "POST" and len(parts) == 3 and parts[2] == "scan":
+                    b = self._read_json()
+                    r = services.attendance.record_by_fingerprint(int(b["lecture_id"]), str(b["fingerprint_id"]))
+                    self._send_json({
+                        "outcome": r.outcome.value, "ok": r.ok, "title": r.title, "message": r.message,
+                        "student": r.student, "lecture": r.lecture, "status": r.status,
+                        "recorded_at": r.recorded_at,
+                    })
+                    return
+                if method == "POST" and len(parts) == 3 and parts[2] == "scan-qr":
+                    b = self._read_json()
+                    lid = _parse_int(str(b.get("lecture_id") or ""))
+                    r = services.attendance.record_by_qr(lid, str(b.get("qr_payload", "")))
+                    self._send_json({
+                        "outcome": r.outcome.value, "ok": r.ok, "title": r.title, "message": r.message,
+                        "student": r.student, "lecture": r.lecture, "status": r.status,
+                        "recorded_at": r.recorded_at,
+                    })
+                    return
+                if len(parts) == 3:
+                    rid = _parse_int(parts[2])
+                    if method == "PUT":
+                        services.attendance.update_status(rid, self._read_json().get("status", ""))
+                        self._send_json({"ok": True})
+                        return
+                    if method == "DELETE":
+                        services.attendance.delete_record(rid)
+                        self._send_json({"ok": True})
+                        return
+
+            # ---- Reports & Excel ----
+            if res == "reports":
+                if method == "GET" and len(parts) == 2:
+                    key = qs.get("type", "student")
+                    rep = services.reports.generate(
+                        key, date_from=_parse_date(qs.get("date_from")),
+                        date_to=_parse_date(qs.get("date_to")),
+                        section_id=_parse_int(qs.get("section_id")),
+                        subject_id=_parse_int(qs.get("subject_id")),
+                    )
+                    self._send_json({
+                        "types": REPORT_TYPES, "key": rep.key, "title": rep.title, "subtitle": rep.subtitle,
+                        "columns": rep.columns, "rows": rep.rows, "summary": rep.summary,
+                    })
+                    return
+                if method == "GET" and len(parts) == 3 and parts[2] == "excel":
+                    services.auth.current_principal().require(P.EXPORT_EXCEL)
+                    key = qs.get("type", "student")
+                    rep = services.reports.generate(
+                        key, date_from=_parse_date(qs.get("date_from")),
+                        date_to=_parse_date(qs.get("date_to")),
+                        section_id=_parse_int(qs.get("section_id")),
+                        subject_id=_parse_int(qs.get("subject_id")),
+                    )
+                    uni = str(services.settings.value("university_name") or "VAI")
+                    col = str(services.settings.value("college_name") or "")
+                    banner = f"{uni} — {col}" if col else uni
+                    with tempfile.TemporaryDirectory() as td:
+                        out = export_report_to_excel(rep, Path(td) / f"VAI_{key}.xlsx", university_name=banner)
+                        self._send_bytes(
+                            out.read_bytes(),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            filename=f"VAI_{key}_report.xlsx",
+                        )
+                    return
+                if method == "GET" and len(parts) == 3 and parts[2] == "excel-all":
+                    services.auth.current_principal().require(P.EXPORT_EXCEL)
+                    uni = str(services.settings.value("university_name") or "VAI")
+                    col = str(services.settings.value("college_name") or "")
+                    banner = f"{uni} — {col}" if col else uni
+                    students = services.students.list_students()
+                    sections = services.sections.list_sections()
+                    subjects = services.subjects.list_subjects()
+                    lectures = services.lectures.list_lectures()
+                    records = services.attendance.list_records(limit=50000)
+                    sheets = [
+                        ("Students", ["Student ID", "Full Name", "Department", "Section", "Phone", "Email", "Fingerprint ID", "Status"],
+                         [[s["student_number"], s["full_name"], s["department"], s["section"], s["phone"], s["email"], s["fingerprint_id"] or "—", s["status"]] for s in students]),
+                        ("Sections", ["Section", "Department", "Students", "Subjects"],
+                         [[s["name"], s["department"], s["students"], s["subjects"]] for s in sections]),
+                        ("Subjects", ["Code", "Subject Name", "Instructor", "Sections", "Lectures"],
+                         [[s["code"], s["name"], s["instructor"], s["sections"], s["lectures"]] for s in subjects]),
+                        ("Lectures", ["Date", "Start", "End", "Subject", "Section", "Instructor", "Room", "Attended", "Enrolled", "Status"],
+                         [[fmt_date(l["date"]), fmt_time(l["start_time"]), fmt_time(l["end_time"]), f"{l['subject_code']} - {l['subject']}", l["section"], l["instructor"], l["room"], l["attended"], l["enrolled"], l["status"]] for l in lectures]),
+                        ("Attendance", ["Date", "Time", "Student ID", "Student", "Subject", "Section", "Method", "Status"],
+                         [[fmt_date(r["date"]), fmt_time(r["time"]), r["student_number"], r["student"], f"{r['subject_code']} - {r['subject']}", r["section"], r["method"], r["status"]] for r in records]),
+                    ]
+                    with tempfile.TemporaryDirectory() as td:
+                        out = export_full_workbook(sheets, Path(td) / "VAI_All_Data.xlsx", university_name=banner)
+                        self._send_bytes(
+                            out.read_bytes(),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            filename="VAI_All_Data.xlsx",
+                        )
+                    return
+
+            # ---- Accounts, Roles & Audit ----
+            if res == "users":
+                if method == "GET" and len(parts) == 2:
+                    self._send_json(services.users.list_users(
+                        search=qs.get("search", ""), role_id=_parse_int(qs.get("role_id")),
+                        status=qs.get("status") or None,
+                    ))
+                    return
+                if method == "POST" and len(parts) == 2:
+                    b = self._read_json()
+                    u = services.users.create_user(b.get("name", ""), b.get("username", ""),
+                                                   b.get("password", ""), int(b.get("role_id") or 0))
+                    self._send_json(u, status=201)
+                    return
+                if len(parts) >= 3:
+                    uid = _parse_int(parts[2])
+                    if method == "PUT" and len(parts) == 3:
+                        b = self._read_json()
+                        self._send_json(services.users.update_user(
+                            uid, b.get("name", ""), b.get("username", ""), int(b.get("role_id") or 0),
+                            new_password=(b.get("password") or "").strip() or None,
+                        ))
+                        return
+                    if method == "POST" and len(parts) == 4 and parts[3] == "password":
+                        b = self._read_json()
+                        services.users.set_password(uid, b.get("password", ""), b.get("confirm", ""))
+                        self._send_json({"ok": True})
+                        return
+                    if method == "POST" and len(parts) == 4 and parts[3] == "active":
+                        b = self._read_json()
+                        self._send_json(services.users.set_active(uid, bool(b.get("active"))))
+                        return
+                    if method == "DELETE" and len(parts) == 3:
+                        services.users.delete_user(uid)
+                        self._send_json({"ok": True})
+                        return
+
+            if res == "roles":
+                if method == "GET" and len(parts) == 2:
+                    self._send_json({"roles": services.roles.list_roles(),
+                                     "permissions": services.roles.list_permissions()})
+                    return
+                if method == "POST" and len(parts) == 2:
+                    b = self._read_json()
+                    services.roles.save_role(None, b.get("name", ""), b.get("description", ""), b.get("permissions", []))
+                    self._send_json({"ok": True}, status=201)
+                    return
+                if len(parts) == 3:
+                    rid = _parse_int(parts[2])
+                    if method == "PUT":
+                        b = self._read_json()
+                        services.roles.save_role(rid, b.get("name", ""), b.get("description", ""), b.get("permissions", []))
+                        self._send_json({"ok": True})
+                        return
+                    if method == "DELETE":
+                        services.roles.delete_role(rid)
+                        self._send_json({"ok": True})
+                        return
+
+            if res == "audit" and method == "GET":
+                self._send_json(services.audit.list_logs(search=qs.get("search", "")))
+                return
+
+            # ---- Settings & Backup ----
+            if res == "settings":
+                if method == "GET":
+                    self._send_json(services.settings.get_all())
+                    return
+                if method == "PUT":
+                    self._send_json(services.settings.update(self._read_json()))
+                    return
+
+            if res == "backup":
+                sub = parts[2] if len(parts) > 2 else ""
+                if method == "POST" and sub == "db":
+                    out = services.backup.backup_database()
+                    self._send_json({"file": str(out)})
+                    return
+                if method == "GET" and sub == "json":
+                    with tempfile.TemporaryDirectory() as td:
+                        out = services.backup.export_json(Path(td) / "vai_backup.json")
+                        self._send_bytes(out.read_bytes(), "application/json; charset=utf-8",
+                                         filename="vai_backup.json")
+                    return
+                if method == "POST" and sub == "import-json":
+                    b = self._read_json()
+                    with tempfile.TemporaryDirectory() as td:
+                        src = Path(td) / "import.json"
+                        src.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+                        counts = services.backup.import_json(src)
+                    self._send_json({"ok": True, "counts": counts})
+                    return
+
+            raise NotFoundError("Endpoint not found.")
+
+    return VAIHandler
+
+
+def run_server(host: str = "127.0.0.1", port: int = 8080) -> None:
+    services = ServiceContainer(tokens=ContextTokenStore())
+    server = ThreadingHTTPServer((host, port), make_handler(services))
+    print(f"VAI Server running at http://{host}:{port}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        services.shutdown()
