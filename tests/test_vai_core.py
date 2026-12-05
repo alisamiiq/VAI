@@ -362,6 +362,57 @@ class TestVAICore(unittest.TestCase):
         finally:
             cloud_svc.shutdown()
 
+    def test_master_oversight_primary_admin_only(self) -> None:
+        self._setup_admin()
+        p_primary = self.svc.auth.login("admin", "AdminPass123")
+        self.assertTrue(p_primary.is_primary)
+
+        # Create secondary Administrator + Professor
+        roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
+        self.svc.users.create_user("Second Admin", "admin2", "AdminPass123", roles["Administrator"])
+        prof = self.svc.users.create_user("Dr. Ali", "drali", "ProfPass123", roles["Professor"])
+
+        sec_id = self.svc.sections.save_section(None, "A1", "Computer Science", [])
+        sub_id = self.svc.subjects.save_subject(None, "CS401", "AI Systems", "Dr. Ali", prof["id"], [sec_id])
+        self.svc.students.save_student(None, {
+            "student_number": "2026901", "full_name": "Ali Hassan", "section_id": sec_id, "fingerprint_id": "FP-M1",
+        })
+        self.svc.students.save_student(None, {
+            "student_number": "2026902", "full_name": "Noor Karim", "section_id": sec_id, "fingerprint_id": "FP-M2",
+        })
+        lec_id = self.svc.lectures.save_lecture(None, {
+            "subject_id": sub_id, "section_id": sec_id, "date": date.today(),
+            "start_time": time(8, 30), "end_time": time(10, 0), "room": "Hall 3",
+        })
+        self.svc.lectures.start_session(lec_id)
+        self.svc.attendance.record_by_fingerprint(lec_id, "FP-M1")
+        self.svc.lectures.close_session(lec_id)
+
+        # Primary Administrator sees everything across all departments, sections, professors, lectures & accounts
+        ov = self.svc.dashboard.master_overview()
+        self.assertEqual(ov["kpis"]["departments"], 1)
+        self.assertEqual(ov["kpis"]["sections"], 1)
+        self.assertEqual(ov["kpis"]["students"], 2)
+        self.assertEqual(ov["kpis"]["lectures"], 1)
+        self.assertEqual(ov["kpis"]["present"], 1)
+        self.assertEqual(ov["kpis"]["absent"], 1)
+        self.assertEqual(ov["departments"][0]["sections"][0]["lectures"][0]["instructor"], "Dr. Ali")
+        self.assertGreaterEqual(len(ov["accounts"]), 3)
+
+        # Secondary Administrator MUST be denied (strictly Primary Admin only)
+        self.svc.auth.logout()
+        p_sec = self.svc.auth.login("admin2", "AdminPass123")
+        self.assertFalse(p_sec.is_primary)
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.dashboard.master_overview()
+
+        # Professor MUST be denied
+        self.svc.auth.logout()
+        p_prof = self.svc.auth.login("drali", "ProfPass123")
+        self.assertFalse(p_prof.is_primary)
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.dashboard.master_overview()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -248,7 +248,7 @@ def make_handler(services: ServiceContainer):
                     try:
                         p = services.auth.current_principal()
                         me = {"user_id": p.user_id, "username": p.username, "name": p.name,
-                              "role": p.role, "permissions": sorted(p.permissions)}
+                              "role": p.role, "is_primary": p.is_primary, "permissions": sorted(p.permissions)}
                     except SessionExpiredError:
                         pass
                     self._send_json({"has_administrator": has_admin, "user": me,
@@ -269,7 +269,7 @@ def make_handler(services: ServiceContainer):
                     )
                     self._send_json({
                         "user": {"user_id": p.user_id, "username": p.username, "name": p.name,
-                                 "role": p.role, "permissions": sorted(p.permissions)}
+                                 "role": p.role, "is_primary": p.is_primary, "permissions": sorted(p.permissions)}
                     }, set_cookie=token)
                     return
                 if method == "POST" and sub == "logout":
@@ -287,6 +287,15 @@ def make_handler(services: ServiceContainer):
             # ---- Dashboard ----
             if res == "dashboard" and method == "GET":
                 self._send_json(services.dashboard.overview())
+                return
+
+            # ---- Primary Admin Master Oversight ----
+            if res == "master-overview" and method == "GET":
+                self._send_json(services.dashboard.master_overview(
+                    department_id=_parse_int(qs.get("department_id")),
+                    date_from=_parse_date(qs.get("date_from")),
+                    date_to=_parse_date(qs.get("date_to")),
+                ))
                 return
 
             # ---- Students ----

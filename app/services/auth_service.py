@@ -143,7 +143,7 @@ class AuthService(BaseService):
         s.flush()
         self.audit(s, "auth.login", actor=uname, entity_type="user", entity_id=user.id,
                    details={"client": client, "idle_timeout_min": timeout})
-        return self._principal_from(user, session.id), token
+        return self._principal_from(s, user, session.id), token
 
     def issue_token_login(self, username: str, password: str, *, client: str) -> tuple[str, Principal]:
         """Login variant for the HTTP API: returns the raw token to the caller."""
@@ -190,7 +190,7 @@ class AuthService(BaseService):
             else:
                 if (now - sess.last_seen_at).total_seconds() > self._TOUCH_INTERVAL:
                     sess.last_seen_at = now
-                principal = self._principal_from(sess.user, sess.id)
+                principal = self._principal_from(s, sess.user, sess.id)
         if principal is None:
             with self._lock:
                 self._cache.pop(digest, None)
@@ -237,9 +237,15 @@ class AuthService(BaseService):
 
     # ---- helpers ------------------------------------------------------------
     @staticmethod
-    def _principal_from(user: User, session_id: int | None) -> Principal:
-        return Principal(user_id=user.id, username=user.username, name=user.name, role=user.role.name,
-                         permissions=user.role.permission_codes, session_id=session_id)
+    def _principal_from(s, user: User, session_id: int | None) -> Principal:
+        primary_id = s.scalar(
+            select(User.id).join(Role).where(Role.name == ADMIN_ROLE).order_by(User.id.asc()).limit(1)
+        )
+        return Principal(
+            user_id=user.id, username=user.username, name=user.name, role=user.role.name,
+            permissions=user.role.permission_codes, session_id=session_id,
+            is_primary=(primary_id is not None and user.id == primary_id),
+        )
 
     def _record_failure(self, uname: str) -> None:
         now_m = time.monotonic()

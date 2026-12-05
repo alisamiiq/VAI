@@ -18,6 +18,7 @@ from app.ui.pages.auth_pages import AuthView
 from app.ui.pages.base_page import BasePage
 from app.ui.pages.dashboard_page import DashboardPage
 from app.ui.pages.lectures_page import LecturesPage
+from app.ui.pages.master_page import MasterOversightPage
 from app.ui.pages.reports_page import ReportsPage
 from app.ui.pages.sections_page import SectionsPage
 from app.ui.pages.settings_page import SettingsPage
@@ -145,6 +146,7 @@ class MainWindow(QMainWindow):
             ("lectures", "Lectures", "lectures"),
             ("attendance", "Attendance", "attendance"),
             ("reports", "Reports", "reports"),
+            ("master", "Master Oversight", "accounts"),
             ("accounts", "Accounts", "accounts"),
             ("settings", "Settings", "settings"),
         ]
@@ -208,6 +210,7 @@ class MainWindow(QMainWindow):
             "lectures": LecturesPage(self.services, self.theme),
             "attendance": AttendancePage(self.services, self.theme),
             "reports": ReportsPage(self.services, self.theme),
+            "master": MasterOversightPage(self.services, self.theme),
             "accounts": AccountsPage(self.services, self.theme),
             "settings": SettingsPage(self.services, self.theme),
         }
@@ -236,6 +239,7 @@ class MainWindow(QMainWindow):
     def _apply_rbac_nav(self, p: Principal) -> None:
         visibility = {
             "dashboard": True,
+            "master": bool(p.is_primary),
             "students": p.has_any(P.MANAGE_STUDENTS, P.VIEW_STUDENTS, P.VIEW_DEPARTMENT_DATA,
                                   P.VIEW_ASSIGNED_SUBJECTS, P.RECORD_ATTENDANCE),
             "subjects": p.has_any(P.MANAGE_SUBJECTS, P.VIEW_ASSIGNED_SUBJECTS, P.VIEW_DEPARTMENT_DATA),

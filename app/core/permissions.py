@@ -116,6 +116,7 @@ class Principal:
     role: str
     permissions: frozenset[str] = field(default_factory=frozenset)
     session_id: int | None = None
+    is_primary: bool = False
 
     def has(self, *perms: str) -> bool:
         return all(p in self.permissions for p in perms)

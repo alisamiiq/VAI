@@ -366,6 +366,7 @@
 
     <main class="main-stage" id="main-stage">
       <section class="page" id="page-dashboard"></section>
+      <section class="page" id="page-master"></section>
       <section class="page" id="page-students"></section>
       <section class="page" id="page-subjects"></section>
       <section class="page" id="page-sections"></section>
@@ -412,6 +413,7 @@ const ICONS = {
   fingerprint: '<path d="M12 11v6"/><path d="M9 11a3 3 0 0 1 6 0v3.5"/><path d="M6.2 11a5.8 5.8 0 0 1 11.6 0v3"/><path d="M3.5 11a8.5 8.5 0 0 1 17 0v2"/>',
   camera: '<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.4-2h4.2l1.4 2h2A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/>',
   qr_reader: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><rect x="7.5" y="7.5" width="3.5" height="3.5" rx="0.6"/><rect x="13" y="7.5" width="3.5" height="3.5" rx="0.6"/><rect x="7.5" y="13" width="3.5" height="3.5" rx="0.6"/><path d="M13 13h3.5v3.5"/>',
+  shield: '<path d="M12 3l7 3v5c0 4.5-3 8.2-7 9.8C8 19.2 5 15.5 5 11V6l7-3z"/><path d="M9.5 12l1.8 1.8L15 10"/>',
 };
 function icon(name, size = 18) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
@@ -661,6 +663,7 @@ const NAV_SPECS = [
   ['lectures', 'Lectures', 'lectures', () => hasAny('manage_lectures','manage_assigned_lectures','record_attendance','view_department_data')],
   ['attendance', 'Attendance', 'attendance', () => hasAny('record_attendance','view_attendance','manage_attendance','view_own_attendance','view_own_records')],
   ['reports', 'Reports', 'reports', () => hasPerm('view_reports')],
+  ['master', 'Master Oversight', 'shield', () => !!state.user?.is_primary],
   ['accounts', 'Accounts', 'accounts', () => hasAny('manage_users','manage_roles','view_audit_logs')],
   ['settings', 'Settings', 'settings', () => true],
 ];
@@ -711,7 +714,7 @@ function navigate(key) {
   document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === key));
   moveIndicator(key);
   const loaders = {
-    dashboard: loadDashboard, students: loadStudents, subjects: loadSubjects, sections: loadSections,
+    dashboard: loadDashboard, master: loadMaster, students: loadStudents, subjects: loadSubjects, sections: loadSections,
     lectures: loadLectures, attendance: loadAttendance, reports: loadReports, accounts: loadAccounts, settings: loadSettings,
   };
   loaders[key]?.();
@@ -1565,6 +1568,161 @@ async function loadReports() {
     </tbody></table></div>`;
 }
 
+/* ---------- Primary Admin Master Oversight ---------- */
+async function loadMaster() {
+  const el = document.getElementById('page-master');
+  if (!state.user?.is_primary) {
+    el.innerHTML = `<div class="glass" style="padding:28px;text-align:center"><div class="section-title">Primary Administrator Only</div></div>`;
+    return;
+  }
+  const ar = state.lang === 'ar';
+  const tab = state.masterTab || 'departments';
+  const deptId = window._masterDept || '';
+  const dFrom = window._masterFrom || '';
+  const dTo = window._masterTo || '';
+  const qs = new URLSearchParams();
+  if (deptId) qs.set('department_id', deptId);
+  if (dFrom) qs.set('date_from', dFrom);
+  if (dTo) qs.set('date_to', dTo);
+  const data = await api('/master-overview' + (qs.toString() ? '?' + qs.toString() : ''));
+  const k = data.kpis;
+
+  const deptCards = data.departments.map(dept => {
+    const secsHtml = dept.sections.map(sec => {
+      const subBadges = sec.subjects.length
+        ? sec.subjects.map(sb => `<span class="badge b-scheduled" style="font-size:11px">${esc(sb.code)} · ${esc(sb.name)} — ${esc(sb.instructor_name)}</span>`).join(' ')
+        : `<span class="muted">${ar ? 'لا توجد مواد مرتبطة' : 'No linked subjects'}</span>`;
+
+      const lecRows = sec.lectures.map(l => `<tr>
+        <td>${esc(l.date)}</td>
+        <td>${esc(l.start_time)}–${esc(l.end_time)}</td>
+        <td><b>${esc(l.subject_code)}</b> ${esc(l.subject_name)}</td>
+        <td>${esc(l.instructor)}</td>
+        <td>${esc(l.room)}</td>
+        <td><span class="badge b-${l.status}">${esc(l.status)}</span></td>
+        <td style="color:var(--emerald)"><b>${l.present}</b></td>
+        <td style="color:var(--amber)">${l.late}</td>
+        <td style="color:var(--danger)"><b>${l.absent}</b></td>
+        <td><b>${l.attendance_rate}%</b></td>
+      </tr>`).join('') || `<tr><td colspan="10" class="muted">${ar ? 'لا توجد محاضرات في هذه الفترة.' : 'No lectures in this range.'}</td></tr>`;
+
+      const stRows = sec.students.map(st => `<tr>
+        <td><code>${esc(st.student_number)}</code></td>
+        <td><b>${esc(st.full_name)}</b></td>
+        <td style="color:var(--emerald)"><b>${st.present}</b></td>
+        <td style="color:var(--amber)">${st.late}</td>
+        <td style="color:var(--danger)"><b>${st.absent}</b></td>
+        <td>${st.expected}</td>
+        <td><b>${st.attendance_rate}%</b></td>
+        <td><span class="badge b-${st.status}">${esc(st.status)}</span></td>
+      </tr>`).join('') || `<tr><td colspan="8" class="muted">${ar ? 'لا يوجد طلاب في هذه الشعبة.' : 'No students in this section.'}</td></tr>`;
+
+      return `<div style="padding:14px;border-radius:14px;background:rgba(148,163,184,0.06);border:1px solid var(--border);margin-top:12px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div>
+            <div style="font-size:15px;font-weight:700">${ar ? 'الشعبة:' : 'Section:'} ${esc(sec.name)}</div>
+            <div class="muted" style="font-size:12px;margin-top:2px">
+              ${ar ? `الطلاب: ${sec.student_count} · المحاضرات: ${sec.lecture_count}` : `Students: ${sec.student_count} · Lectures: ${sec.lecture_count}`}
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <span class="badge b-present">${ar ? 'حضور' : 'Present'}: ${sec.present}</span>
+            <span class="badge b-late">${ar ? 'متأخر' : 'Late'}: ${sec.late}</span>
+            <span class="badge b-absent">${ar ? 'غياب' : 'Absent'}: ${sec.absent}</span>
+            <span class="badge b-active">${sec.attendance_rate}%</span>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${subBadges}</div>
+        <details style="margin-top:12px">
+          <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--cyan)">${ar ? `عرض المحاضرات والأساتذة (${sec.lectures.length})` : `Show Lectures & Professors (${sec.lectures.length})`}</summary>
+          <div class="table-card" style="margin-top:8px;overflow-x:auto"><table><thead><tr>
+            <th>${ar ? 'التاريخ' : 'Date'}</th><th>${ar ? 'الوقت' : 'Time'}</th><th>${ar ? 'المادة' : 'Subject'}</th><th>${ar ? 'الأستاذ' : 'Professor'}</th><th>${ar ? 'القاعة' : 'Room'}</th><th>${ar ? 'الحالة' : 'Status'}</th><th>${ar ? 'حاضر' : 'Present'}</th><th>${ar ? 'متأخر' : 'Late'}</th><th>${ar ? 'غائب' : 'Absent'}</th><th>${ar ? 'النسبة' : 'Rate'}</th>
+          </tr></thead><tbody>${lecRows}</tbody></table></div>
+        </details>
+        <details style="margin-top:8px">
+          <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--violet)">${ar ? `عرض حضور وغياب الطلبة (${sec.students.length})` : `Show Students Attendance & Absences (${sec.students.length})`}</summary>
+          <div class="table-card" style="margin-top:8px;overflow-x:auto"><table><thead><tr>
+            <th>${ar ? 'الرقم الجامعي' : 'Student ID'}</th><th>${ar ? 'اسم الطالب' : 'Student'}</th><th>${ar ? 'حاضر' : 'Present'}</th><th>${ar ? 'متأخر' : 'Late'}</th><th>${ar ? 'غائب' : 'Absent'}</th><th>${ar ? 'المحاضرات' : 'Expected'}</th><th>${ar ? 'النسبة' : 'Rate'}</th><th>${ar ? 'الحالة' : 'Status'}</th>
+          </tr></thead><tbody>${stRows}</tbody></table></div>
+        </details>
+      </div>`;
+    }).join('') || `<div class="muted" style="margin-top:10px">${ar ? 'لا توجد شعب في هذا القسم.' : 'No sections in this department.'}</div>`;
+
+    return `<div class="glass" style="padding:18px;margin-bottom:14px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div>
+          <div style="font-size:17px;font-weight:700">${esc(dept.name)}</div>
+          <div class="muted" style="font-size:12.5px">${ar ? `الشعب: ${dept.section_count} · الطلاب: ${dept.student_count} · المحاضرات: ${dept.lecture_count}` : `Sections: ${dept.section_count} · Students: ${dept.student_count} · Lectures: ${dept.lecture_count}`}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <span class="badge b-present">${ar ? 'حضور' : 'Present'}: ${dept.present}</span>
+          <span class="badge b-late">${ar ? 'متأخر' : 'Late'}: ${dept.late}</span>
+          <span class="badge b-absent">${ar ? 'غياب' : 'Absent'}: ${dept.absent}</span>
+          <span class="badge b-active">${dept.attendance_rate}%</span>
+        </div>
+      </div>
+      ${secsHtml}
+    </div>`;
+  }).join('') || `<div class="glass" style="padding:28px;text-align:center"><div class="muted">${ar ? 'لا توجد أقسام مسجلة بعد.' : 'No departments recorded yet.'}</div></div>`;
+
+  const accRows = data.accounts.map(a => `<tr>
+    <td><b>${esc(a.name)}</b></td>
+    <td><code>@${esc(a.username)}</code></td>
+    <td>${esc(a.role)}</td>
+    <td><span class="badge b-${a.is_active ? 'active' : 'disabled'}">${a.is_active ? (ar ? 'نشط' : 'Active') : (ar ? 'معطّل' : 'Disabled')}</span></td>
+    <td class="muted">${a.last_login_at ? esc(String(a.last_login_at).replace('T',' ').slice(0,16)) : '—'}</td>
+    <td>${a.subjects_list.length ? esc(a.subjects_list.join(' ، ')) : '<span class="muted">—</span>'}</td>
+    <td><b>${a.lectures_count}</b></td>
+    <td style="color:var(--cyan)"><b>${a.attendance_recorded}</b></td>
+  </tr>`).join('');
+
+  const actRows = data.recent_activity.map(l => `<tr>
+    <td class="muted">${esc(String(l.created_at).replace('T',' ').slice(0,19))}</td>
+    <td><b>@${esc(l.actor)}</b></td>
+    <td><code>${esc(l.action)}</code></td>
+    <td>${esc(l.entity_type)} #${esc(l.entity_id)}</td>
+    <td><span class="badge b-${l.result}">${esc(l.result)}</span></td>
+    <td class="muted">${esc(l.details)}</td>
+  </tr>`).join('') || `<tr><td colspan="6" class="muted">${ar ? 'لا توجد نشاطات بعد.' : 'No activity yet.'}</td></tr>`;
+
+  el.innerHTML = `
+    <div class="page-header">
+      <div>
+        <div class="page-title">${ar ? 'الرقابة الشاملة — المشرف الرئيسي' : 'Master Oversight — Primary Administrator'}</div>
+        <div class="page-sub">${ar ? 'رؤية كاملة لكل الأقسام والشعب والأساتذة والمحاضرات والحضور والغياب وجميع الحسابات والنسخ' : 'Full visibility across every department, section, professor, lecture, attendance/absence record, and all accounts'}</div>
+      </div>
+      <div class="tabs">
+        <button class="tab-btn ${tab==='departments'?'active':''}" onclick="state.masterTab='departments';loadMaster()">${ar ? 'الأقسام والشعب' : 'Departments & Sections'}</button>
+        <button class="tab-btn ${tab==='accounts'?'active':''}" onclick="state.masterTab='accounts';loadMaster()">${ar ? 'الأساتذة والحسابات' : 'Professors & Accounts'}</button>
+        <button class="tab-btn ${tab==='activity'?'active':''}" onclick="state.masterTab='activity';loadMaster()">${ar ? 'النشاط والمزامنة' : 'Activity & Sync'}</button>
+      </div>
+    </div>
+    <div class="glass toolbar">
+      <select onchange="window._masterDept=this.value;loadMaster()">
+        <option value="">${ar ? 'كل الأقسام' : 'All Departments'}</option>
+        ${data.all_departments.map(d => `<option value="${d.id}" ${String(d.id)===String(deptId)?'selected':''}>${esc(d.name)}</option>`).join('')}
+      </select>
+      <input type="date" value="${esc(dFrom || data.date_from)}" onchange="window._masterFrom=this.value;loadMaster()"/>
+      <input type="date" value="${esc(dTo || data.date_to)}" onchange="window._masterTo=this.value;loadMaster()"/>
+      <button class="btn btn-primary" onclick="loadMaster()">${ar ? 'تحديث البيانات' : 'Refresh'}</button>
+    </div>
+    <div class="kpi-grid">
+      <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'الأقسام / الشعب' : 'Departments / Sections'}</div><div class="kpi-val" style="color:var(--cyan)">${k.departments} / ${k.sections}</div></div>
+      <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'إجمالي الطلبة' : 'Total Students'}</div><div class="kpi-val" style="color:var(--violet)">${k.students}</div></div>
+      <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'المحاضرات' : 'Total Lectures'}</div><div class="kpi-val" style="color:var(--cyan)">${k.lectures}</div></div>
+      <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'إجمالي الحضور' : 'Total Present'}</div><div class="kpi-val" style="color:var(--emerald)">${k.present + k.late}</div></div>
+      <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'إجمالي الغياب' : 'Total Absent'}</div><div class="kpi-val" style="color:var(--danger)">${k.absent}</div></div>
+      <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'نسبة الحضور العامة' : 'Overall Rate'}</div><div class="kpi-val" style="color:var(--emerald)">${k.attendance_rate}%</div></div>
+    </div>
+    ${tab === 'departments' ? deptCards : tab === 'accounts'
+      ? `<div class="glass table-card"><table><thead><tr>
+          <th>${ar ? 'الاسم' : 'Name'}</th><th>${ar ? 'اسم المستخدم' : 'Username'}</th><th>${ar ? 'الدور' : 'Role'}</th><th>${ar ? 'الحالة' : 'Status'}</th><th>${ar ? 'آخر دخول' : 'Last Login'}</th><th>${ar ? 'المواد المسندة' : 'Assigned Subjects'}</th><th>${ar ? 'المحاضرات' : 'Lectures'}</th><th>${ar ? 'سجلات الحضور المسجّلة' : 'Check-Ins Recorded'}</th>
+        </tr></thead><tbody>${accRows}</tbody></table></div>`
+      : `<div class="glass table-card"><table><thead><tr>
+          <th>${ar ? 'الوقت والتاريخ' : 'Timestamp'}</th><th>${ar ? 'المستخدم' : 'Actor'}</th><th>${ar ? 'العملية' : 'Action'}</th><th>${ar ? 'الكيان' : 'Entity'}</th><th>${ar ? 'النتيجة' : 'Result'}</th><th>${ar ? 'التفاصيل' : 'Details'}</th>
+        </tr></thead><tbody>${actRows}</tbody></table></div>`}`;
+}
+
 /* ---------- Access Control (Accounts, Roles, Audit Logs) ---------- */
 async function loadAccounts() {
   const el = document.getElementById('page-accounts');
@@ -1865,7 +2023,7 @@ const AR_DICT = {
   "Sign In": "تسجيل الدخول", "Verifying...": "جارٍ التحقق...", "Show": "إظهار", "Sign Out": "تسجيل الخروج",
   "Light Glass": "الزجاج الفاتح", "Dark Glass": "الزجاج الداكن",
   "Dashboard": "لوحة التحكم", "Students": "الطلاب", "Subjects": "المواد الدراسية", "Sections": "الشعب",
-  "Lectures": "المحاضرات", "Attendance": "الحضور", "Reports": "التقارير", "Accounts": "الحسابات", "Settings": "الإعدادات",
+  "Lectures": "المحاضرات", "Attendance": "الحضور", "Reports": "التقارير", "Master Oversight": "الرقابة الشاملة", "Accounts": "الحسابات", "Settings": "الإعدادات",
   "Welcome to VAI — Verified Attendance Intelligence": "مرحبًا بك في VAI — نظام الذكاء الموثّق للحضور الجامعي",
   "Refresh": "تحديث", "Total Students": "إجمالي الطلاب", "Present Today": "الحضور اليوم", "Absent Today": "الغياب اليوم",
   "Attendance Rate": "نسبة الحضور", "Active Lectures": "المحاضرات النشطة", "Daily Attendance": "الحضور اليومي",

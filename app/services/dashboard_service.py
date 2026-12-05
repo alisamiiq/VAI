@@ -5,8 +5,12 @@ from datetime import date, timedelta
 
 from sqlalchemy import func, select
 
+from app.core.exceptions import PermissionDeniedError
 from app.core.permissions import P
-from app.models import Attendance, AttendanceStatus, Lecture, LectureStatus, Section, Student, StudentStatus, Subject
+from app.models import (
+    Attendance, AttendanceStatus, AuditLog, Department, Lecture, LectureStatus,
+    Section, Student, StudentStatus, Subject, User,
+)
 from app.services import analytics, scope
 from app.services.base import BaseService
 from app.services.lecture_service import lecture_dict
@@ -128,3 +132,253 @@ class DashboardService(BaseService):
     def _expected_students_today(s, facts: analytics.Facts) -> int:
         sections = {l.section_id for l in facts.lectures}
         return sum(facts.enrolled.get(sec, 0) for sec in sections)
+
+    def master_overview(
+        self,
+        *,
+        department_id: int | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
+    ) -> dict:
+        """Primary-Administrator-only command center across all departments, sections,
+        professors, lectures, attendance/absences, and accounts/synced installations."""
+        p = self.principal()
+        if not p.is_primary:
+            raise PermissionDeniedError("Primary administrator access required.")
+
+        d_to = date_to or date.today()
+        d_from = date_from or (d_to - timedelta(days=365))
+
+        with self.db.session() as s:
+            users = list(s.scalars(select(User).order_by(User.id.asc())).unique())
+            user_by_id = {u.id: u for u in users}
+            all_depts = list(s.scalars(select(Department).order_by(Department.name)).unique())
+            dept_filter_list = [d for d in all_depts if department_id is None or d.id == department_id]
+            dept_ids = {d.id for d in dept_filter_list}
+
+            sections = list(s.scalars(select(Section).order_by(Section.department_id, Section.name)).unique())
+            sec_by_dept: dict[int, list[Section]] = {}
+            for sec in sections:
+                if sec.department_id in dept_ids:
+                    sec_by_dept.setdefault(sec.department_id, []).append(sec)
+
+            students = list(s.scalars(select(Student).order_by(Student.full_name)).unique())
+            students_by_sec: dict[int, list[Student]] = {}
+            for st in students:
+                if st.section_id is not None:
+                    students_by_sec.setdefault(st.section_id, []).append(st)
+
+            lq = select(Lecture).where(Lecture.date >= d_from, Lecture.date <= d_to).order_by(
+                Lecture.date.desc(), Lecture.start_time.desc()
+            )
+            lectures = list(s.scalars(lq).unique())
+            lectures_by_sec: dict[int, list[Lecture]] = {}
+            lec_ids_in_scope: set[int] = set()
+            for lec in lectures:
+                if lec.section and lec.section.department_id in dept_ids:
+                    lectures_by_sec.setdefault(lec.section_id, []).append(lec)
+                    lec_ids_in_scope.add(lec.id)
+
+            att_by_lec: dict[int, dict[str, int]] = {}
+            att_by_student: dict[int, dict[str, int]] = {}
+            if lec_ids_in_scope:
+                att_rows = list(s.scalars(
+                    select(Attendance).where(Attendance.lecture_id.in_(lec_ids_in_scope))
+                ))
+                for a in att_rows:
+                    lb = att_by_lec.setdefault(a.lecture_id, {"present": 0, "late": 0, "absent": 0})
+                    sb = att_by_student.setdefault(a.student_id, {"present": 0, "late": 0, "absent": 0})
+                    if a.status == AttendanceStatus.PRESENT:
+                        lb["present"] += 1
+                        sb["present"] += 1
+                    elif a.status == AttendanceStatus.LATE:
+                        lb["late"] += 1
+                        sb["late"] += 1
+                    elif a.status == AttendanceStatus.ABSENT:
+                        lb["absent"] += 1
+                        sb["absent"] += 1
+
+            departments_out: list[dict] = []
+            g_sections = g_students = g_lectures = g_present = g_late = g_absent = g_expected = 0
+
+            for dept in dept_filter_list:
+                d_secs = sec_by_dept.get(dept.id, [])
+                d_students = d_lectures = d_present = d_late = d_absent = d_expected = 0
+                sections_out: list[dict] = []
+
+                for sec in d_secs:
+                    s_students = students_by_sec.get(sec.id, [])
+                    active_count = sum(1 for st in s_students if st.status == StudentStatus.ACTIVE)
+                    s_lectures = lectures_by_sec.get(sec.id, [])
+                    s_present = s_late = s_absent = s_expected = 0
+
+                    lectures_out: list[dict] = []
+                    for lec in s_lectures:
+                        lc = att_by_lec.get(lec.id, {"present": 0, "late": 0, "absent": 0})
+                        att_cnt = lc["present"] + lc["late"]
+                        exp_cnt = max(active_count, att_cnt + lc["absent"])
+                        abs_cnt = max(lc["absent"], max(0, exp_cnt - att_cnt)) if lec.status == LectureStatus.CLOSED else lc["absent"]
+                        s_present += lc["present"]
+                        s_late += lc["late"]
+                        s_absent += abs_cnt
+                        s_expected += exp_cnt
+                        instr_name = lec.subject.instructor_name if lec.subject else ""
+                        if not instr_name and lec.subject and lec.subject.instructor_user_id:
+                            iu = user_by_id.get(lec.subject.instructor_user_id)
+                            instr_name = iu.name if iu else ""
+                        lectures_out.append({
+                            "id": lec.id,
+                            "date": lec.date.isoformat(),
+                            "start_time": lec.start_time.strftime("%H:%M"),
+                            "end_time": lec.end_time.strftime("%H:%M"),
+                            "room": lec.room or "—",
+                            "subject_code": lec.subject.code if lec.subject else "—",
+                            "subject_name": lec.subject.name if lec.subject else "—",
+                            "instructor": instr_name or "—",
+                            "status": str(lec.status),
+                            "enrolled": active_count,
+                            "present": lc["present"],
+                            "late": lc["late"],
+                            "absent": abs_cnt,
+                            "attendance_rate": rate(att_cnt, exp_cnt) or 0.0,
+                        })
+
+                    subjects_out: list[dict] = []
+                    for sub in sorted(sec.subjects, key=lambda x: x.code):
+                        iu = user_by_id.get(sub.instructor_user_id) if sub.instructor_user_id else None
+                        iname = sub.instructor_name or (iu.name if iu else "—")
+                        iuser = iu.username if iu else ""
+                        subjects_out.append({
+                            "id": sub.id,
+                            "code": sub.code,
+                            "name": sub.name,
+                            "instructor_name": iname,
+                            "instructor_username": iuser,
+                        })
+
+                    students_out: list[dict] = []
+                    lec_count = len(s_lectures)
+                    closed_count = sum(1 for l in s_lectures if l.status == LectureStatus.CLOSED)
+                    for st in s_students:
+                        sc = att_by_student.get(st.id, {"present": 0, "late": 0, "absent": 0})
+                        st_att = sc["present"] + sc["late"]
+                        st_exp = max(closed_count, st_att + sc["absent"])
+                        st_abs = max(sc["absent"], max(0, st_exp - st_att))
+                        students_out.append({
+                            "id": st.id,
+                            "student_number": st.student_number,
+                            "full_name": st.full_name,
+                            "status": str(st.status),
+                            "present": sc["present"],
+                            "late": sc["late"],
+                            "absent": st_abs,
+                            "expected": st_exp,
+                            "attendance_rate": rate(st_att, st_exp) or 0.0,
+                        })
+
+                    d_students += len(s_students)
+                    d_lectures += lec_count
+                    d_present += s_present
+                    d_late += s_late
+                    d_absent += s_absent
+                    d_expected += s_expected
+
+                    sections_out.append({
+                        "id": sec.id,
+                        "name": sec.name,
+                        "student_count": len(s_students),
+                        "lecture_count": lec_count,
+                        "present": s_present,
+                        "late": s_late,
+                        "absent": s_absent,
+                        "attendance_rate": rate(s_present + s_late, s_expected) or 0.0,
+                        "subjects": subjects_out,
+                        "lectures": lectures_out[:40],
+                        "students": students_out,
+                    })
+
+                g_sections += len(d_secs)
+                g_students += d_students
+                g_lectures += d_lectures
+                g_present += d_present
+                g_late += d_late
+                g_absent += d_absent
+                g_expected += d_expected
+
+                departments_out.append({
+                    "id": dept.id,
+                    "name": dept.name,
+                    "section_count": len(d_secs),
+                    "student_count": d_students,
+                    "lecture_count": d_lectures,
+                    "present": d_present,
+                    "late": d_late,
+                    "absent": d_absent,
+                    "attendance_rate": rate(d_present + d_late, d_expected) or 0.0,
+                    "sections": sections_out,
+                })
+
+            all_subjects = list(s.scalars(select(Subject)).unique())
+            subj_by_user: dict[int, list[Subject]] = {}
+            for sub in all_subjects:
+                if sub.instructor_user_id:
+                    subj_by_user.setdefault(sub.instructor_user_id, []).append(sub)
+
+            rec_counts = dict(s.execute(
+                select(Attendance.recorded_by, func.count(Attendance.id))
+                .where(Attendance.recorded_by.is_not(None))
+                .group_by(Attendance.recorded_by)
+            ).all())
+            lec_by_sub_id = dict(s.execute(
+                select(Lecture.subject_id, func.count(Lecture.id))
+                .where(Lecture.date >= d_from, Lecture.date <= d_to)
+                .group_by(Lecture.subject_id)
+            ).all())
+
+            accounts_out: list[dict] = []
+            for u in users:
+                u_subs = subj_by_user.get(u.id, [])
+                u_lecs = sum(lec_by_sub_id.get(sub.id, 0) for sub in u_subs)
+                accounts_out.append({
+                    "id": u.id,
+                    "name": u.name,
+                    "username": u.username,
+                    "role": u.role.name,
+                    "is_active": u.is_active,
+                    "last_login_at": u.last_login_at,
+                    "subjects_count": len(u_subs),
+                    "subjects_list": [f"{sub.code} — {sub.name}" for sub in u_subs],
+                    "lectures_count": u_lecs,
+                    "attendance_recorded": int(rec_counts.get(u.id, 0)),
+                })
+
+            logs = list(s.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(25)))
+            activity_out = [{
+                "created_at": lg.created_at,
+                "actor": lg.actor or "system",
+                "action": lg.action,
+                "entity_type": lg.entity_type,
+                "entity_id": lg.entity_id,
+                "result": lg.result,
+                "details": lg.details,
+            } for lg in logs]
+
+        return {
+            "date_from": d_from.isoformat(),
+            "date_to": d_to.isoformat(),
+            "all_departments": [{"id": d.id, "name": d.name} for d in all_depts],
+            "kpis": {
+                "departments": len(departments_out),
+                "sections": g_sections,
+                "students": g_students,
+                "accounts": len(accounts_out),
+                "lectures": g_lectures,
+                "present": g_present,
+                "late": g_late,
+                "absent": g_absent,
+                "attendance_rate": rate(g_present + g_late, g_expected) or 0.0,
+            },
+            "departments": departments_out,
+            "accounts": accounts_out,
+            "recent_activity": activity_out,
+        }
