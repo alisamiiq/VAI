@@ -217,7 +217,7 @@ class TestVAICore(unittest.TestCase):
         from app.core.config import _normalise_db_url
         from app.reports import ReportData
         from app.services.base import ContextTokenStore
-        from app.web.server import make_handler
+        from app.web.server import make_handler, make_wsgi_app
 
         self.assertEqual(_normalise_db_url("postgres://u:p@h/db"), "postgresql+psycopg://u:p@h/db")
         self.assertEqual(_normalise_db_url("postgresql://u:p@h/db"), "postgresql+psycopg://u:p@h/db")
@@ -278,6 +278,17 @@ class TestVAICore(unittest.TestCase):
                 cookie = r_login.headers.get("Set-Cookie", "")
                 self.assertIn("HttpOnly", cookie)
                 self.assertIn("SameSite=Strict", cookie)
+
+            # 3. Verify PEP-3333 WSGI entrypoint (used by Vercel)
+            import io
+            wsgi_fn = make_wsgi_app(web_svc)
+            captured: dict = {}
+            out_chunks = wsgi_fn(
+                {"REQUEST_METHOD": "GET", "PATH_INFO": "/api/auth/status", "QUERY_STRING": "", "wsgi.input": io.BytesIO(b"")},
+                lambda status, headers: captured.update(status=status, headers=dict(headers)),
+            )
+            self.assertTrue(captured["status"].startswith("200"))
+            self.assertIn(b"has_administrator", b"".join(out_chunks))
         finally:
             httpd.shutdown()
             httpd.server_close()

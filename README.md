@@ -34,6 +34,6 @@
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-desktop.txt
-.\.venv\Scripts\python.exe main.py
+.\.venv\Scripts\python.exe desktop.py
 .\.venv\Scripts\pyinstaller.exe vai.spec
 ```

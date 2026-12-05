@@ -6,15 +6,17 @@ Every endpoint enforces backend RBAC via the service layer.
 """
 from __future__ import annotations
 
+import io
 import json
 import logging
 import tempfile
 from datetime import date, datetime, time
+from email.message import Message
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from app.core.exceptions import (
     AuthenticationError, ConflictError, NotFoundError, PermissionDeniedError,
@@ -677,6 +679,60 @@ def make_handler(services: ServiceContainer):
             raise NotFoundError("Endpoint not found.")
 
     return VAIHandler
+
+
+def make_wsgi_app(services: ServiceContainer):
+    """Standard PEP-3333 WSGI callable backed by ``make_handler(services)`` (used on Vercel / gunicorn)."""
+    handler_cls = make_handler(services)
+
+    class _WSGIBridge(handler_cls):  # type: ignore[misc, valid-type]
+        def __init__(self, environ: dict) -> None:
+            try:
+                clen = max(0, int(environ.get("CONTENT_LENGTH") or "0"))
+            except ValueError:
+                clen = 0
+            stream = environ.get("wsgi.input")
+            raw_body = stream.read(clen) if (stream and clen > 0) else b""
+            self.rfile = io.BytesIO(raw_body)
+            self.wfile = io.BytesIO()
+
+            hdrs = Message()
+            if environ.get("CONTENT_TYPE"):
+                hdrs["Content-Type"] = environ["CONTENT_TYPE"]
+            if clen:
+                hdrs["Content-Length"] = str(clen)
+            for k, v in environ.items():
+                if k.startswith("HTTP_"):
+                    hdrs[k[5:].replace("_", "-")] = v
+            self.headers = hdrs
+
+            self.command = (environ.get("REQUEST_METHOD") or "GET").upper()
+            raw_path = (environ.get("PATH_INFO") or "/").encode("latin-1", "replace").decode("utf-8", "replace")
+            safe_path = quote(raw_path, safe="/:@!$&'()*+,;=-._~")
+            qs = environ.get("QUERY_STRING") or ""
+            self.path = f"{safe_path}?{qs}" if qs else safe_path
+            self.request_version = "HTTP/1.1"
+            self.client_address = (environ.get("REMOTE_ADDR") or "127.0.0.1", 0)
+            self._wsgi_status = "200 OK"
+            self._wsgi_headers: list[tuple[str, str]] = []
+
+        def send_response(self, code: int, message: str | None = None) -> None:
+            phrase = message or HTTPStatus(code).phrase
+            self._wsgi_status = f"{code} {phrase}"
+
+        def send_header(self, keyword: str, value: str) -> None:
+            self._wsgi_headers.append((keyword, value))
+
+        def end_headers(self) -> None:
+            pass
+
+    def wsgi_app(environ: dict, start_response):
+        bridge = _WSGIBridge(environ)
+        bridge._dispatch(bridge.command)
+        start_response(bridge._wsgi_status, bridge._wsgi_headers)
+        return [bridge.wfile.getvalue()]
+
+    return wsgi_app
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8080) -> None:

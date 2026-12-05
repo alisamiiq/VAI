@@ -2,7 +2,7 @@
 """PyInstaller spec for building VAI.exe (Windows desktop executable)."""
 
 a = Analysis(
-    ["main.py"],
+    ["desktop.py"],
     pathex=[],
     binaries=[],
     datas=[],
