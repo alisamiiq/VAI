@@ -9,6 +9,7 @@ import os
 import threading
 from typing import Callable
 
+from app.core.config import resolve_raw_db_url
 from app.services.base import ContextTokenStore
 from app.services.container import ServiceContainer
 from app.web.server import make_wsgi_app
@@ -42,8 +43,8 @@ def _setup_guide_response(msg: str, start_response):
 
 def application(environ: dict, start_response):
     global _wsgi_inner
-    if os.environ.get("VERCEL") and not (os.environ.get("DATABASE_URL") or os.environ.get("VAI_DATABASE_URL")):
-        return _setup_guide_response("DATABASE_URL is not set yet in Vercel Environment Variables.", start_response)
+    if os.environ.get("VERCEL") and not resolve_raw_db_url():
+        return _setup_guide_response("DATABASE_URL / POSTGRES_URL is not set yet in Vercel Environment Variables.", start_response)
     if _wsgi_inner is None:
         with _lock:
             if _wsgi_inner is None:

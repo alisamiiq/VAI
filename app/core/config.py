@@ -119,10 +119,18 @@ def _normalise_db_url(url: str) -> str:
     return url
 
 
+def resolve_raw_db_url() -> str | None:
+    for key in ("VAI_DATABASE_URL", "DATABASE_URL", "POSTGRES_URL", "NEON_DATABASE_URL", "POSTGRES_URL_NON_POOLING"):
+        val = os.environ.get(key)
+        if val and val.strip():
+            return val.strip()
+    return None
+
+
 def load_config() -> AppConfig:
     _load_dotenv(_project_root() / ".env")
     data_dir = Path(os.environ.get("VAI_DATA_DIR") or _default_data_dir())
-    raw_url = os.environ.get("VAI_DATABASE_URL") or os.environ.get("DATABASE_URL")
+    raw_url = resolve_raw_db_url()
     url = _normalise_db_url(raw_url) if raw_url else f"sqlite:///{(data_dir / 'vai.db').as_posix()}"
     config = AppConfig(
         data_dir=data_dir,
