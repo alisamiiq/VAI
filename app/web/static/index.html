@@ -1759,7 +1759,9 @@ async function loadSettings() {
       </div>
       <p class="muted" style="margin-bottom:12px">Work 100% offline in lecture halls on local SQLite, then sync automatically with your Vercel / Neon PostgreSQL cloud database whenever internet returns.</p>
       <form id="sync-form">
-        <div class="field"><label class="field-lbl">Cloud Database URL (Neon / PostgreSQL)</label><input id="sync-url-in" name="cloud_sync_url" type="password" autocomplete="off" value="${esc(cfg.cloud_sync_url || '')}" placeholder="postgresql://user:pass@host/neondb?sslmode=require"/></div>
+        ${syncSt.preconfigured
+          ? `<div class="muted" style="margin-bottom:10px;color:var(--emerald);font-weight:600">${ar ? 'متصل تلقائيًا بقاعدة البيانات السحابية (مُعدّ مسبقًا داخل التطبيق).' : 'Pre-configured cloud database connection is active.'}</div>`
+          : `<div class="field"><label class="field-lbl">Cloud Database URL (Neon / PostgreSQL)</label><input id="sync-url-in" name="cloud_sync_url" type="password" autocomplete="off" value="${esc(cfg.cloud_sync_url || '')}" placeholder="postgresql://user:pass@host/neondb?sslmode=require"/></div>`}
         <label class="check-row" style="margin-bottom:12px"><input id="sync-auto-cb" type="checkbox" ${cfg.auto_sync ? 'checked' : ''}/><span>Auto-sync in background every 60 seconds when online</span></label>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
           ${hasPerm('manage_settings') ? `<button class="btn btn-primary" type="submit">Save Sync Settings</button>` : ''}
@@ -1802,10 +1804,12 @@ async function loadSettings() {
   const syf = document.getElementById('sync-form');
   if (syf) syf.onsubmit = async e => {
     e.preventDefault();
-    const urlVal = document.getElementById('sync-url-in')?.value?.trim() || '';
+    const urlEl = document.getElementById('sync-url-in');
     const autoVal = !!document.getElementById('sync-auto-cb')?.checked;
+    const body = { auto_sync: autoVal };
+    if (urlEl) body.cloud_sync_url = urlEl.value.trim();
     try {
-      await api('/settings', { method: 'PUT', body: { cloud_sync_url: urlVal, auto_sync: autoVal } });
+      await api('/settings', { method: 'PUT', body });
       toast(state.lang === 'ar' ? 'تم حفظ إعدادات المزامنة.' : 'Sync settings saved.', 'success');
       initAutoSyncLoop();
       await loadSettings();

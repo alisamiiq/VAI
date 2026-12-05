@@ -117,13 +117,14 @@ class SettingsPage(BasePage):
         cyt.setProperty("role", "section")
         cyl.addRow(cyt)
 
+        self.sync_url_lbl = QLabel("Cloud Database URL")
         self.sync_url_in = QLineEdit()
         self.sync_url_in.setEchoMode(QLineEdit.EchoMode.Password)
         self.sync_url_in.setPlaceholderText("postgresql://user:pass@host/neondb?sslmode=require")
         self.auto_sync_cb = QCheckBox("Auto-sync in background every 60 seconds when internet is available")
         self.sync_status_lbl = QLabel("Local SQLite Only")
         self.sync_status_lbl.setProperty("role", "muted")
-        cyl.addRow("Cloud Database URL", self.sync_url_in)
+        cyl.addRow(self.sync_url_lbl, self.sync_url_in)
         cyl.addRow("", self.auto_sync_cb)
         cyl.addRow("Sync Status", self.sync_status_lbl)
 
@@ -192,7 +193,10 @@ class SettingsPage(BasePage):
         self.sys_card.setVisible(p.has(P.MANAGE_SETTINGS))
         self.bak_card.setVisible(p.has(P.MANAGE_BACKUP))
         st = self.services.sync.status()
+        preconf = bool(st.get("preconfigured"))
         self.sync_card.setVisible(bool(st.get("is_local_sqlite")) and (p.has(P.MANAGE_SETTINGS) or p.has(P.MANAGE_BACKUP)))
+        self.sync_url_lbl.setVisible(not preconf)
+        self.sync_url_in.setVisible(not preconf)
         self.sync_url_in.setText(str(cfg.get("cloud_sync_url", "")))
         self.auto_sync_cb.setChecked(bool(cfg.get("auto_sync", True)))
         self._update_sync_label(st)
@@ -252,10 +256,10 @@ class SettingsPage(BasePage):
 
     def _save_sync_settings(self) -> None:
         try:
-            self.services.settings.update({
-                "cloud_sync_url": self.sync_url_in.text().strip(),
-                "auto_sync": self.auto_sync_cb.isChecked(),
-            })
+            payload: dict = {"auto_sync": self.auto_sync_cb.isChecked()}
+            if self.sync_url_in.isVisible():
+                payload["cloud_sync_url"] = self.sync_url_in.text().strip()
+            self.services.settings.update(payload)
             self.toast("Sync settings saved.", "success")
             self.refresh()
         except Exception as exc:

@@ -1,12 +1,23 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for building VAI.exe (Windows desktop executable)."""
+from pathlib import Path
+
+_datas = []
+if Path("vai_cloud.json").is_file():
+    _datas.append(("vai_cloud.json", "."))
 
 a = Analysis(
     ["desktop.py"],
     pathex=[],
     binaries=[],
-    datas=[],
-    hiddenimports=["argon2", "_cffi_backend", "sqlalchemy.dialects.sqlite"],
+    datas=_datas,
+    hiddenimports=[
+        "argon2",
+        "_cffi_backend",
+        "sqlalchemy.dialects.sqlite",
+        "sqlalchemy.dialects.postgresql",
+        "psycopg",
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

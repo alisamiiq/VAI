@@ -8,7 +8,10 @@ available — with zero duplicates via natural unique keys.
 """
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
+import sys
 import threading
 from datetime import datetime
 
@@ -33,18 +36,46 @@ class SyncService(BaseService):
         self._last_status: str = "idle"
         self._last_error: str | None = None
 
+    @staticmethod
+    def _bundled_cloud_url() -> str | None:
+        """Read pre-configured cloud URL from env or bundled vai_cloud.json (git-ignored)."""
+        env_url = os.environ.get("VAI_CLOUD_DATABASE_URL", "").strip()
+        if env_url:
+            return _normalise_db_url(env_url)
+        candidates: list[Path] = []
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / "vai_cloud.json")
+        candidates.append(Path(sys.executable).resolve().parent / "vai_cloud.json")
+        candidates.append(Path(__file__).resolve().parents[2] / "vai_cloud.json")
+        for path in candidates:
+            if path.is_file():
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    raw = str(data.get("cloud_sync_url") or data.get("database_url") or "").strip()
+                    if raw:
+                        return _normalise_db_url(raw)
+                except Exception:
+                    continue
+        return None
+
     def _cloud_url(self) -> str | None:
-        raw = os.environ.get("VAI_CLOUD_DATABASE_URL") or str(self.ctx.settings.value("cloud_sync_url") or "").strip()
+        bundled = self._bundled_cloud_url()
+        if bundled:
+            return bundled
+        raw = str(self.ctx.settings.value("cloud_sync_url") or "").strip()
         if not raw:
             return None
         return _normalise_db_url(raw)
 
     def status(self) -> dict:
         self.principal()
-        configured = bool(self._cloud_url())
+        preconfigured = bool(self._bundled_cloud_url())
+        configured = preconfigured or bool(self._cloud_url())
         return {
             "is_local_sqlite": self.db.is_sqlite,
             "configured": configured,
+            "preconfigured": preconfigured,
             "auto_sync": bool(self.ctx.settings.value("auto_sync")),
             "last_sync_at": self._last_sync_at,
             "last_status": self._last_status if configured else "local_only",
