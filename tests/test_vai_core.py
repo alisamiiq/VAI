@@ -294,6 +294,74 @@ class TestVAICore(unittest.TestCase):
             httpd.server_close()
             web_svc.shutdown()
 
+    def test_offline_first_two_way_sync(self) -> None:
+        self._setup_admin()
+        self.svc.auth.login("admin", "AdminPass123")
+
+        # Seed local DB with Student 1, Lecture 1, Attendance 1
+        sec1 = self.svc.sections.save_section(None, "1", "CS", [])
+        sub1 = self.svc.subjects.save_subject(None, "CS101", "Intro CS", "Dr. Local", None, [sec1])
+        self.svc.students.save_student(None, {
+            "student_number": "2026101", "full_name": "Local Student",
+            "section_id": sec1, "fingerprint_id": "FP-L1",
+        })
+        lec1 = self.svc.lectures.save_lecture(None, {
+            "subject_id": sub1, "section_id": sec1, "date": date.today(),
+            "start_time": time(9, 0), "end_time": time(10, 0), "room": "Hall L1",
+        })
+        self.svc.lectures.start_session(lec1)
+        self.assertEqual(self.svc.attendance.record_by_fingerprint(lec1, "FP-L1").outcome, ScanOutcome.SUCCESS)
+
+        # Create a second independent DB representing Cloud (Neon/PostgreSQL)
+        cloud_dir = self.tmp_dir / "cloud"
+        cloud_cfg = AppConfig(
+            data_dir=cloud_dir,
+            database_url="sqlite:///" + (cloud_dir / "cloud.db").as_posix(),
+        )
+        cloud_cfg.ensure_dirs()
+        cloud_svc = ServiceContainer(cloud_cfg)
+        try:
+            cloud_svc.auth.create_initial_administrator("Admin", "admin", "AdminPass123", "AdminPass123")
+            cloud_svc.auth.login("admin", "AdminPass123")
+            sec2 = cloud_svc.sections.save_section(None, "2", "CS", [])
+            sub2 = cloud_svc.subjects.save_subject(None, "CS202", "Cloud Systems", "Dr. Cloud", None, [sec2])
+            cloud_svc.students.save_student(None, {
+                "student_number": "2026202", "full_name": "Cloud Student",
+                "section_id": sec2, "fingerprint_id": "FP-C1",
+            })
+            lec2 = cloud_svc.lectures.save_lecture(None, {
+                "subject_id": sub2, "section_id": sec2, "date": date.today(),
+                "start_time": time(11, 0), "end_time": time(12, 0), "room": "Hall C1",
+            })
+            cloud_svc.lectures.start_session(lec2)
+            self.assertEqual(cloud_svc.attendance.record_by_fingerprint(lec2, "FP-C1").outcome, ScanOutcome.SUCCESS)
+
+            # First two-way sync: local <-> cloud
+            res1 = self.svc.sync.sync_now(remote_url=cloud_svc.db.url)
+            self.assertTrue(res1["online"])
+            self.assertEqual(res1["status"], "synced")
+            self.assertEqual(res1["pushed"]["students"], 1)
+            self.assertEqual(res1["pushed"]["attendance"], 1)
+            self.assertEqual(res1["pulled"]["students"], 1)
+            self.assertEqual(res1["pulled"]["attendance"], 1)
+
+            # Both databases now have both students and both attendance records
+            self.assertEqual(len(self.svc.students.list_students()), 2)
+            self.assertEqual(len(cloud_svc.students.list_students()), 2)
+
+            # Second sync must be 100% idempotent (zero duplicates)
+            res2 = self.svc.sync.sync_now(remote_url=cloud_svc.db.url)
+            self.assertTrue(res2["online"])
+            self.assertEqual(sum(res2["pushed"].values()), 0)
+            self.assertEqual(sum(res2["pulled"].values()), 0)
+
+            # Unreachable remote returns clean offline status without crashing
+            res_off = self.svc.sync.sync_now(remote_url="sqlite:///:invalid:/nonexistent/dir/x.db")
+            self.assertFalse(res_off["online"])
+            self.assertEqual(res_off["status"], "offline")
+        finally:
+            cloud_svc.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

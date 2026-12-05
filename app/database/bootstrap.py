@@ -23,6 +23,8 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "lockout_minutes": 5,
     "auto_backup": True,
     "backup_retention": 10,
+    "cloud_sync_url": "",
+    "auto_sync": True,
 }
 
 

@@ -125,9 +125,9 @@
   /* Content Stage */
   .main-stage { flex: 1; min-width: 0; position: relative; overflow-y: auto; overflow-x: hidden; padding: 4px 6px 24px; contain: layout style; }
   .page { display: none; flex-direction: column; gap: 18px; }
-  .page.active { display: flex; animation: pageIn 0.2s cubic-bezier(.22,1,.36,1); }
+  .page.active { display: flex; animation: pageIn 0.22s cubic-bezier(.22,1,.36,1); will-change: transform, opacity; }
   .page.leaving { display: none; }
-  @keyframes pageIn { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+  @keyframes pageIn { from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.99); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
 
   /* Typography & Layout */
   .page-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -794,9 +794,11 @@ function enterApp(user) {
   buildNav();
   document.getElementById('app-shell').classList.add('active');
   requestAnimationFrame(() => navigate('dashboard'));
+  initAutoSyncLoop();
 }
 
 document.getElementById('logout-btn').onclick = async () => {
+  if (_autoSyncTimer) { clearInterval(_autoSyncTimer); _autoSyncTimer = null; }
   await api('/auth/logout', { method: 'POST' }).catch(() => {});
   state.user = null;
   toast('Signed out.', 'info');
@@ -1681,10 +1683,32 @@ async function toggleUser(id, active) { try { await api(`/users/${id}/active`, {
 async function delUser(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذا الحساب؟':'Delete this account?'))) return; try { await api(`/users/${id}`, { method: 'DELETE' }); toast('Account deleted.', 'warning'); filterUsers(); } catch (e) { toast(e.message, 'error'); } }
 
 /* ---------- Settings & Backup ---------- */
+let _autoSyncTimer = null;
+async function initAutoSyncLoop() {
+  if (_autoSyncTimer) { clearInterval(_autoSyncTimer); _autoSyncTimer = null; }
+  try {
+    const st = await api('/sync/status');
+    if (!st || !st.is_local_sqlite || !st.configured || !st.auto_sync) return;
+    _autoSyncTimer = setInterval(async () => {
+      if (!state.user || document.hidden) return;
+      try { await api('/sync/now', { method: 'POST', body: {} }); } catch {}
+    }, 60000);
+  } catch {}
+}
+
 async function loadSettings() {
   const el = document.getElementById('page-settings');
-  const cfg = await api('/settings');
+  const [cfg, syncSt] = await Promise.all([api('/settings'), api('/sync/status').catch(() => null)]);
   const curTheme = document.documentElement.getAttribute('data-theme');
+  const ar = state.lang === 'ar';
+  const showSync = syncSt && syncSt.is_local_sqlite && (hasPerm('manage_settings') || hasPerm('manage_backup'));
+  const syncBadge = !syncSt ? '' : syncSt.last_status === 'synced'
+    ? `<span class="badge b-present">${ar ? 'متزامن' : 'Synced'}</span>`
+    : syncSt.last_status === 'offline'
+      ? `<span class="badge b-late">${ar ? 'وضع عدم الاتصال' : 'Offline Mode'}</span>`
+      : syncSt.configured
+        ? `<span class="badge b-scheduled">${ar ? 'جاهز للمزامنة' : 'Ready to Sync'}</span>`
+        : `<span class="badge b-disabled">${ar ? 'محلي فقط' : 'Local Only'}</span>`;
   el.innerHTML = `<div class="page-header"><div><div class="page-title">Settings</div><div class="page-sub">Appearance, institution policy and data backup</div></div></div>
     <div class="glass" style="padding:20px;max-width:680px">
       <div class="section-title" style="margin-bottom:12px">Glass Theme</div>
@@ -1728,6 +1752,22 @@ async function loadSettings() {
         <button class="btn btn-primary" type="submit">Save Settings</button>
       </form>
     </div>` : ''}
+    ${showSync ? `<div class="glass" style="padding:20px;max-width:680px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap">
+        <div class="section-title">Cloud Sync (Offline-First)</div>
+        <div id="sync-status-pill">${syncBadge}</div>
+      </div>
+      <p class="muted" style="margin-bottom:12px">Work 100% offline in lecture halls on local SQLite, then sync automatically with your Vercel / Neon PostgreSQL cloud database whenever internet returns.</p>
+      <form id="sync-form">
+        <div class="field"><label class="field-lbl">Cloud Database URL (Neon / PostgreSQL)</label><input id="sync-url-in" name="cloud_sync_url" type="password" autocomplete="off" value="${esc(cfg.cloud_sync_url || '')}" placeholder="postgresql://user:pass@host/neondb?sslmode=require"/></div>
+        <label class="check-row" style="margin-bottom:12px"><input id="sync-auto-cb" type="checkbox" ${cfg.auto_sync ? 'checked' : ''}/><span>Auto-sync in background every 60 seconds when online</span></label>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          ${hasPerm('manage_settings') ? `<button class="btn btn-primary" type="submit">Save Sync Settings</button>` : ''}
+          <button type="button" id="sync-now-btn" class="btn btn-emerald" onclick="runManualSync()">Sync Now</button>
+          <span id="sync-meta" class="muted" style="font-size:11.5px">${syncSt.last_sync_at ? (ar ? 'آخر مزامنة: ' : 'Last sync: ') + esc(String(syncSt.last_sync_at).replace('T',' ').slice(0,19)) : ''}</span>
+        </div>
+      </form>
+    </div>` : ''}
     ${hasPerm('manage_backup') ? `<div class="glass" style="padding:20px;max-width:680px">
       <div class="section-title" style="margin-bottom:8px">Backup & Portability</div>
       <p class="muted" style="margin-bottom:12px">Create a local SQLite snapshot or export portable JSON.</p>
@@ -1738,6 +1778,39 @@ async function loadSettings() {
         <label class="btn" style="cursor:pointer">Import JSON<input type="file" accept=".json" style="display:none" onchange="importJsonFile(this)"/></label>
       </div>
     </div>` : ''}`;
+  window.runManualSync = async () => {
+    const btn = document.getElementById('sync-now-btn');
+    const urlVal = document.getElementById('sync-url-in')?.value?.trim() || '';
+    if (btn) { btn.disabled = true; btn.textContent = state.lang === 'ar' ? 'جارٍ المزامنة...' : 'Syncing...'; }
+    try {
+      const res = await api('/sync/now', { method: 'POST', body: urlVal ? { remote_url: urlVal } : {} });
+      if (res.online && res.status === 'synced') {
+        const pTot = Object.values(res.pushed || {}).reduce((a, b) => a + b, 0);
+        const lTot = Object.values(res.pulled || {}).reduce((a, b) => a + b, 0);
+        toast(state.lang === 'ar' ? `تمت المزامنة بنجاح (رفع ${pTot}، سحب ${lTot}).` : `Sync complete (pushed ${pTot}, pulled ${lTot}).`, 'success');
+      } else if (res.status === 'busy') {
+        toast(state.lang === 'ar' ? 'المزامنة قيد التنفيذ بالفعل.' : 'Sync is already running.', 'info');
+      } else {
+        toast(state.lang === 'ar' ? 'لا يوجد اتصال بالسحابة — النظام يعمل محليًا بدون انقطاع.' : 'Cloud unreachable — continuing in offline mode.', 'warning');
+      }
+      await loadSettings();
+    } catch (err) {
+      toast(err.message, 'error');
+      if (btn) { btn.disabled = false; btn.textContent = state.lang === 'ar' ? 'مزامنة الآن' : 'Sync Now'; }
+    }
+  };
+  const syf = document.getElementById('sync-form');
+  if (syf) syf.onsubmit = async e => {
+    e.preventDefault();
+    const urlVal = document.getElementById('sync-url-in')?.value?.trim() || '';
+    const autoVal = !!document.getElementById('sync-auto-cb')?.checked;
+    try {
+      await api('/settings', { method: 'PUT', body: { cloud_sync_url: urlVal, auto_sync: autoVal } });
+      toast(state.lang === 'ar' ? 'تم حفظ إعدادات المزامنة.' : 'Sync settings saved.', 'success');
+      initAutoSyncLoop();
+      await loadSettings();
+    } catch (err) { toast(err.message, 'error'); }
+  };
   window.importJsonFile = async input => {
     const file = input.files?.[0]; if (!file) return;
     try {
@@ -1855,6 +1928,11 @@ const AR_DICT = {
   "Late threshold is disabled when recording attendance at lecture exit.": "يتم إلغاء احتساب التأخير تلقائيًا عند اختيار التسجيل في نهاية المحاضرة.",
   "Late Threshold (min)": "حد التأخير (دقيقة)", "Session Timeout (min)": "مهلة انتهاء الجلسة (دقيقة)",
   "Save Settings": "حفظ الإعدادات", "Backup & Portability": "النسخ الاحتياطي والاستيراد",
+  "Cloud Sync (Offline-First)": "المزامنة السحابية (العمل بدون إنترنت)",
+  "Work 100% offline in lecture halls on local SQLite, then sync automatically with your Vercel / Neon PostgreSQL cloud database whenever internet returns.": "اعمل بدون إنترنت بالكامل داخل القاعات على قاعدة البيانات المحلية، ثم تتم المزامنة تلقائيًا مع سحابة Vercel / Neon فور توفر الإنترنت.",
+  "Cloud Database URL (Neon / PostgreSQL)": "رابط قاعدة البيانات السحابية (Neon / PostgreSQL)",
+  "Auto-sync in background every 60 seconds when online": "مزامنة تلقائية في الخلفية كل 60 ثانية عند توفر الإنترنت",
+  "Save Sync Settings": "حفظ إعدادات المزامنة", "Sync Now": "مزامنة الآن",
   "Create a local SQLite snapshot or export portable JSON.": "أنشئ نسخة احتياطية لقاعدة البيانات أو صدّر/استورد ملف JSON.",
   "Backup Database": "نسخ احتياطي للقاعدة", "Export JSON": "تصدير JSON", "Import JSON": "استيراد JSON",
   "Active": "نشط", "Disabled": "معطّل", "active": "نشط", "disabled": "معطّل",

@@ -29,6 +29,8 @@ _SCHEMA: dict[str, tuple[type, float | None, float | None]] = {
     "lockout_minutes": (int, 1, 240),
     "auto_backup": (bool, None, None),
     "backup_retention": (int, 1, 100),
+    "cloud_sync_url": (str, None, None),
+    "auto_sync": (bool, None, None),
 }
 
 
@@ -85,7 +87,7 @@ class SettingsService(BaseService):
             elif typ is int:
                 value = int(value)
             else:
-                value = str(value or "").strip()[:160]
+                value = str(value or "").strip()[:512 if key == "cloud_sync_url" else 160]
         except (TypeError, ValueError):
             raise ValidationError(f"Invalid value for {key}.", field=key) from None
         if typ is int and ((lo is not None and value < lo) or (hi is not None and value > hi)):

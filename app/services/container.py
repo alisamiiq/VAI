@@ -18,6 +18,7 @@ from app.services.section_service import SectionService
 from app.services.settings_service import SettingsService
 from app.services.student_service import StudentService
 from app.services.subject_service import SubjectService
+from app.services.sync_service import SyncService
 from app.services.user_service import UserService
 
 
@@ -44,6 +45,7 @@ class ServiceContainer:
         self.reports = ReportService(self.ctx)
         self.audit = AuditService(self.ctx)
         self.backup = BackupService(self.ctx)
+        self.sync = SyncService(self.ctx)
 
         self.biometric: IBiometricService = (
             WindowsFingerprintService() if self.config.biometric_provider == "windows" else MockBiometricService()

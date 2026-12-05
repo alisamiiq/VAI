@@ -676,6 +676,15 @@ def make_handler(services: ServiceContainer):
                     self._send_json({"ok": True, "counts": counts})
                     return
 
+            if res == "sync":
+                sub = parts[2] if len(parts) > 2 else ""
+                if method == "GET" and sub == "status":
+                    self._send_json(services.sync.status())
+                    return
+                if method == "POST" and sub == "now":
+                    self._send_json(services.sync.sync_now())
+                    return
+
             raise NotFoundError("Endpoint not found.")
 
     return VAIHandler

@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
@@ -15,8 +16,14 @@ from app.ui.widgets.glass import GlassCard
 
 
 class SettingsPage(BasePage):
+    _sync_done = Signal(dict)
+
     def __init__(self, services, theme, parent=None) -> None:
         super().__init__(services, theme, parent)
+        self._sync_done.connect(self._on_sync_done)
+        self._auto_sync_timer = QTimer(self)
+        self._auto_sync_timer.setInterval(60_000)
+        self._auto_sync_timer.timeout.connect(self._tick_auto_sync)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
@@ -101,6 +108,41 @@ class SettingsPage(BasePage):
         sl.addRow("", save_btn)
         lay.addWidget(self.sys_card)
 
+        # Cloud Sync (Offline-First) card
+        self.sync_card = GlassCard(palette=self.pal, radius=16)
+        cyl = QFormLayout(self.sync_card)
+        cyl.setContentsMargins(20, 18, 20, 18)
+        cyl.setSpacing(12)
+        cyt = QLabel("Cloud Sync (Offline-First)")
+        cyt.setProperty("role", "section")
+        cyl.addRow(cyt)
+
+        self.sync_url_in = QLineEdit()
+        self.sync_url_in.setEchoMode(QLineEdit.EchoMode.Password)
+        self.sync_url_in.setPlaceholderText("postgresql://user:pass@host/neondb?sslmode=require")
+        self.auto_sync_cb = QCheckBox("Auto-sync in background every 60 seconds when internet is available")
+        self.sync_status_lbl = QLabel("Local SQLite Only")
+        self.sync_status_lbl.setProperty("role", "muted")
+        cyl.addRow("Cloud Database URL", self.sync_url_in)
+        cyl.addRow("", self.auto_sync_cb)
+        cyl.addRow("Sync Status", self.sync_status_lbl)
+
+        sync_row = QHBoxLayout()
+        sync_row.setSpacing(10)
+        self.sync_save_btn = QPushButton("Save Sync Settings")
+        self.sync_save_btn.setProperty("variant", "primary")
+        self.sync_save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sync_save_btn.clicked.connect(self._save_sync_settings)
+        self.sync_now_btn = QPushButton("Sync Now")
+        self.sync_now_btn.setProperty("variant", "emerald")
+        self.sync_now_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sync_now_btn.clicked.connect(lambda: self._run_sync(manual=True))
+        sync_row.addWidget(self.sync_save_btn)
+        sync_row.addWidget(self.sync_now_btn)
+        sync_row.addStretch()
+        cyl.addRow("", sync_row)
+        lay.addWidget(self.sync_card)
+
         # Backup & Portability card
         self.bak_card = GlassCard(palette=self.pal, radius=16)
         bl = QVBoxLayout(self.bak_card)
@@ -149,6 +191,16 @@ class SettingsPage(BasePage):
 
         self.sys_card.setVisible(p.has(P.MANAGE_SETTINGS))
         self.bak_card.setVisible(p.has(P.MANAGE_BACKUP))
+        st = self.services.sync.status()
+        self.sync_card.setVisible(bool(st.get("is_local_sqlite")) and (p.has(P.MANAGE_SETTINGS) or p.has(P.MANAGE_BACKUP)))
+        self.sync_url_in.setText(str(cfg.get("cloud_sync_url", "")))
+        self.auto_sync_cb.setChecked(bool(cfg.get("auto_sync", True)))
+        self._update_sync_label(st)
+        if st.get("is_local_sqlite") and st.get("configured") and st.get("auto_sync"):
+            if not self._auto_sync_timer.isActive():
+                self._auto_sync_timer.start()
+        else:
+            self._auto_sync_timer.stop()
         self.uni_in.setText(str(cfg.get("university_name", "")))
         self.col_in.setText(str(cfg.get("college_name", "")))
         self.dept_in.setText(str(cfg.get("department_name", "")))
@@ -184,6 +236,68 @@ class SettingsPage(BasePage):
             self.toast("Settings saved.", "success")
         except Exception as exc:
             self.handle_error(exc)
+
+    def _update_sync_label(self, st: dict) -> None:
+        status = st.get("last_status", "local_only")
+        ts = st.get("last_sync_at")
+        ts_txt = f" ({str(ts).replace('T', ' ')[:19]})" if ts else ""
+        if status == "synced":
+            self.sync_status_lbl.setText(f"Synced with Cloud{ts_txt}")
+        elif status == "offline":
+            self.sync_status_lbl.setText("Offline Mode — working locally")
+        elif st.get("configured"):
+            self.sync_status_lbl.setText("Configured — ready to sync")
+        else:
+            self.sync_status_lbl.setText("Local SQLite Only")
+
+    def _save_sync_settings(self) -> None:
+        try:
+            self.services.settings.update({
+                "cloud_sync_url": self.sync_url_in.text().strip(),
+                "auto_sync": self.auto_sync_cb.isChecked(),
+            })
+            self.toast("Sync settings saved.", "success")
+            self.refresh()
+        except Exception as exc:
+            self.handle_error(exc)
+
+    def _tick_auto_sync(self) -> None:
+        self._run_sync(manual=False)
+
+    def _run_sync(self, *, manual: bool = True) -> None:
+        url = self.sync_url_in.text().strip() or None
+        if manual:
+            self.sync_now_btn.setEnabled(False)
+            self.sync_now_btn.setText("Syncing...")
+
+        def _worker() -> None:
+            try:
+                res = self.services.sync.sync_now(remote_url=url)
+                res["_manual"] = manual
+            except Exception as exc:
+                res = {"online": False, "status": "error", "error": str(exc), "_manual": manual}
+            self._sync_done.emit(res)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_sync_done(self, res: dict) -> None:
+        manual = bool(res.pop("_manual", True))
+        self.sync_now_btn.setEnabled(True)
+        self.sync_now_btn.setText("Sync Now")
+        if res.get("online") and res.get("status") == "synced":
+            pushed = sum((res.get("pushed") or {}).values())
+            pulled = sum((res.get("pulled") or {}).values())
+            if manual:
+                self.toast(f"Sync complete (pushed {pushed}, pulled {pulled}).", "success")
+        elif res.get("status") == "offline":
+            if manual:
+                self.toast("Cloud unreachable — continuing in offline mode.", "warning")
+        elif res.get("status") == "error" and manual:
+            self.toast(str(res.get("error") or "Sync failed."), "error")
+        try:
+            self._update_sync_label(self.services.sync.status())
+        except Exception:
+            pass
 
     def _backup_db(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Save Database Backup", "vai_backup.db", "SQLite Database (*.db)")
