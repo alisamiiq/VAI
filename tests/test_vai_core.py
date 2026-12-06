@@ -469,6 +469,69 @@ class TestVAICore(unittest.TestCase):
         self.assertEqual(ov["kpis"]["sections"], 2)
         self.assertEqual(ov["kpis"]["students"], 2)
 
+    def test_excused_quick_rollcall_pwa_and_student_portal(self) -> None:
+        import io
+        from app.services.base import ContextTokenStore
+        from app.web.server import make_wsgi_app
+
+        self._setup_admin()
+        self.svc.auth.login("admin", "AdminPass123")
+        roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
+
+        sec_id = self.svc.sections.save_section(None, "S1", "Engineering", [])
+        sub_id = self.svc.subjects.save_subject(None, "ENG101", "Physics", "Dr. Omar", None, [sec_id])
+        st_id = self.svc.students.save_student(None, {
+            "student_number": "2026555", "full_name": "Zaid Ali", "section_id": sec_id,
+        })
+        self.svc.users.create_user("Zaid Ali", "2026555", "StudPass123", roles["Student"])
+
+        lec1 = self.svc.lectures.save_lecture(None, {
+            "subject_id": sub_id, "section_id": sec_id, "date": date.today(),
+            "start_time": time(9, 0), "end_time": time(10, 0), "room": "H1",
+        })
+        lec2 = self.svc.lectures.save_lecture(None, {
+            "subject_id": sub_id, "section_id": sec_id, "date": date.today(),
+            "start_time": time(11, 0), "end_time": time(12, 0), "room": "H1",
+        })
+        self.svc.lectures.start_session(lec1)
+        self.svc.lectures.start_session(lec2)
+
+        # Quick Roll-Call: mark present on lec1, excused on lec2
+        r0 = self.svc.attendance.roster(lec1)
+        self.assertEqual(len(r0["students"]), 1)
+        self.assertEqual(r0["students"][0]["status"], "unmarked")
+
+        self.svc.attendance.mark_student(lec1, st_id, "present")
+        self.svc.attendance.mark_student(lec2, st_id, "excused")
+        r2 = self.svc.attendance.roster(lec2)
+        self.assertEqual(r2["counts"]["excused"], 1)
+
+        # Student Portal: excused must NOT count as absent; QR ID Card works for own student
+        self.svc.auth.logout()
+        self.svc.auth.login("2026555", "StudPass123")
+        prof = self.svc.students.profile(None)
+        self.assertEqual(prof["stats"]["present"], 1)
+        self.assertEqual(prof["stats"]["excused"], 1)
+        self.assertEqual(prof["stats"]["absent"], 0)
+        self.assertEqual(prof["stats"]["rate"], 100.0)
+        card = self.svc.students.id_card(prof["student"]["id"])
+        self.assertIn("<svg", card["qr_svg"])
+
+        # PWA assets served cleanly over WSGI
+        web_svc = ServiceContainer(self.svc.config, tokens=ContextTokenStore())
+        try:
+            wsgi_fn = make_wsgi_app(web_svc)
+            for pth in ("/manifest.json", "/sw.js", "/static/vai-icon.svg"):
+                cap: dict = {}
+                chunks = wsgi_fn(
+                    {"REQUEST_METHOD": "GET", "PATH_INFO": pth, "QUERY_STRING": "", "wsgi.input": io.BytesIO(b"")},
+                    lambda st, hdrs: cap.update(status=st),
+                )
+                self.assertTrue(cap["status"].startswith("200"), f"{pth} failed: {cap}")
+                self.assertTrue(len(b"".join(chunks)) > 50)
+        finally:
+            web_svc.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

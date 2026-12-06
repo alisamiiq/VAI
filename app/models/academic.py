@@ -30,7 +30,8 @@ class AttendanceStatus:
     PRESENT = "present"
     LATE = "late"
     ABSENT = "absent"
-    ALL = (PRESENT, LATE, ABSENT)
+    EXCUSED = "excused"
+    ALL = (PRESENT, LATE, ABSENT, EXCUSED)
     ATTENDED = (PRESENT, LATE)
 
 
@@ -144,7 +145,7 @@ class Attendance(Base):
     __tablename__ = "attendance"
     __table_args__ = (
         UniqueConstraint("student_id", "lecture_id", "date", name="uq_attendance_student_lecture_date"),
-        CheckConstraint("status in ('present','late','absent')", name="status"),
+        CheckConstraint("status in ('present','late','absent','excused')", name="status"),
         Index("ix_attendance_date_status", "date", "status"),
     )
 

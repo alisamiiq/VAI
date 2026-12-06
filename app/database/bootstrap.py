@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.core.permissions import ADMIN_ROLE, ALL_PERMISSIONS, DEFAULT_ROLES, PERMISSION_DESCRIPTIONS
 from app.database.engine import Database
@@ -28,9 +28,54 @@ DEFAULT_SETTINGS: dict[str, object] = {
 }
 
 
+def _ensure_excused_status_constraint(db: Database) -> None:
+    """Idempotently allow 'excused' in attendance.status on pre-existing databases."""
+    try:
+        with db.engine.begin() as conn:
+            if not db.is_sqlite:
+                conn.execute(text("ALTER TABLE attendance DROP CONSTRAINT IF EXISTS ck_attendance_status"))
+                conn.execute(text(
+                    "ALTER TABLE attendance ADD CONSTRAINT ck_attendance_status "
+                    "CHECK (status IN ('present','late','absent','excused'))"
+                ))
+            else:
+                ddl = conn.execute(
+                    text("SELECT sql FROM sqlite_master WHERE type='table' AND name='attendance'")
+                ).scalar()
+                if ddl and "excused" not in ddl:
+                    conn.execute(text("PRAGMA foreign_keys=OFF"))
+                    conn.execute(text("""
+                        CREATE TABLE attendance_new (
+                            id INTEGER NOT NULL PRIMARY KEY,
+                            student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+                            lecture_id INTEGER NOT NULL REFERENCES lectures(id) ON DELETE CASCADE,
+                            date DATE NOT NULL,
+                            recorded_at DATETIME NOT NULL,
+                            status VARCHAR(16) NOT NULL,
+                            method VARCHAR(16) NOT NULL,
+                            recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                            CONSTRAINT uq_attendance_student_lecture_date UNIQUE (student_id, lecture_id, date),
+                            CONSTRAINT ck_attendance_status CHECK (status in ('present','late','absent','excused'))
+                        )
+                    """))
+                    conn.execute(text(
+                        "INSERT INTO attendance_new (id,student_id,lecture_id,date,recorded_at,status,method,recorded_by) "
+                        "SELECT id,student_id,lecture_id,date,recorded_at,status,method,recorded_by FROM attendance"
+                    ))
+                    conn.execute(text("DROP TABLE attendance"))
+                    conn.execute(text("ALTER TABLE attendance_new RENAME TO attendance"))
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_attendance_student_id ON attendance (student_id)"))
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_attendance_lecture_id ON attendance (lecture_id)"))
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_attendance_date_status ON attendance (date, status)"))
+                    conn.execute(text("PRAGMA foreign_keys=ON"))
+    except Exception:
+        pass
+
+
 def bootstrap(db: Database) -> None:
     """Create tables and seed reference data. Safe to run at every start."""
     db.create_schema()
+    _ensure_excused_status_constraint(db)
     with db.session() as s:
         existing = {p.code: p for p in s.scalars(select(Permission))}
         for code in ALL_PERMISSIONS:

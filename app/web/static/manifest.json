@@ -1,0 +1,21 @@
+{
+  "name": "VAI — Verified Attendance Intelligence",
+  "short_name": "VAI",
+  "description": "نظام الحضور الذكي للجامعات — البصمة وبطاقات QR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#070a10",
+  "theme_color": "#070a10",
+  "dir": "rtl",
+  "lang": "ar",
+  "icons": [
+    {
+      "src": "/static/vai-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -3,6 +3,11 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="theme-color" content="#070a10" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<link rel="manifest" href="/manifest.json" />
+<link rel="icon" href="/static/vai-icon.svg" type="image/svg+xml" />
 <title>VAI — Verified Attendance Intelligence</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -198,8 +203,14 @@
   .b-present, .b-active, .b-success { color: var(--emerald); background: rgba(52,211,153,0.14); }
   .b-late, .b-suspended, .b-warning { color: var(--amber); background: rgba(251,191,36,0.14); }
   .b-absent, .b-disabled, .b-failure, .b-error { color: var(--danger); background: rgba(248,113,113,0.14); }
-  .b-scheduled { color: var(--cyan); background: rgba(56,189,248,0.14); }
+  .b-scheduled, .b-excused { color: var(--cyan); background: rgba(56,189,248,0.14); }
   .b-closed { color: var(--muted); background: rgba(148,163,184,0.12); }
+  .rc-btn { padding: 6px 11px; border-radius: 9px; border: 1px solid var(--border); background: transparent; color: var(--text-2); font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.15s; }
+  .rc-btn:hover { background: var(--glass-hover); }
+  .rc-btn.on-present { background: rgba(52,211,153,0.22); border-color: var(--emerald); color: var(--emerald); }
+  .rc-btn.on-late { background: rgba(251,191,36,0.22); border-color: var(--amber); color: var(--amber); }
+  .rc-btn.on-excused { background: rgba(56,189,248,0.22); border-color: var(--cyan); color: var(--cyan); }
+  .rc-btn.on-absent { background: rgba(248,113,113,0.22); border-color: var(--danger); color: var(--danger); }
 
   /* Tabs */
   .tabs { display: flex; gap: 6px; }
@@ -360,6 +371,7 @@
           <button class="btn btn-ghost btn-sm" id="theme-toggle-btn" style="flex:1;justify-content:flex-start"></button>
           <button class="btn btn-ghost btn-sm" id="lang-toggle-btn" onclick="toggleLang()" title="Switch Language">EN</button>
         </div>
+        <button class="btn btn-primary btn-sm" id="pwa-install-btn" style="display:none;width:100%" onclick="installPwaApp()">Install App</button>
         <div class="user-pill">
           <div class="u-name" id="u-name">—</div>
           <div class="u-role" id="u-role">—</div>
@@ -819,18 +831,47 @@ async function loadDashboard() {
   const h = new Date().getHours(), greet = h < 12 ? 'Good Morning' : h < 18 ? 'Good Afternoon' : 'Good Evening';
   const d = await api('/dashboard');
   if (d.mode === 'student') {
-    let profHTML = `<div class="glass" style="padding:28px"><div class="section-title">Your Attendance</div><p class="muted" style="margin-top:6px">Open the Attendance tab in the sidebar to view your attendance history.</p></div>`;
+    const ar = state.lang === 'ar';
+    let profHTML = `<div class="glass" style="padding:28px"><div class="section-title">${ar ? 'حضورك الشخصي' : 'Your Attendance'}</div><p class="muted" style="margin-top:6px">${ar ? 'افتح قسم الحضور من القائمة الجانبية لعرض سجلاتك.' : 'Open the Attendance tab in the sidebar to view your attendance history.'}</p></div>`;
     try {
       const p = await api('/students/me/profile'), s = p.student, st = p.stats;
+      const card = await api(`/students/${s.id}/id-card`).catch(() => null);
+      const absPct = st.expected > 0 ? Math.round((1000 * st.absent) / st.expected) / 10 : 0;
+      const warnHTML = absPct >= 10 ? `<div class="glass" style="padding:14px 18px;border-color:${absPct>=20?'var(--danger)':absPct>=15?'var(--amber)':'var(--cyan)'}">
+        <b style="color:${absPct>=20?'var(--danger)':absPct>=15?'var(--amber)':'var(--cyan)'}">
+          ${absPct >= 20 ? (ar ? 'تنبيه حرمان بالغياب (20%+)' : 'Dismissal Risk (20%+)') : absPct >= 15 ? (ar ? 'إنذار نهائي بالغياب (15%+)' : 'Final Absence Warning (15%+)') : (ar ? 'إنذار أولي بالغياب (10%+)' : 'First Absence Warning (10%+)')}
+        </b> — ${ar ? `نسبة غيابك الحالية ${absPct}% (${st.absent} من ${st.expected} محاضرة).` : `Current absence rate: ${absPct}% (${st.absent} of ${st.expected} lectures).`}
+      </div>` : '';
+      const qrCardHTML = card ? `<div class="glass" style="padding:18px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+        <div>
+          <div class="section-title">${ar ? 'بطاقة حضور المحاضرات الرقمية (QR)' : 'Digital Lecture Attendance Card (QR)'}</div>
+          <div style="margin-top:6px;font-weight:700;font-size:15px">${esc(s.full_name)}</div>
+          <div class="muted" style="margin-top:2px">${esc(s.student_number)} · ${esc(s.department)} · ${esc(s.section)}</div>
+          <div class="muted" style="font-size:11.5px;margin-top:8px">${ar ? 'اعرض هذا الرمز مباشرةً على شاشة هاتفك لكاميرا الأستاذ لتسجيل حضورك.' : 'Show this QR code on your phone to the professor camera to check in.'}</div>
+        </div>
+        <div style="background:#fff;padding:10px;border-radius:14px;width:136px;height:136px;display:flex;align-items:center;justify-content:center;flex-shrink:0">${card.qr_svg}</div>
+      </div>` : '';
+      const recRows = (p.records || []).slice(0, 15).map(r => `<tr>
+        <td>${esc(r.date)}</td><td>${esc(r.subject_code)} — ${esc(r.subject)}</td><td>${esc(r.room || '—')}</td>
+        <td><span class="badge b-${r.status}">${esc(r.status)}</span></td>
+      </tr>`).join('') || `<tr><td colspan="4" class="muted">${ar ? 'لا توجد سجلات حضور بعد.' : 'No attendance records yet.'}</td></tr>`;
       profHTML = `
+        ${warnHTML}
+        ${qrCardHTML}
         <div class="kpi-grid">
           <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">Attendance Rate</div><div class="kpi-val" style="color:var(--cyan)">${st.rate ?? '—'}%</div></div>
           <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">Present</div><div class="kpi-val" style="color:var(--emerald)">${st.present}</div></div>
           <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">Late</div><div class="kpi-val" style="color:var(--amber)">${st.late}</div></div>
+          <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'مجاز بعذر' : 'Excused'}</div><div class="kpi-val" style="color:var(--cyan)">${st.excused || 0}</div></div>
           <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">Absent</div><div class="kpi-val" style="color:var(--danger)">${st.absent}</div></div>
         </div>
-        <div class="glass chart-card"><div class="section-title">${esc(s.full_name)} (${esc(s.student_number)}) — ${esc(s.section)}</div>
-          <div class="muted">${esc(s.department)}</div><div class="chart-wrap">${barChartSVG(p.monthly, 'var(--cyan)', 'var(--violet)')}</div></div>`;
+        <div class="split-2">
+          <div class="glass chart-card"><div class="section-title">${ar ? 'حضورك الشهري' : 'Monthly Attendance'}</div>
+            <div class="muted">${esc(s.department)} · ${esc(s.section)}</div><div class="chart-wrap">${barChartSVG(p.monthly, 'var(--cyan)', 'var(--violet)')}</div></div>
+          <div class="glass table-card"><div class="section-title" style="padding:6px 10px 10px">${ar ? 'آخر سجلات الحضور' : 'Recent Attendance'}</div>
+            <table><thead><tr><th>${ar ? 'التاريخ' : 'Date'}</th><th>${ar ? 'المادة' : 'Subject'}</th><th>${ar ? 'القاعة' : 'Room'}</th><th>${ar ? 'الحالة' : 'Status'}</th></tr></thead><tbody>${recRows}</tbody></table>
+          </div>
+        </div>`;
     } catch (_) {}
     el.innerHTML = `<div class="page-header"><div><div class="page-title">${greet}, ${esc(state.user.name)}</div>
       <div class="page-sub">Welcome to VAI — Verified Attendance Intelligence</div></div></div>${profHTML}`;
@@ -1225,11 +1266,76 @@ async function loadAttendance() {
   const el = document.getElementById('page-attendance'), canRec = hasPerm('record_attendance');
   if (!canRec) state.attendanceTab = 'records';
   el.innerHTML = `<div class="page-header"><div><div class="page-title">Attendance</div><div class="page-sub">Centerpiece VAI Scanner and verified attendance logs</div></div>
-    <div class="tabs">${canRec ? `<button class="tab-btn ${state.attendanceTab==='scanner'?'active':''}" onclick="state.attendanceTab='scanner';loadAttendance()">VAI Scanner</button>` : ''}
+    <div class="tabs">${canRec ? `<button class="tab-btn ${state.attendanceTab==='scanner'?'active':''}" onclick="state.attendanceTab='scanner';loadAttendance()">VAI Scanner</button>
+      <button class="tab-btn ${state.attendanceTab==='rollcall'?'active':''}" onclick="state.attendanceTab='rollcall';loadAttendance()">Quick Roll-Call</button>` : ''}
       <button class="tab-btn ${state.attendanceTab==='records'?'active':''}" onclick="state.attendanceTab='records';loadAttendance()">Attendance Records</button>
     </div></div><div id="att-body"></div>`;
   if (state.attendanceTab === 'scanner' && canRec) await renderScanner();
+  else if (state.attendanceTab === 'rollcall' && canRec) await renderQuickRollCall();
   else await renderAttendanceRecords();
+}
+
+async function renderQuickRollCall() {
+  stopQrCamera();
+  const host = document.getElementById('att-body');
+  const ar = state.lang === 'ar';
+  const lecs = await api('/lectures');
+  if (!state.activeLectureId && lecs.length) state.activeLectureId = (lecs.find(l => l.status === 'active') || lecs[0]).id;
+  const data = state.activeLectureId ? await api(`/attendance/roster/${state.activeLectureId}`).catch(() => null) : null;
+  window._rcRoster = data?.students || [];
+  const c = data?.counts || { present: 0, late: 0, excused: 0, absent: 0, unmarked: 0 };
+
+  host.innerHTML = `
+    <div class="glass toolbar" style="margin-bottom:12px">
+      <select onchange="state.activeLectureId=Number(this.value);renderQuickRollCall()">
+        ${lecs.length ? lecs.map(l => `<option value="${l.id}" ${l.id===state.activeLectureId?'selected':''}>${l.status==='active'?'[LIVE] ':''}${esc(l.label)}</option>`).join('') : `<option value="">${ar ? 'لا توجد محاضرات' : 'No lectures'}</option>`}
+      </select>
+      <input id="rc-q" placeholder="${ar ? 'ابحث باسم الطالب أو الرقم الجامعي...' : 'Search student name or ID...'}" oninput="filterRollCallRows()"/>
+      <div id="rc-counters" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <span class="badge b-present">${ar ? 'حاضر' : 'Present'}: ${c.present}</span>
+        <span class="badge b-late">${ar ? 'متأخر' : 'Late'}: ${c.late}</span>
+        <span class="badge b-excused">${ar ? 'مجاز' : 'Excused'}: ${c.excused}</span>
+        <span class="badge b-absent">${ar ? 'غائب' : 'Absent'}: ${c.absent}</span>
+      </div>
+    </div>
+    <div id="rc-table-host"></div>`;
+  filterRollCallRows();
+}
+
+function filterRollCallRows() {
+  const ar = state.lang === 'ar';
+  const q = (document.getElementById('rc-q')?.value || '').trim().toLowerCase();
+  const list = (window._rcRoster || []).filter(s => !q || s.full_name.toLowerCase().includes(q) || s.student_number.toLowerCase().includes(q));
+  document.getElementById('rc-table-host').innerHTML = `<div class="glass table-card"><table><thead><tr>
+    <th>${ar ? 'الرقم الجامعي' : 'Student ID'}</th><th>${ar ? 'اسم الطالب' : 'Student'}</th><th>${ar ? 'الحالة' : 'Status'}</th><th>${ar ? 'التحضير السريع بضغطة زر' : 'Quick Mark'}</th>
+  </tr></thead><tbody>
+    ${list.map(s => `<tr id="rc-row-${s.student_id}">
+      <td><code>${esc(s.student_number)}</code></td>
+      <td><b>${esc(s.full_name)}</b></td>
+      <td id="rc-st-${s.student_id}"><span class="badge b-${s.status === 'unmarked' ? 'closed' : s.status}">${s.status === 'unmarked' ? (ar ? 'غير محدد' : 'Unmarked') : esc(AR_DICT[s.status] || s.status)}</span></td>
+      <td><div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="rc-btn ${s.status==='present'?'on-present':''}" onclick="quickMark(${s.student_id},'present')">${ar ? 'حاضر' : 'Present'}</button>
+        <button class="rc-btn ${s.status==='late'?'on-late':''}" onclick="quickMark(${s.student_id},'late')">${ar ? 'متأخر' : 'Late'}</button>
+        <button class="rc-btn ${s.status==='excused'?'on-excused':''}" onclick="quickMark(${s.student_id},'excused')">${ar ? 'مجاز' : 'Excused'}</button>
+        <button class="rc-btn ${s.status==='absent'?'on-absent':''}" onclick="quickMark(${s.student_id},'absent')">${ar ? 'غائب' : 'Absent'}</button>
+      </div></td>
+    </tr>`).join('') || `<tr><td colspan="4" class="muted">${ar ? 'لا يوجد طلاب في شعبة هذه المحاضرة.' : 'No students in this lecture section.'}</td></tr>`}
+  </tbody></table></div>`;
+}
+
+async function quickMark(studentId, status) {
+  if (!state.activeLectureId) return;
+  try {
+    await api('/attendance/mark', { method: 'POST', body: { lecture_id: state.activeLectureId, student_id: studentId, status } });
+    const item = (window._rcRoster || []).find(x => x.student_id === studentId);
+    if (item) item.status = status;
+    const ar = state.lang === 'ar';
+    const c = { present: 0, late: 0, excused: 0, absent: 0 };
+    (window._rcRoster || []).forEach(x => { if (c[x.status] !== undefined) c[x.status]++; });
+    const ctr = document.getElementById('rc-counters');
+    if (ctr) ctr.innerHTML = `<span class="badge b-present">${ar ? 'حاضر' : 'Present'}: ${c.present}</span><span class="badge b-late">${ar ? 'متأخر' : 'Late'}: ${c.late}</span><span class="badge b-excused">${ar ? 'مجاز' : 'Excused'}: ${c.excused}</span><span class="badge b-absent">${ar ? 'غائب' : 'Absent'}: ${c.absent}</span>`;
+    filterRollCallRows();
+  } catch (err) { toast(err.message, 'error'); }
 }
 
 async function renderScanner() {
@@ -1532,7 +1638,7 @@ async function renderAttendanceRecords() {
       <input id="ar-to" type="date" value="${today}" onchange="filterAttendanceRecords()"/>
       <select id="ar-sub" onchange="filterAttendanceRecords()"><option value="">All Subjects</option>${subs.map(s=>`<option value="${s.id}">${esc(s.label)}</option>`).join('')}</select>
       <select id="ar-sec" onchange="filterAttendanceRecords()"><option value="">All Sections</option>${secs.map(s=>`<option value="${s.id}">${esc(s.label)}</option>`).join('')}</select>
-      <select id="ar-st" onchange="filterAttendanceRecords()"><option value="">All Statuses</option><option value="present">Present</option><option value="late">Late</option><option value="absent">Absent</option></select>
+      <select id="ar-st" onchange="filterAttendanceRecords()"><option value="">All Statuses</option><option value="present">Present</option><option value="late">Late</option><option value="excused">Excused</option><option value="absent">Absent</option></select>
     </div>
     <div id="ar-table-host"></div>`;
   await filterAttendanceRecords();
@@ -1552,7 +1658,7 @@ async function filterAttendanceRecords() {
     ${rows.map(r => {
       const nxt = r.status === 'present' ? 'late' : 'present';
       return `<tr><td>${esc(r.date)}</td><td>${esc(String(r.time).slice(11,16))}</td><td>${esc(r.student_number)}</td><td><b>${esc(r.student)}</b></td><td>${esc(r.subject_code)}</td><td>${esc(r.section)}</td><td class="muted">${esc(r.method)}</td><td><span class="badge b-${r.status}">${r.status}</span></td>
-        ${can ? `<td style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" onclick="api('/attendance/${r.id}',{method:'PUT',body:{status:'${nxt}'}}).then(()=>{toast('Updated.','success');filterAttendanceRecords()})">Mark ${nxt}</button><button class="btn btn-danger btn-sm" onclick="api('/attendance/${r.id}',{method:'DELETE'}).then(()=>{toast('Deleted.','warning');filterAttendanceRecords()})">Delete</button></td>` : ''}</tr>`;
+        ${can ? `<td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="api('/attendance/${r.id}',{method:'PUT',body:{status:'${nxt}'}}).then(()=>{toast('Updated.','success');filterAttendanceRecords()})">Mark ${nxt}</button><button class="btn btn-ghost btn-sm" onclick="api('/attendance/${r.id}',{method:'PUT',body:{status:'excused'}}).then(()=>{toast('Updated.','success');filterAttendanceRecords()})">${state.lang==='ar'?'مجاز':'Excused'}</button><button class="btn btn-danger btn-sm" onclick="api('/attendance/${r.id}',{method:'DELETE'}).then(()=>{toast('Deleted.','warning');filterAttendanceRecords()})">Delete</button></td>` : ''}</tr>`;
     }).join('') || '<tr><td colspan="9" class="muted">No attendance records match the filters.</td></tr>'}
   </tbody></table></div>`;
 }
@@ -2095,7 +2201,7 @@ const AR_DICT = {
   "Start": "بدء", "Scan": "مسح", "Scanner": "الماسح", "Start Session": "بدء الجلسة", "Close Session": "إنهاء الجلسة",
   "No Lectures Scheduled": "لا توجد محاضرات مجدولة", "Create a lecture and start its session to launch VAI Scanner.": "أنشئ محاضرة وابدأ جلستها لتفعيل ماسح VAI.",
   "Centerpiece VAI Scanner and verified attendance logs": "شاشة مسح البصمة VAI وسجل الحضور الموثّق",
-  "VAI Scanner": "ماسح VAI", "Attendance Records": "سجلات الحضور",
+  "VAI Scanner": "ماسح VAI", "Quick Roll-Call": "التحضير السريع", "Attendance Records": "سجلات الحضور", "Install App": "تثبيت التطبيق",
   "Ready for Scan": "جاهز لمسح البصمة", "Session Not Started": "الجلسة لم تبدأ بعد",
   "Start a lecture session to activate biometric scanning": "ابدأ جلسة المحاضرة لتفعيل المسح البيومتري",
   "Scanning Fingerprint...": "جارٍ فحص البصمة...", "Verifying biometric template": "جارٍ التحقق من البصمة",
@@ -2140,9 +2246,9 @@ const AR_DICT = {
   "Create a local SQLite snapshot or export portable JSON.": "أنشئ نسخة احتياطية لقاعدة البيانات أو صدّر/استورد ملف JSON.",
   "Backup Database": "نسخ احتياطي للقاعدة", "Export JSON": "تصدير JSON", "Import JSON": "استيراد JSON",
   "Active": "نشط", "Disabled": "معطّل", "active": "نشط", "disabled": "معطّل",
-  "present": "حاضر", "late": "متأخر", "absent": "غائب", "scheduled": "مجدولة", "closed": "مغلقة",
+  "present": "حاضر", "late": "متأخر", "absent": "غائب", "excused": "مجاز", "scheduled": "مجدولة", "closed": "مغلقة",
   "success": "ناجح", "failure": "فشل", "suspended": "موقوف", "graduated": "متخرج", "withdrawn": "منسحب",
-  "Present": "حاضر", "Late": "متأخر", "Absent": "غائب", "Monthly Attendance": "الحضور الشهري", "Rate": "النسبة",
+  "Present": "حاضر", "Late": "متأخر", "Absent": "غائب", "Excused": "مجاز بعذر", "Monthly Attendance": "الحضور الشهري", "Rate": "النسبة",
   "Method": "الطريقة", "biometric": "بصمة", "qr": "QR", "manual": "يدوي", "system": "تلقائي",
   "Absence Warnings & Critical Alerts": "تنبيهات الغياب والإنذارات الحرجة",
   "First Warning (10%+)": "إنذار أول (10%+)", "Final Warning (15%+)": "إنذار نهائي (15%+)", "Dismissal Risk (20%+)": "حرمان بالغياب (20%+)",
@@ -2225,6 +2331,28 @@ function setLang(lang) {
   translateNode(document.body);
 }
 function toggleLang() { setLang(state.lang === 'ar' ? 'en' : 'ar'); }
+
+/* ---------- PWA Service Worker & Install Prompt ---------- */
+let _deferredPwaPrompt = null;
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  _deferredPwaPrompt = e;
+  const btn = document.getElementById('pwa-install-btn');
+  if (btn) btn.style.display = 'inline-flex';
+});
+async function installPwaApp() {
+  if (!_deferredPwaPrompt) return;
+  _deferredPwaPrompt.prompt();
+  await _deferredPwaPrompt.userChoice.catch(() => {});
+  _deferredPwaPrompt = null;
+  const btn = document.getElementById('pwa-install-btn');
+  if (btn) btn.style.display = 'none';
+}
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
 
 /* ---------- Boot ---------- */
 document.getElementById('splash-logo-slot').innerHTML = vaiLogoSVG(68);

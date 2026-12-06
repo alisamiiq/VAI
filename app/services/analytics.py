@@ -92,12 +92,17 @@ def student_stats(s: Session, student: Student, date_from: date | None = None, d
     by_status = dict(s.execute(rq).all())
     present = by_status.get(AttendanceStatus.PRESENT, 0)
     late = by_status.get(AttendanceStatus.LATE, 0)
+    excused = by_status.get(AttendanceStatus.EXCUSED, 0)
     attended = present + late
-    expected = max(held, attended + by_status.get(AttendanceStatus.ABSENT, 0))
-    absent = max(0, expected - attended)
+    # Excused lectures do NOT count as unexcused absences or penalize absence warnings.
+    expected = max(held, attended + excused + by_status.get(AttendanceStatus.ABSENT, 0))
+    absent = max(0, expected - attended - excused)
     last = s.scalar(select(func.max(Attendance.recorded_at)).where(
         Attendance.student_id == student.id, Attendance.status.in_(AttendanceStatus.ATTENDED)))
+    effective_expected = max(0, expected - excused)
     return {
-        "expected": expected, "present": present, "late": late, "attended": attended, "absent": absent,
-        "rate": None if expected == 0 else round(100.0 * attended / expected, 1), "last_attendance": last,
+        "expected": expected, "present": present, "late": late, "excused": excused,
+        "attended": attended, "absent": absent,
+        "rate": None if effective_expected == 0 else round(100.0 * attended / effective_expected, 1),
+        "last_attendance": last,
     }

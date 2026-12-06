@@ -36,6 +36,7 @@ MAX_JSON_BYTES = 2 * 1024 * 1024
 ALLOWED_STATIC_EXTS = {
     ".js": "application/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
+    ".json": "application/manifest+json; charset=utf-8",
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".ico": "image/x-icon",
@@ -200,6 +201,13 @@ def make_handler(services: ServiceContainer):
             parsed = urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
             qs = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+
+            if method == "GET" and path in ("/manifest.json", "/sw.js"):
+                fpath = (STATIC_DIR / path.lstrip("/")).resolve()
+                if fpath.is_file():
+                    ctype = "application/manifest+json; charset=utf-8" if path.endswith(".json") else "application/javascript; charset=utf-8"
+                    self._send_bytes(fpath.read_bytes(), ctype)
+                    return
 
             if method == "GET" and path.startswith("/static/"):
                 rel = path[len("/static/"):]
@@ -495,6 +503,15 @@ def make_handler(services: ServiceContainer):
                     return
                 if method == "GET" and len(parts) == 4 and parts[2] == "session":
                     self._send_json(services.attendance.session_snapshot(_parse_int(parts[3])))
+                    return
+                if method == "GET" and len(parts) == 4 and parts[2] == "roster":
+                    self._send_json(services.attendance.roster(_parse_int(parts[3])))
+                    return
+                if method == "POST" and len(parts) == 3 and parts[2] == "mark":
+                    b = self._read_json()
+                    self._send_json(services.attendance.mark_student(
+                        int(b["lecture_id"]), int(b["student_id"]), str(b.get("status", "")),
+                    ))
                     return
                 if method == "POST" and len(parts) == 3 and parts[2] == "scan":
                     b = self._read_json()

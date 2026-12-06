@@ -228,12 +228,85 @@ class AttendanceService(BaseService):
                                   .order_by(Attendance.recorded_at.desc())).unique())
             present = sum(r.status == AttendanceStatus.PRESENT for r in recs)
             late = sum(r.status == AttendanceStatus.LATE for r in recs)
+            excused = sum(r.status == AttendanceStatus.EXCUSED for r in recs)
             return {
                 "lecture": lecture_dict(lec, present + late, enrolled),
-                "enrolled": enrolled, "present": present, "late": late,
-                "remaining": max(0, enrolled - present - late),
+                "enrolled": enrolled, "present": present, "late": late, "excused": excused,
+                "remaining": max(0, enrolled - present - late - excused),
                 "feed": [record_dict(r) for r in recs if r.status != AttendanceStatus.ABSENT][:30],
             }
+
+    def roster(self, lecture_id: int) -> dict:
+        """Full section student roster with current attendance status for Quick Roll-Call."""
+        p = self.authorize(P.RECORD_ATTENDANCE)
+        with self.db.session() as s:
+            lec = s.get(Lecture, lecture_id)
+            if lec is None:
+                raise NotFoundError("Lecture not found.")
+            if not scope.can_access_lecture(s, p, lec):
+                raise PermissionDeniedError(P.RECORD_ATTENDANCE)
+            students = list(s.scalars(
+                select(Student).where(Student.section_id == lec.section_id, Student.status == StudentStatus.ACTIVE)
+                .order_by(Student.full_name)
+            ).unique())
+            recs = {
+                r.student_id: r
+                for r in s.scalars(select(Attendance).where(Attendance.lecture_id == lec.id))
+            }
+            items = []
+            counts = {"present": 0, "late": 0, "excused": 0, "absent": 0, "unmarked": 0}
+            for st in students:
+                r = recs.get(st.id)
+                st_val = r.status if r else "unmarked"
+                counts[st_val] = counts.get(st_val, 0) + 1
+                items.append({
+                    "student_id": st.id,
+                    "student_number": st.student_number,
+                    "full_name": st.full_name,
+                    "status": st_val,
+                    "record_id": r.id if r else None,
+                    "method": r.method if r else "",
+                    "recorded_at": r.recorded_at if r else None,
+                })
+            return {
+                "lecture": lecture_dict(lec, counts["present"] + counts["late"], len(students)),
+                "counts": counts,
+                "students": items,
+            }
+
+    def mark_student(self, lecture_id: int, student_id: int, status: str) -> dict:
+        """1-click Quick Roll-Call upsert (present / late / excused / absent)."""
+        p = self.authorize(P.RECORD_ATTENDANCE)
+        if status not in AttendanceStatus.ALL:
+            raise ValidationError("Invalid status.")
+        with self.db.session() as s:
+            lec = s.get(Lecture, lecture_id)
+            if lec is None:
+                raise NotFoundError("Lecture not found.")
+            if not scope.can_access_lecture(s, p, lec):
+                raise PermissionDeniedError(P.RECORD_ATTENDANCE)
+            st = s.get(Student, student_id)
+            if st is None or st.section_id != lec.section_id:
+                raise ValidationError("Student does not belong to this lecture's section.")
+            now_dt = datetime.now().replace(microsecond=0)
+            rec = s.scalar(select(Attendance).where(
+                Attendance.student_id == st.id, Attendance.lecture_id == lec.id, Attendance.date == lec.date
+            ))
+            if rec is None:
+                rec = Attendance(
+                    student_id=st.id, lecture_id=lec.id, date=lec.date,
+                    recorded_at=now_dt, status=status, method=AttendanceMethod.MANUAL, recorded_by=p.user_id,
+                )
+                s.add(rec)
+                s.flush()
+            else:
+                rec.status = status
+                rec.method = AttendanceMethod.MANUAL
+                rec.recorded_at = now_dt
+                rec.recorded_by = p.user_id
+            self.audit(s, "attendance.marked_manual", principal=p, entity_type="attendance", entity_id=rec.id,
+                       details={"student": st.student_number, "lecture": lec.id, "status": status})
+            return {"ok": True, "record_id": rec.id, "student_id": st.id, "status": status}
 
     def scan_candidates(self) -> list[dict]:
         """Students offered by the mock scanner (any student, to test error states)."""
