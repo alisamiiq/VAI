@@ -805,8 +805,9 @@ async function showAuth() {
         <div id="auth-qr-cam-wrap" style="display:none;position:relative;border-radius:14px;overflow:hidden;margin-bottom:12px;border:1px solid var(--border-strong);background:#000">
           <video id="auth-qr-video" playsinline muted style="width:100%;max-height:220px;object-fit:cover;display:block"></video>
         </div>
-        <div style="display:flex;gap:8px;margin-bottom:12px">
-          <button type="button" id="auth-qr-cam-btn" class="btn btn-emerald" style="flex:1;height:42px" onclick="toggleAuthQrCam()">${icon('camera', 17)}<span>${ar ? 'فتح كاميرا مسح QR' : 'Scan QR with Camera'}</span></button>
+        <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+          <button type="button" id="auth-qr-cam-btn" class="btn btn-emerald" style="flex:1;min-width:160px;height:42px" onclick="toggleAuthQrCam()">${icon('camera', 17)}<span>${ar ? 'فتح كاميرا مسح QR' : 'Scan QR with Camera'}</span></button>
+          <label class="btn" style="flex:1;min-width:150px;height:42px;cursor:pointer">${ar ? 'مسح من صورة / الاستوديو' : 'Scan QR Image'}<input type="file" accept="image/*" style="display:none" onchange="scanAuthQrFromImage(this)"/></label>
         </div>
         <form id="qr-login-form">
           <div class="field"><label class="field-lbl">${ar ? 'أو الصق رمز البطاقة / قارئ USB' : 'Or paste / scan QR payload'}</label>
@@ -849,14 +850,29 @@ function stopAuthQrCam() {
 async function toggleAuthQrCam() {
   if (_authQrStream) { stopAuthQrCam(); return; }
   const errEl = document.getElementById('auth-err'); if (errEl) errEl.classList.remove('show');
+  const ar = state.lang === 'ar';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (errEl) {
+      errEl.textContent = ar
+        ? 'المتصفح لا يدعم الكاميرا المباشرة هنا (تأكد من فتح الموقع عبر HTTPS في Chrome/Safari أو استخدم زر «مسح من صورة / الاستوديو»).'
+        : 'Live camera is unavailable here. Open via HTTPS or use "Scan QR Image".';
+      errEl.classList.add('show');
+    }
+    return;
+  }
   try {
-    await ensureJsQR();
-    _authQrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    // Request camera IMMEDIATELY on click (before any await) so mobile Chrome/Safari shows the permission prompt!
+    try {
+      _authQrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    } catch (_) {
+      _authQrStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    }
     const vid = document.getElementById('auth-qr-video'), wrap = document.getElementById('auth-qr-cam-wrap');
     vid.srcObject = _authQrStream; await vid.play();
     wrap.style.display = 'block';
     const btn = document.getElementById('auth-qr-cam-btn');
-    if (btn) btn.innerHTML = `${icon('camera', 17)}<span>${state.lang === 'ar' ? 'إيقاف الكاميرا' : 'Stop Camera'}</span>`;
+    if (btn) btn.innerHTML = `${icon('camera', 17)}<span>${ar ? 'إيقاف الكاميرا' : 'Stop Camera'}</span>`;
+    await ensureJsQR();
     const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
     let last = 0;
     const tick = now => {
@@ -878,7 +894,41 @@ async function toggleAuthQrCam() {
     _authQrRaf = requestAnimationFrame(tick);
   } catch (err) {
     stopAuthQrCam();
-    if (errEl) { errEl.textContent = state.lang === 'ar' ? 'تعذّر فتح الكاميرا. تأكد من منح إذن الكاميرا للمتصفح.' : err.message; errEl.classList.add('show'); }
+    const name = err?.name || '';
+    let msg = ar
+      ? 'تعذّر فتح الكاميرا. اسمح بإذن الكاميرا من أيقونة القفل في شريط العنوان، أو استخدم زر «مسح من صورة / الاستوديو».'
+      : 'Camera access blocked. Allow camera permission in browser settings or use "Scan QR Image".';
+    if (name === 'NotFoundError') msg = ar ? 'لم يتم العثور على كاميرا في هذا الجهاز. استخدم «مسح من صورة / الاستوديو».' : 'No camera found.';
+    if (errEl) { errEl.textContent = msg; errEl.classList.add('show'); }
+  }
+}
+async function scanAuthQrFromImage(input) {
+  const file = input.files?.[0]; input.value = '';
+  if (!file) return;
+  const errEl = document.getElementById('auth-err'); if (errEl) errEl.classList.remove('show');
+  const ar = state.lang === 'ar';
+  try {
+    await ensureJsQR();
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+    URL.revokeObjectURL(url);
+    const maxDim = 1200;
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const code = window.jsQR(data.data, data.width, data.height, { inversionAttempts: 'attemptBoth' });
+    if (!code || !code.data) {
+      if (errEl) { errEl.textContent = ar ? 'لم يتم العثور على رمز QR واضح في الصورة. جرّب صورة أوضح للبطاقة.' : 'No QR code found in image.'; errEl.classList.add('show'); }
+      return;
+    }
+    await submitQrLogin(code.data);
+  } catch (err) {
+    if (errEl) { errEl.textContent = err.message || 'Error reading image'; errEl.classList.add('show'); }
   }
 }
 async function submitQrLogin(payload) {
