@@ -483,7 +483,7 @@ class TestVAICore(unittest.TestCase):
         st_id = self.svc.students.save_student(None, {
             "student_number": "2026555", "full_name": "Zaid Ali", "section_id": sec_id,
         })
-        self.svc.users.create_user("Zaid Ali", "2026555", "StudPass123", roles["Student"])
+        st_qr = self.svc.students.id_card(st_id)["qr_payload"]
 
         lec1 = self.svc.lectures.save_lecture(None, {
             "subject_id": sub_id, "section_id": sec_id, "date": date.today(),
@@ -508,7 +508,7 @@ class TestVAICore(unittest.TestCase):
 
         # Student Portal: excused must NOT count as absent; QR ID Card works for own student
         self.svc.auth.logout()
-        self.svc.auth.login("2026555", "StudPass123")
+        self.svc.auth.login_by_qr(st_qr)
         prof = self.svc.students.profile(None)
         self.assertEqual(prof["stats"]["present"], 1)
         self.assertEqual(prof["stats"]["excused"], 1)
@@ -531,6 +531,34 @@ class TestVAICore(unittest.TestCase):
                 self.assertTrue(len(b"".join(chunks)) > 50)
         finally:
             web_svc.shutdown()
+
+    def test_auto_student_account_and_qr_login(self) -> None:
+        self._setup_admin()
+        self.svc.auth.login("admin", "AdminPass123")
+        sec_id = self.svc.sections.save_section(None, "Q1", "Computer Science", [])
+        # Adding a student must AUTOMATICALLY create their Student account (zero manual work)
+        st_id = self.svc.students.save_student(None, {
+            "student_number": "2026888", "full_name": "Mariam Saad", "section_id": sec_id,
+        })
+        users = [u["username"] for u in self.svc.users.list_users()]
+        self.assertIn("2026888", users)
+
+        card = self.svc.students.id_card(st_id)
+        qr_payload = card["qr_payload"]
+        self.svc.auth.logout()
+
+        # Unsigned or forged QR MUST be rejected
+        with self.assertRaises(AuthenticationError):
+            self.svc.auth.login_by_qr("2026888")
+        with self.assertRaises(AuthenticationError):
+            self.svc.auth.login_by_qr("VAI:STU:2026888:BADTAG00")
+
+        # Valid signed Attendance QR logs the student straight into their portal!
+        p_stu = self.svc.auth.login_by_qr(qr_payload)
+        self.assertEqual(p_stu.role, "Student")
+        self.assertEqual(p_stu.username, "2026888")
+        prof = self.svc.students.profile(None)
+        self.assertEqual(prof["student"]["full_name"], "Mariam Saad")
 
 
 if __name__ == "__main__":

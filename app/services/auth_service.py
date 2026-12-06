@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import secrets
 import threading
 import time
 from datetime import datetime, timedelta
@@ -11,8 +12,9 @@ from sqlalchemy import func, select, update
 from app.core import security
 from app.core.exceptions import AuthenticationError, ConflictError, SessionExpiredError, ValidationError
 from app.core.permissions import ADMIN_ROLE, P, Principal
-from app.models import Role, User, UserSession
+from app.models import Role, Student, StudentStatus, User, UserSession
 from app.services.base import BaseService, clean
+from app.utils.qrcode_svg import parse_student_qr
 
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
 
@@ -148,6 +150,67 @@ class AuthService(BaseService):
     def issue_token_login(self, username: str, password: str, *, client: str) -> tuple[str, Principal]:
         """Login variant for the HTTP API: returns the raw token to the caller."""
         principal = self.login(username, password, client=client)
+        return self.ctx.tokens.get() or "", principal
+
+    def login_by_qr(self, qr_payload: str, *, client: str = "web") -> Principal:
+        """Sign in a student directly using their signed VAI Attendance QR Code."""
+        raw = (qr_payload or "").strip()
+        if not raw:
+            raise AuthenticationError("Scan or enter your VAI Student QR Code.")
+        self._apply_throttle("__qr_login__")
+        secret = self.ctx.config.auth_secret or "VAI-QR-KEY"
+        if not raw.upper().startswith("VAI:STU:"):
+            self._record_failure("__qr_login__")
+            raise AuthenticationError("Invalid QR code. Please scan your official VAI Student Attendance Card.")
+        num, sig_ok = parse_student_qr(raw, secret=secret)
+        if not num or not sig_ok:
+            self._record_failure("__qr_login__")
+            raise AuthenticationError("QR signature verification failed. Please use a valid VAI card.")
+
+        now = datetime.now()
+        with self.db.session() as s:
+            st = s.scalar(select(Student).where(func.lower(Student.student_number) == num.lower()))
+            if st is None:
+                self._record_failure("__qr_login__")
+                raise AuthenticationError("Student record not found for this QR code.")
+            if st.status != StudentStatus.ACTIVE:
+                raise AuthenticationError("Student account is not active.")
+
+            uname = st.student_number.strip().lower()
+            stu_role = s.scalar(select(Role).where(Role.name == "Student"))
+            if stu_role is None:
+                raise AuthenticationError("Student role is not configured.")
+            user = s.scalar(select(User).where(User.username == uname))
+            if user is None:
+                user = User(
+                    name=st.full_name,
+                    username=uname,
+                    password_hash=security.hash_password(secrets.token_urlsafe(24)),
+                    role_id=stu_role.id,
+                    is_active=True,
+                )
+                s.add(user)
+                s.flush()
+            elif not user.is_active:
+                raise AuthenticationError("This account is disabled. Contact your administrator.")
+
+            user.last_login_at = now
+            token = security.new_session_token()
+            session = UserSession(
+                user_id=user.id, token_hash=security.token_digest(token),
+                client=f"{client}:qr"[:120], created_at=now, last_seen_at=now,
+                expires_at=now + timedelta(hours=12),
+            )
+            s.add(session)
+            s.flush()
+            self.audit(s, "auth.login_qr", actor=user.username, entity_type="user", entity_id=user.id,
+                       details={"student_number": st.student_number})
+            principal = self._principal_from(s, user, session.id)
+        self.ctx.tokens.set(token)
+        return principal
+
+    def issue_token_qr_login(self, qr_payload: str, *, client: str = "web") -> tuple[str, Principal]:
+        principal = self.login_by_qr(qr_payload, client=client)
         return self.ctx.tokens.get() or "", principal
 
     def logout(self) -> None:

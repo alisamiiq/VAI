@@ -482,6 +482,11 @@ function localizeMsg(msg) {
     'Current password is incorrect.': 'كلمة المرور الحالية غير صحيحة.',
     'An unexpected server error occurred.': 'حدث خطأ غير متوقع في الخادم.',
     'Request failed': 'تعذّر تنفيذ الطلب.',
+    'Scan or enter your VAI Student QR Code.': 'امسح بطاقة الحضور (QR) أو الصق رمزها.',
+    'Invalid QR code. Please scan your official VAI Student Attendance Card.': 'رمز QR غير صالح. يرجى مسح بطاقة حضور VAI الرسمية.',
+    'QR signature verification failed. Please use a valid VAI card.': 'فشل التحقق من توقيع بطاقة QR. يرجى استخدام بطاقة VAI صالحة.',
+    'Student record not found for this QR code.': 'لم يتم العثور على طالب مطابق لهذا الرمز.',
+    'Student account is not active.': 'حساب هذا الطالب غير نشط حاليًا.',
     'Student saved.': 'تم حفظ بيانات الطالب بنجاح.',
     'Student removed.': 'تم حذف الطالب.',
     'Subject saved.': 'تم حفظ المادة بنجاح.',
@@ -775,34 +780,119 @@ async function showAuth() {
       }
     };
   } else {
+    const ar = state.lang === 'ar';
+    const mode = state.authTab || 'staff';
+    if (typeof stopAuthQrCam === 'function') stopAuthQrCam();
     card.innerHTML = `
-      <div style="text-align:center;margin-bottom:22px">${vaiLogoSVG(44)}
+      <div style="text-align:center;margin-bottom:16px">${vaiLogoSVG(44)}
         <div class="brand-sub" style="margin-top:6px">Verified Attendance Intelligence</div>
-        <h2 style="margin-top:16px;font-size:21px">VAI Login</h2>
-        <p class="muted" style="margin-top:4px">Sign in with your university account</p>
+        <h2 style="margin-top:14px;font-size:21px">VAI Login</h2>
+        <p class="muted" style="margin-top:4px">${mode === 'qr' ? (ar ? 'امسح بطاقة حضور المحاضرات (QR) للدخول مباشرةً' : 'Scan your VAI Lecture Attendance Card (QR) to sign in') : (ar ? 'سجّل الدخول بحسابك الجامعي' : 'Sign in with your university account')}</p>
+      </div>
+      <div class="tabs" style="justify-content:center;margin-bottom:14px">
+        <button type="button" class="tab-btn ${mode==='staff'?'active':''}" onclick="state.authTab='staff';showAuth()">${ar ? 'أستاذ / مشرف' : 'Staff Login'}</button>
+        <button type="button" class="tab-btn ${mode==='qr'?'active':''}" onclick="state.authTab='qr';showAuth()">${ar ? 'دخول الطالب (QR)' : 'Student QR'}</button>
       </div>
       <div class="err-banner" id="auth-err"></div>
-      <form id="login-form">
+      ${mode === 'staff' ? `<form id="login-form">
         <div class="field"><label class="field-lbl">Username</label><input name="username" required autocomplete="username" placeholder="Enter username"/></div>
         <div class="field"><label class="field-lbl">Password</label>
           <div style="display:flex;gap:6px"><input id="login-pw" name="password" type="password" required autocomplete="current-password" placeholder="Enter password"/>
           <button type="button" class="btn btn-ghost btn-sm" onclick="const p=document.getElementById('login-pw');p.type=p.type==='password'?'text':'password'">Show</button></div>
         </div>
         <button class="btn btn-primary" id="login-btn" style="width:100%;height:42px;margin-top:8px" type="submit">Sign In</button>
-      </form>`;
-    document.getElementById('login-form').onsubmit = async e => {
-      e.preventDefault();
-      const btn = document.getElementById('login-btn'); btn.disabled = true; btn.textContent = 'Verifying...';
-      const fd = Object.fromEntries(new FormData(e.target));
-      try {
-        const res = await api('/auth/login', { method: 'POST', body: fd });
-        enterApp(res.user);
-      } catch (err) {
-        const el = document.getElementById('auth-err'); el.textContent = err.message; el.classList.add('show');
-        card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
-        btn.disabled = false; btn.textContent = 'Sign In';
+      </form>` : `<div id="qr-login-box">
+        <div id="auth-qr-cam-wrap" style="display:none;position:relative;border-radius:14px;overflow:hidden;margin-bottom:12px;border:1px solid var(--border-strong);background:#000">
+          <video id="auth-qr-video" playsinline muted style="width:100%;max-height:220px;object-fit:cover;display:block"></video>
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:12px">
+          <button type="button" id="auth-qr-cam-btn" class="btn btn-emerald" style="flex:1;height:42px" onclick="toggleAuthQrCam()">${icon('camera', 17)}<span>${ar ? 'فتح كاميرا مسح QR' : 'Scan QR with Camera'}</span></button>
+        </div>
+        <form id="qr-login-form">
+          <div class="field"><label class="field-lbl">${ar ? 'أو الصق رمز البطاقة / قارئ USB' : 'Or paste / scan QR payload'}</label>
+            <input id="qr-login-in" name="qr_payload" required autocomplete="off" placeholder="VAI:STU:..."/>
+          </div>
+          <button class="btn btn-primary" id="qr-login-btn" style="width:100%;height:42px" type="submit">${ar ? 'دخول الطالب' : 'Sign In as Student'}</button>
+        </form>
+      </div>`}`;
+    if (mode === 'staff') {
+      document.getElementById('login-form').onsubmit = async e => {
+        e.preventDefault();
+        const btn = document.getElementById('login-btn'); btn.disabled = true; btn.textContent = ar ? 'جارٍ التحقق...' : 'Verifying...';
+        const fd = Object.fromEntries(new FormData(e.target));
+        try {
+          const res = await api('/auth/login', { method: 'POST', body: fd });
+          enterApp(res.user);
+        } catch (err) {
+          const el = document.getElementById('auth-err'); el.textContent = err.message; el.classList.add('show');
+          card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+          btn.disabled = false; btn.textContent = ar ? 'تسجيل الدخول' : 'Sign In';
+        }
+      };
+    } else {
+      document.getElementById('qr-login-form').onsubmit = async e => {
+        e.preventDefault();
+        await submitQrLogin(document.getElementById('qr-login-in')?.value || '');
+      };
+    }
+  }
+}
+
+let _authQrStream = null, _authQrRaf = null;
+function stopAuthQrCam() {
+  if (_authQrRaf) { cancelAnimationFrame(_authQrRaf); _authQrRaf = null; }
+  if (_authQrStream) { _authQrStream.getTracks().forEach(t => t.stop()); _authQrStream = null; }
+  const wrap = document.getElementById('auth-qr-cam-wrap'); if (wrap) wrap.style.display = 'none';
+  const btn = document.getElementById('auth-qr-cam-btn');
+  if (btn) btn.innerHTML = `${icon('camera', 17)}<span>${state.lang === 'ar' ? 'فتح كاميرا مسح QR' : 'Scan QR with Camera'}</span>`;
+}
+async function toggleAuthQrCam() {
+  if (_authQrStream) { stopAuthQrCam(); return; }
+  const errEl = document.getElementById('auth-err'); if (errEl) errEl.classList.remove('show');
+  try {
+    await ensureJsQR();
+    _authQrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    const vid = document.getElementById('auth-qr-video'), wrap = document.getElementById('auth-qr-cam-wrap');
+    vid.srcObject = _authQrStream; await vid.play();
+    wrap.style.display = 'block';
+    const btn = document.getElementById('auth-qr-cam-btn');
+    if (btn) btn.innerHTML = `${icon('camera', 17)}<span>${state.lang === 'ar' ? 'إيقاف الكاميرا' : 'Stop Camera'}</span>`;
+    const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+    let last = 0;
+    const tick = now => {
+      if (!_authQrStream) return;
+      if (now - last > 180 && vid.readyState >= 2 && vid.videoWidth) {
+        last = now;
+        canvas.width = vid.videoWidth; canvas.height = vid.videoHeight;
+        ctx.drawImage(vid, 0, 0);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const code = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+        if (code && code.data) {
+          stopAuthQrCam();
+          submitQrLogin(code.data);
+          return;
+        }
       }
+      _authQrRaf = requestAnimationFrame(tick);
     };
+    _authQrRaf = requestAnimationFrame(tick);
+  } catch (err) {
+    stopAuthQrCam();
+    if (errEl) { errEl.textContent = state.lang === 'ar' ? 'تعذّر فتح الكاميرا. تأكد من منح إذن الكاميرا للمتصفح.' : err.message; errEl.classList.add('show'); }
+  }
+}
+async function submitQrLogin(payload) {
+  const card = document.getElementById('auth-card'), btn = document.getElementById('qr-login-btn'), errEl = document.getElementById('auth-err');
+  const ar = state.lang === 'ar';
+  if (btn) { btn.disabled = true; btn.textContent = ar ? 'جارٍ التحقق...' : 'Verifying...'; }
+  try {
+    const res = await api('/auth/login-qr', { method: 'POST', body: { qr_payload: payload } });
+    stopAuthQrCam();
+    enterApp(res.user);
+  } catch (err) {
+    if (errEl) { errEl.textContent = err.message; errEl.classList.add('show'); }
+    if (card) { card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake'); }
+    if (btn) { btn.disabled = false; btn.textContent = ar ? 'دخول الطالب' : 'Sign In as Student'; }
   }
 }
 

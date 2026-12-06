@@ -280,6 +280,16 @@ def make_handler(services: ServiceContainer):
                                  "role": p.role, "is_primary": p.is_primary, "permissions": sorted(p.permissions)}
                     }, set_cookie=token)
                     return
+                if method == "POST" and sub == "login-qr":
+                    b = self._read_json()
+                    token, p = services.auth.issue_token_qr_login(
+                        b.get("qr_payload", ""), client="web"
+                    )
+                    self._send_json({
+                        "user": {"user_id": p.user_id, "username": p.username, "name": p.name,
+                                 "role": p.role, "is_primary": p.is_primary, "permissions": sorted(p.permissions)}
+                    }, set_cookie=token)
+                    return
                 if method == "POST" and sub == "logout":
                     services.auth.logout()
                     self._send_json({"ok": True}, clear_cookie=True)

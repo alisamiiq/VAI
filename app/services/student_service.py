@@ -1,13 +1,15 @@
 """Student directory and profiles."""
 from __future__ import annotations
 
+import secrets
 from datetime import date, timedelta
 
 from sqlalchemy import func, or_, select
 
+from app.core import security
 from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.permissions import P
-from app.models import Attendance, Section, Student, StudentStatus
+from app.models import Attendance, Role, Section, Student, StudentStatus, User
 from app.services import analytics, scope
 from app.services.base import BaseService, clean, optional
 from app.services.section_service import SectionService
@@ -28,6 +30,31 @@ def student_dict(st: Student) -> dict:
 class StudentService(BaseService):
     VIEW = (P.MANAGE_STUDENTS, P.VIEW_STUDENTS, P.VIEW_DEPARTMENT_DATA, P.VIEW_ASSIGNED_SUBJECTS,
             P.RECORD_ATTENDANCE)
+
+    @staticmethod
+    def ensure_student_account(s, st: Student) -> User | None:
+        """Auto-create (or sync name of) a Student portal account matching Student ID."""
+        uname = (st.student_number or "").strip().lower()
+        if not uname:
+            return None
+        stu_role = s.scalar(select(Role).where(Role.name == "Student"))
+        if stu_role is None:
+            return None
+        user = s.scalar(select(User).where(User.username == uname))
+        if user is not None:
+            if user.role_id == stu_role.id and user.name != st.full_name:
+                user.name = st.full_name
+            return user
+        user = User(
+            name=st.full_name,
+            username=uname,
+            password_hash=security.hash_password(secrets.token_urlsafe(24)),
+            role_id=stu_role.id,
+            is_active=(st.status == StudentStatus.ACTIVE),
+        )
+        s.add(user)
+        s.flush()
+        return user
 
     def list_students(self, search: str = "", section_id: int | None = None, department_id: int | None = None,
                       status: str | None = None) -> list[dict]:
@@ -96,6 +123,7 @@ class StudentService(BaseService):
             st.section_id = section.id if section else None
             st.department_id = dept.id if dept else None
             s.flush()
+            self.ensure_student_account(s, st)
             self.audit(s, "student.edited" if student_id else "student.created", principal=p,
                        entity_type="student", entity_id=st.id, details={"student_number": number})
             return st.id
@@ -273,8 +301,9 @@ class StudentService(BaseService):
                     phone=phone_val, email=email_val, status=StudentStatus.ACTIVE,
                 )
                 s.add(st_new)
+                s.flush()
+                self.ensure_student_account(s, st_new)
                 if p.is_instructor_scoped:
-                    s.flush()
                     self.audit(s, "student.created", principal=p, entity_type="student",
                                entity_id=st_new.id, details={"student_number": st_new.student_number})
                 added += 1
