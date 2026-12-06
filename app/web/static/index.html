@@ -1751,7 +1751,7 @@ async function loadAccounts() {
     window._rolesCache = rdata.roles; window._permsCache = rdata.permissions;
     host.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="btn btn-primary" onclick="editRoleModal()">New Role</button></div>
       <div class="glass table-card"><table><thead><tr><th>Role</th><th>Description</th><th>Users</th><th>Permissions</th><th>Actions</th></tr></thead><tbody>
-      ${rdata.roles.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${esc(r.description)}</td><td>${r.users}</td><td>${r.permissions.length} permission(s)</td>
+      ${rdata.roles.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${esc(r.description)}</td><td>${r.users}</td><td>${r.permissions.length} ${state.lang==='ar'?'صلاحية':'permission(s)'}</td>
         <td style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" onclick="editRoleModal(${r.id})">Edit</button>${r.locked?'':`<button class="btn btn-danger btn-sm" onclick="delRole(${r.id})">Delete</button>`}</td></tr>`).join('')}
     </tbody></table></div>`;
   } else if (hasPerm('view_audit_logs')) {
@@ -1820,13 +1820,43 @@ function changePwModal(id, username) {
     catch (err) { modalError(err.message); }
   };
 }
+const AR_PERMS = {
+  manage_users: ['إدارة الحسابات', 'إنشاء وتعديل وتعطيل وحذف حسابات المستخدمين'],
+  manage_roles: ['إدارة الأدوار والصلاحيات', 'تعديل الأدوار وتحديد صلاحيات كل دور'],
+  manage_students: ['إدارة الطلاب', 'إضافة وتعديل وحذف الطلاب واستيراد Excel'],
+  view_students: ['عرض الطلاب', 'مشاهدة دليل الطلاب وملفاتهم فقط بدون تعديل'],
+  manage_subjects: ['إدارة المواد الدراسية', 'إضافة وتعديل وحذف المواد الدراسية'],
+  manage_sections: ['إدارة الشعب والأقسام', 'إنشاء وتعديل وحذف الشعب وتوزيع الطلاب'],
+  manage_lectures: ['إدارة جميع المحاضرات', 'إنشاء وإدارة وفتح وإغلاق كل المحاضرات في النظام'],
+  manage_assigned_lectures: ['إدارة محاضرات الأستاذ', 'إنشاء وفتح وإغلاق محاضرات مواده فقط'],
+  view_assigned_subjects: ['عرض المواد المسندة', 'مشاهدة مواده فقط وعزل بياناته عن بقية الأساتذة'],
+  record_attendance: ['تسجيل الحضور (الماسح)', 'استخدام ماسح VAI لتسجيل حضور الطلبة بالبصمة أو QR'],
+  manage_attendance: ['تعديل وحذف سجلات الحضور', 'تعديل حالة الحضور أو حذف أي سجل حضور'],
+  view_attendance: ['عرض سجلات الحضور', 'الاطلاع على سجلات الحضور والغياب'],
+  view_reports: ['مركز التقارير', 'فتح مركز التقارير ومشاهدة الإحصائيات'],
+  export_excel: ['تصدير تقارير Excel', 'تنزيل التقارير بصيغة Excel (.xlsx)'],
+  manage_settings: ['إعدادات النظام', 'تعديل بيانات الجامعة وتوقيت الحضور وحد التأخير'],
+  manage_backup: ['النسخ الاحتياطي والمزامنة', 'أخذ نسخة احتياطية واستعادة القاعدة وJSON والمزامنة'],
+  view_audit_logs: ['سجل التدقيق', 'مراقبة سجل العمليات والنشاطات في النظام'],
+  view_department_data: ['عرض بيانات القسم بالكامل', 'رؤية جميع الطلاب والشعب والمحاضرات عبر الأقسام'],
+  view_own_profile: ['ملف الطالب الشخصي', 'مشاهدة الطالب لملفه وبطاقته الشخصية فقط'],
+  view_own_attendance: ['حضور الطالب الشخصي', 'مشاهدة الطالب لنسبة حضوره وغيابه فقط'],
+  view_own_records: ['سجلات الطالب الشخصية', 'مشاهدة الطالب لسجل محاضراته السابقة فقط'],
+};
+
 function editRoleModal(id = null) {
   const r = id ? (window._rolesCache || []).find(x => x.id === id) : null;
   const perms = window._permsCache || [];
-  openModal(r ? `Edit Role — ${r.name}` : 'Create Role', `<form id="role-form">
+  const ar = state.lang === 'ar';
+  const title = r ? (ar ? `تعديل الدور — ${AR_DICT[r.name] || r.name}` : `Edit Role — ${r.name}`) : (ar ? 'إنشاء دور جديد' : 'Create Role');
+  openModal(title, `<form id="role-form">
     <div class="field"><label class="field-lbl">Role Name *</label><input name="name" required value="${esc(r?.name||'')}" ${r?.locked?'disabled':''}/></div>
     <div class="field"><label class="field-lbl">Description</label><input name="description" value="${esc(r?.description||'')}"/></div>
-    <div class="field"><label class="field-lbl">Permissions</label><div class="check-list" style="max-height:220px">${perms.map(p=>`<label class="check-row"><input type="checkbox" name="perm" value="${esc(p.code)}" ${(r?.permissions||[]).includes(p.code)?'checked':''} ${r?.locked?'disabled':''}/><span><b>${esc(p.code)}</b> — ${esc(p.description)}</span></label>`).join('')}</div></div>
+    <div class="field"><label class="field-lbl">Permissions</label><div class="check-list" style="max-height:280px">${perms.map(p=>{
+      const ap = AR_PERMS[p.code];
+      const lbl = ar && ap ? `<b>${esc(ap[0])}</b> — <span class="muted">${esc(ap[1])}</span>` : `<b>${esc(p.code)}</b> — ${esc(p.description)}`;
+      return `<label class="check-row"><input type="checkbox" name="perm" value="${esc(p.code)}" ${(r?.permissions||[]).includes(p.code)?'checked':''} ${r?.locked?'disabled':''}/><span>${lbl}</span></label>`;
+    }).join('')}</div></div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Role</button></div>
   </form>`);
   document.getElementById('role-form').onsubmit = async e => {
@@ -2077,6 +2107,13 @@ const AR_DICT = {
   "Update Password": "تحديث كلمة المرور", "Change Password": "تغيير الرمز", "New Password (Optional)": "كلمة مرور جديدة (اختياري)",
   "Administrator": "المدير الرئيسي (Administrator)", "Supervisor": "مشرف (Supervisor)", "Professor": "أستاذ (Professor)",
   "Doctor": "دكتور (Doctor)", "Head of Department": "رئيس قسم (Head of Department)", "Student": "طالب (Student)",
+  "Full system access": "صلاحية كاملة على النظام",
+  "Manages students, lectures and attendance": "إدارة الطلاب والمحاضرات والحضور",
+  "Manages own subjects, sections, students, lectures and attendance": "إدارة مواده وشعبه وطلابه ومحاضراته وحضوره فقط",
+  "Teaches assigned subjects and records attendance": "تدريس المواد المسندة وتسجيل الحضور",
+  "Records attendance for assigned subjects": "تسجيل الحضور للمواد المسندة له",
+  "Department-wide visibility and reporting": "متابعة بيانات القسم والتقارير",
+  "Views own profile and attendance": "عرض الطالب لملفه وحضوره الشخصي فقط",
   "Disable": "تعطيل", "Enable": "تفعيل",
   "Role": "الدور", "Role *": "الدور *", "New Role": "دور جديد", "Save Role": "حفظ الدور",
   "Role Name *": "اسم الدور *", "Description": "الوصف", "Users": "المستخدمون", "Permissions": "الصلاحيات",

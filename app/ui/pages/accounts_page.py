@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.exceptions import VAIError
-from app.core.permissions import P
+from app.core.permissions import P, PERMISSION_DESCRIPTIONS_AR
 from app.ui.pages.base_page import BasePage
 from app.ui.widgets.glass import GlassCard, GlassDialog, StatusBadge
 from app.utils.formatting import fmt_datetime
@@ -338,7 +338,9 @@ class AccountsPage(BasePage):
         selected = set(role["permissions"]) if role else set()
         checks: list[tuple[str, QCheckBox]] = []
         for perm in self.services.roles.list_permissions():
-            cb = QCheckBox(f"{perm['code']}  —  {perm['description']}")
+            ar_pair = PERMISSION_DESCRIPTIONS_AR.get(perm["code"])
+            label = f"{ar_pair[0]} — {ar_pair[1]}" if ar_pair else f"{perm['code']}  —  {perm['description']}"
+            cb = QCheckBox(label)
             cb.setChecked(perm["code"] in selected)
             if role and role["locked"]:
                 cb.setEnabled(False)
