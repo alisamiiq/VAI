@@ -212,6 +212,16 @@
   .rc-btn.on-excused { background: rgba(56,189,248,0.22); border-color: var(--cyan); color: var(--cyan); }
   .rc-btn.on-absent { background: rgba(248,113,113,0.22); border-color: var(--danger); color: var(--danger); }
 
+  /* Luxury 3D Double-Sided Attendance Card */
+  .vai-card-scene { perspective: 1200px; width: 100%; max-width: 440px; margin: 0 auto; cursor: pointer; }
+  .vai-card-3d { position: relative; width: 100%; min-height: 258px; transform-style: preserve-3d; transition: transform 0.65s cubic-bezier(.22,1,.36,1); }
+  .vai-card-3d.flipped { transform: rotateY(180deg); }
+  .vai-card-face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; border-radius: 18px; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between;
+    background: radial-gradient(circle at 88% 14%, rgba(56,189,248,0.18), transparent 44%), radial-gradient(circle at 12% 88%, rgba(167,139,250,0.16), transparent 46%), linear-gradient(135deg, #070d19 0%, #0f1c34 55%, #171636 100%);
+    color: #f8fafc; border: 1px solid rgba(56,189,248,0.42); box-shadow: 0 20px 44px rgba(0,0,0,0.52); }
+  .vai-card-face::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: linear-gradient(90deg, #38bdf8, #a78bfa, #34d399); }
+  .vai-card-back { transform: rotateY(180deg); }
+
   /* Tabs */
   .tabs { display: flex; gap: 6px; }
   .tab-btn { padding: 8px 18px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--muted); font-weight: 600; cursor: pointer; transition: all 0.2s; }
@@ -1167,59 +1177,113 @@ async function importStudentsExcel(input) {
   input.value = '';
 }
 async function delStudent(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذا الطالب وسجلاته؟':'Delete this student and their records?'))) return; await api(`/students/${id}`, { method: 'DELETE' }); toast('Student removed.', 'warning'); loadStudents(); }
-async function viewIdCard(id) {
-  const d = await api(`/students/${id}/id-card`), s = d.student;
-  const ar = state.lang === 'ar';
+function buildLuxuryCardFaces(d, s, ar) {
   const lbl = ar
-    ? { title: 'بطاقة حضور المحاضرات', name: 'اسم الطالب', id: 'الرقم الجامعي', dept: 'القسم', sec: 'الشعبة', qrCap: 'رمز الحضور',
-        note: 'ملاحظة: هذه البطاقة مخصصة لتسجيل حضور المحاضرات فقط ولا تُعد هوية جامعية رسمية.' }
-    : { title: 'Lecture Attendance Card', name: 'Student Name', id: 'Student ID', dept: 'Department', sec: 'Section', qrCap: 'Attendance QR',
-        note: 'Note: This card is for lecture attendance recording only and is not an official university ID.' };
-  const cardHTML = `
-    <div id="printable-id-card" dir="${ar ? 'rtl' : 'ltr'}" style="background:linear-gradient(135deg,#0b1120 0%,#152036 60%,#1a1c38 100%);color:#f8fafc;border:1px solid rgba(56,189,248,0.45);border-radius:18px;overflow:hidden;box-shadow:0 18px 40px rgba(0,0,0,0.48)">
-      <div style="padding:14px 20px;background:rgba(56,189,248,0.10);border-bottom:1px solid rgba(226,232,240,0.12);display:flex;align-items:center;justify-content:space-between;gap:12px">
-        <div>
-          <div style="font-size:14px;font-weight:700;color:#f8fafc">${esc(d.university_name)}</div>
-          <div style="font-size:12px;color:#38bdf8;margin-top:2px">${esc(d.college_name ? d.college_name + ' · ' + lbl.title : lbl.title)}</div>
+    ? { title: 'بطاقة حضور المحاضرات', name: 'اسم الطالب', id: 'الرقم الجامعي', dept: 'القسم', sec: 'الشعبة',
+        backTitle: 'تنويه وتعليمات الاستخدام',
+        note: 'هذه البطاقة مخصصة لتسجيل حضور المحاضرات فقط ولا تُعد هوية جامعية رسمية.',
+        tip1: 'وجّه رمز QR على الوجه الأمامي لكاميرا أو قارئ المحاضرة لتسجيل الحضور.',
+        tip2: 'يمكن استخدام نفس الرمز للدخول إلى بوابة الطالب لمتابعة الحضور والغياب.' }
+    : { title: 'Lecture Attendance Card', name: 'Student Name', id: 'Student ID', dept: 'Department', sec: 'Section',
+        backTitle: 'Notice & Usage Guidelines',
+        note: 'This card is strictly for lecture attendance recording only and is not an official university ID.',
+        tip1: 'Present the front QR code to the lecture scanner to record attendance.',
+        tip2: 'Use the same QR code to sign in to the VAI Student Portal.' };
+  const dir = ar ? 'rtl' : 'ltr';
+  const front = `<div class="vai-card-face vai-card-front" dir="${dir}">
+    <div style="padding:14px 18px 11px;background:rgba(15,23,42,0.45);border-bottom:1px solid rgba(226,232,240,0.10);display:flex;align-items:center;justify-content:space-between;gap:10px">
+      <div style="min-width:0">
+        <div style="font-size:13.5px;font-weight:800;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(d.university_name)}</div>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:3px;flex-wrap:wrap">
+          ${d.college_name ? `<span style="font-size:11px;color:#94a3b8">${esc(d.college_name)}</span><span style="color:#475569">·</span>` : ''}
+          <span style="font-size:10.5px;font-weight:700;color:#38bdf8;background:rgba(56,189,248,0.14);border:1px solid rgba(56,189,248,0.32);padding:1px 8px;border-radius:99px">${lbl.title}</span>
         </div>
-        <div>${vaiLogoSVG(24)}</div>
       </div>
-      <div class="id-card-body" style="padding:18px 20px;display:flex;gap:16px;align-items:center;justify-content:space-between">
-        <div style="flex:1;min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:10px 14px">
-          <div style="grid-column:1/-1">
-            <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.name}</div>
-            <div style="font-size:17px;font-weight:700;color:#ffffff;margin-top:2px">${esc(s.full_name)}</div>
-          </div>
+      <div style="flex-shrink:0">${vaiLogoSVG(24)}</div>
+    </div>
+    <div style="padding:16px 18px 18px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex:1">
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:10px">
+        <div>
+          <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.name}</div>
+          <div style="font-size:17px;font-weight:800;color:#ffffff;margin-top:2px;line-height:1.25">${esc(s.full_name)}</div>
+        </div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap">
           <div>
             <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.id}</div>
-            <div style="font-size:13px;font-weight:700;color:#38bdf8;margin-top:2px;font-family:monospace">${esc(s.student_number)}</div>
+            <div style="display:inline-block;font-size:12.5px;font-weight:700;color:#38bdf8;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.28);padding:2px 9px;border-radius:7px;margin-top:3px;font-family:monospace">${esc(s.student_number)}</div>
           </div>
           <div>
             <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.sec}</div>
-            <div style="font-size:13px;font-weight:600;color:#e2e8f0;margin-top:2px">${esc(s.section)}</div>
-          </div>
-          <div style="grid-column:1/-1">
-            <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.dept}</div>
-            <div style="font-size:13px;font-weight:600;color:#e2e8f0;margin-top:2px">${esc(s.department)}</div>
+            <div style="font-size:13px;font-weight:700;color:#e2e8f0;margin-top:4px">${esc(s.section)}</div>
           </div>
         </div>
-        <div class="id-card-qr" style="display:flex;flex-direction:column;align-items:center;gap:5px;flex-shrink:0">
-          <div style="width:94px;height:94px;background:#ffffff;padding:4px;border-radius:10px;border:1px solid rgba(56,189,248,0.4)">${d.qr_svg}</div>
-          <div style="font-size:9px;color:#94a3b8;letter-spacing:0.4px">${lbl.qrCap}</div>
+        <div>
+          <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.dept}</div>
+          <div style="font-size:12.5px;font-weight:600;color:#cbd5e1;margin-top:1px">${esc(s.department)}</div>
         </div>
       </div>
-      <div style="padding:9px 20px;background:rgba(15,23,42,0.55);border-top:1px solid rgba(226,232,240,0.10);font-size:10.5px;color:#94a3b8;text-align:center">${lbl.note}</div>
+      <div style="flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:4px">
+        <div style="width:104px;height:104px;background:#ffffff;padding:5px;border-radius:12px;border:2px solid rgba(56,189,248,0.55);box-shadow:0 0 22px rgba(56,189,248,0.22)">${d.qr_svg}</div>
+      </div>
     </div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
-      <button class="btn" onclick="navigator.clipboard?.writeText('${esc(d.qr_payload)}');toast('QR code copied.','info')">Copy QR Code</button>
-      <button class="btn btn-primary" onclick="printIdCard()">Print ID Card</button>
+  </div>`;
+  const back = `<div class="vai-card-face vai-card-back" dir="${dir}">
+    <div style="padding:14px 18px 8px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(226,232,240,0.09)">
+      <div style="font-size:12px;font-weight:700;color:#38bdf8">${lbl.backTitle}</div>
+      <div>${vaiLogoSVG(20)}</div>
+    </div>
+    <div style="padding:14px 18px;display:flex;flex-direction:column;gap:10px;flex:1;justify-content:center">
+      <div style="padding:10px 12px;border-radius:11px;background:rgba(251,191,36,0.10);border:1px solid rgba(251,191,36,0.34);color:#fde68a;font-size:11.5px;font-weight:700;text-align:center;line-height:1.55">${lbl.note}</div>
+      <div style="font-size:11px;color:#cbd5e1;line-height:1.65;display:flex;flex-direction:column;gap:4px">
+        <div>• ${lbl.tip1}</div>
+        <div>• ${lbl.tip2}</div>
+      </div>
+    </div>
+    <div style="padding:8px 18px;background:rgba(15,23,42,0.55);border-top:1px solid rgba(226,232,240,0.09);display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#94a3b8">
+      <span>VAI — Verified Attendance Intelligence</span>
+      <span style="font-family:monospace;color:#38bdf8">${esc(s.student_number)}</span>
+    </div>
+  </div>`;
+  return { front, back, lbl };
+}
+
+async function viewIdCard(id) {
+  const d = await api(`/students/${id}/id-card`), s = d.student;
+  const ar = state.lang === 'ar';
+  const { front, back, lbl } = buildLuxuryCardFaces(d, s, ar);
+  window._lastCardPrint = { front, back, name: s.full_name, title: lbl.title, ar };
+  const cardHTML = `
+    <div style="text-align:center;margin-bottom:10px" class="muted">${ar ? 'اضغط على البطاقة لقلبها ومعاينة الوجهين (أمامي / خلفي)' : 'Click the card to flip and preview both sides'}</div>
+    <div class="vai-card-scene" onclick="document.getElementById('vai-card-3d')?.classList.toggle('flipped')">
+      <div id="vai-card-3d" class="vai-card-3d">${front}${back}</div>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:16px;flex-wrap:wrap">
+      <button class="btn" onclick="document.getElementById('vai-card-3d')?.classList.toggle('flipped')">${ar ? 'قلب البطاقة (أمامي / خلفي)' : 'Flip Card'}</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" onclick="navigator.clipboard?.writeText('${esc(d.qr_payload)}');toast('${ar ? 'تم نسخ رمز QR.' : 'QR code copied.'}','info')">Copy QR Code</button>
+        <button class="btn btn-primary" onclick="printIdCard()">${ar ? 'طباعة وجهين (أمامي + خلفي)' : 'Print Double-Sided'}</button>
+      </div>
     </div>`;
   openModal(`${s.full_name} — ${lbl.title}`, cardHTML);
 }
 function printIdCard() {
-  const el = document.getElementById('printable-id-card'); if (!el) return;
-  const w = window.open('', '_blank', 'width=640,height=440');
-  w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>VAI Student ID Card</title><style>*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}body{margin:32px;font-family:"Segoe UI",sans-serif;display:flex;justify-content:center;background:#fff}@media print{body{margin:0}}</style></head><body>${el.outerHTML}<script>window.onload=()=>window.print()<\/script></body></html>`);
+  const p = window._lastCardPrint; if (!p) return;
+  const w = window.open('', '_blank', 'width=900,height=480');
+  w.document.write(`<!DOCTYPE html><html dir="${p.ar?'rtl':'ltr'}"><head><meta charset="UTF-8"><title>${esc(p.name)} — ${esc(p.title)}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+    <style>*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}
+    body{margin:16mm;font-family:"Tajawal","Segoe UI",sans-serif;background:#fff;display:flex;flex-direction:column;align-items:center;gap:10px}
+    .pair{display:flex;align-items:stretch;gap:0;border:1px dashed #94a3b8;padding:4mm;border-radius:10px}
+    .fold{width:0;border-inline-start:1.5px dashed #64748b;margin:0 4mm}
+    .vai-card-face{position:relative!important;transform:none!important;width:85.6mm;height:54mm;border-radius:4mm;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;
+      background:radial-gradient(circle at 88% 14%,rgba(56,189,248,0.18),transparent 44%),linear-gradient(135deg,#070d19 0%,#0f1c34 55%,#171636 100%);
+      color:#f8fafc;border:1px solid #38bdf8}
+    .vai-card-face::before{content:"";position:absolute;top:0;left:0;right:0;height:2.5px;background:linear-gradient(90deg,#38bdf8,#a78bfa,#34d399)}
+    .hint{font-size:11px;color:#475569}
+    @media print{body{margin:8mm}.hint{display:none}}</style></head>
+    <body><div class="pair">${p.front}<div class="fold"></div>${p.back}</div>
+    <div class="hint">${p.ar ? 'قص البطاقة، اطوِها من الخط المتقطع في المنتصف، ثم غلّفها حراريًا.' : 'Cut, fold along the center dashed line, and laminate.'}</div>
+    <script>window.onload=()=>setTimeout(()=>window.print(),350)<\/script></body></html>`);
   w.document.close();
 }
 async function viewProfile(id) {
@@ -1319,42 +1383,23 @@ async function printSectionCards(secId) {
     const d = await api(`/sections/${secId}/id-cards`);
     if (!d.cards.length) { toast('No active students in this section.', 'warning'); return; }
     const ar = state.lang === 'ar';
-    const lbl = ar
-      ? { title: 'بطاقة حضور المحاضرات', name: 'اسم الطالب', id: 'الرقم الجامعي', dept: 'القسم', sec: 'الشعبة', qrCap: 'رمز الحضور',
-          note: 'ملاحظة: هذه البطاقة مخصصة لتسجيل حضور المحاضرات فقط ولا تُعد هوية جامعية رسمية.' }
-      : { title: 'Lecture Attendance Card', name: 'Student Name', id: 'Student ID', dept: 'Department', sec: 'Section', qrCap: 'Attendance QR',
-          note: 'Note: This card is for lecture attendance recording only and is not an official university ID.' };
-    const cardsHTML = d.cards.map(c => {
-      const s = c.student;
-      return `<div class="card">
-        <div class="chdr"><div><div class="uni">${esc(d.university_name)}</div><div class="col">${esc(d.college_name ? d.college_name + ' · ' + lbl.title : lbl.title)}</div></div><div>${vaiLogoSVG(18)}</div></div>
-        <div class="cbody">
-          <div class="cinfo">
-            <div class="span2"><span class="k">${lbl.name}</span><div class="v big">${esc(s.full_name)}</div></div>
-            <div><span class="k">${lbl.id}</span><div class="v cyan">${esc(s.student_number)}</div></div>
-            <div><span class="k">${lbl.sec}</span><div class="v">${esc(s.section)}</div></div>
-            <div class="span2"><span class="k">${lbl.dept}</span><div class="v">${esc(s.department)}</div></div>
-          </div>
-          <div class="cqr"><div class="qrbox">${c.qr_svg}</div><div class="qrcap">${lbl.qrCap}</div></div>
-        </div>
-        <div class="cnote">${lbl.note}</div>
-      </div>`;
+    const rowsHTML = d.cards.map(c => {
+      const { front, back } = buildLuxuryCardFaces({ ...d, qr_svg: c.qr_svg }, c.student, ar);
+      return `<div class="pair">${front}<div class="fold"></div>${back}</div>`;
     }).join('');
-    const w = window.open('', '_blank', 'width=960,height=780');
-    w.document.write(`<!DOCTYPE html><html dir="${ar?'rtl':'ltr'}"><head><meta charset="UTF-8"><title>${esc(d.section)} — ${lbl.title}</title>
+    const w = window.open('', '_blank', 'width=980,height=800');
+    w.document.write(`<!DOCTYPE html><html dir="${ar?'rtl':'ltr'}"><head><meta charset="UTF-8"><title>${esc(d.section)} — ${ar ? 'بطاقات حضور المحاضرات' : 'Lecture Attendance Cards'}</title>
+      <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;600;700;800&display=swap" rel="stylesheet"/>
       <style>*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-      body{margin:12mm;font-family:"Segoe UI",sans-serif;background:#fff}
-      .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8mm}
-      .card{background:linear-gradient(135deg,#0b1120,#152036 60%,#1a1c38);color:#f8fafc;border:1px solid #38bdf8;border-radius:12px;overflow:hidden;page-break-inside:avoid}
-      .chdr{padding:8px 12px;background:rgba(56,189,248,0.12);border-bottom:1px solid rgba(226,232,240,0.14);display:flex;justify-content:space-between;align-items:center}
-      .uni{font-size:11px;font-weight:700}.col{font-size:9.5px;color:#38bdf8;margin-top:1px}
-      .cbody{padding:10px 12px;display:flex;gap:10px;align-items:center;justify-content:space-between}
-      .cinfo{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:6px 8px}.span2{grid-column:1/-1}
-      .k{font-size:8.5px;color:#94a3b8;display:block}.v{font-size:10.5px;font-weight:600}.v.big{font-size:13px;font-weight:700}.v.cyan{color:#38bdf8;font-family:monospace}
-      .cqr{display:flex;flex-direction:column;align-items:center;gap:3px}.qrbox{width:76px;height:76px;background:#fff;padding:3px;border-radius:7px}.qrcap{font-size:8px;color:#94a3b8}
-      .cnote{padding:5px 10px;background:rgba(15,23,42,0.55);border-top:1px solid rgba(226,232,240,0.1);font-size:8.5px;color:#cbd5e1;text-align:center}
-      @page{size:A4;margin:10mm}</style></head>
-      <body><div class="grid">${cardsHTML}</div><script>window.onload=()=>window.print()<\/script></body></html>`);
+      body{margin:8mm;font-family:"Tajawal","Segoe UI",sans-serif;background:#fff;display:flex;flex-direction:column;gap:6mm;align-items:center}
+      .pair{display:flex;align-items:stretch;page-break-inside:avoid;border:1px dashed #94a3b8;padding:3mm;border-radius:8px}
+      .fold{width:0;border-inline-start:1.5px dashed #64748b;margin:0 3mm}
+      .vai-card-face{position:relative!important;transform:none!important;width:85.6mm;height:54mm;border-radius:3.5mm;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;
+        background:radial-gradient(circle at 88% 14%,rgba(56,189,248,0.18),transparent 44%),linear-gradient(135deg,#070d19 0%,#0f1c34 55%,#171636 100%);
+        color:#f8fafc;border:1px solid #38bdf8}
+      .vai-card-face::before{content:"";position:absolute;top:0;left:0;right:0;height:2.5px;background:linear-gradient(90deg,#38bdf8,#a78bfa,#34d399)}
+      @page{size:A4;margin:8mm}</style></head>
+      <body>${rowsHTML}<script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>`);
     w.document.close();
   } catch (err) { toast(err.message, 'error'); }
 }
