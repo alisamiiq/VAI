@@ -2161,7 +2161,7 @@ async function loadSettings() {
         <button class="btn ${state.lang==='en'?'btn-primary':''}" onclick="setLang('en')">English (LTR)</button>
       </div>
     </div>
-    <div class="glass" style="padding:20px;max-width:680px">
+    ${state.user?.role !== 'Student' ? `<div class="glass" style="padding:20px;max-width:680px">
       <div class="section-title" style="margin-bottom:12px">Account Security — Change Password</div>
       <form id="self-pw-form">
         <div class="field"><label class="field-lbl">Current Password *</label><input name="current" type="password" required autocomplete="current-password"/></div>
@@ -2171,7 +2171,7 @@ async function loadSettings() {
         </div>
         <button class="btn btn-primary" type="submit">Update Password</button>
       </form>
-    </div>
+    </div>` : ''}
     ${hasPerm('manage_settings') ? `<div class="glass" style="padding:20px;max-width:680px">
       <div class="section-title" style="margin-bottom:12px">Institution & Attendance Policy</div>
       <form id="set-form">
