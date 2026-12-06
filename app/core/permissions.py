@@ -77,9 +77,12 @@ DEFAULT_ROLES: dict[str, dict] = {
                         P.MANAGE_ATTENDANCE, P.VIEW_ATTENDANCE, P.VIEW_REPORTS),
     },
     "Professor": {
-        "description": "Teaches assigned subjects and records attendance",
-        "permissions": (P.VIEW_ASSIGNED_SUBJECTS, P.MANAGE_ASSIGNED_LECTURES, P.RECORD_ATTENDANCE,
-                        P.VIEW_ATTENDANCE, P.VIEW_REPORTS),
+        "description": "Manages own subjects, sections, students, lectures and attendance",
+        "permissions": (
+            P.VIEW_ASSIGNED_SUBJECTS, P.MANAGE_ASSIGNED_LECTURES, P.RECORD_ATTENDANCE,
+            P.VIEW_ATTENDANCE, P.VIEW_REPORTS, P.EXPORT_EXCEL,
+            P.MANAGE_STUDENTS, P.MANAGE_SUBJECTS, P.MANAGE_SECTIONS,
+        ),
     },
     "Doctor": {
         "description": "Records attendance for assigned subjects",
@@ -96,10 +99,9 @@ DEFAULT_ROLES: dict[str, dict] = {
     },
 }
 
-# Permissions that grant visibility over *all* academic data.
+# Permissions that grant visibility over *all* academic data across every account.
 GLOBAL_SCOPE_PERMISSIONS = frozenset({
-    P.MANAGE_STUDENTS, P.MANAGE_LECTURES, P.MANAGE_ATTENDANCE, P.MANAGE_SUBJECTS,
-    P.MANAGE_SECTIONS, P.VIEW_DEPARTMENT_DATA,
+    P.MANAGE_USERS, P.MANAGE_ROLES, P.MANAGE_LECTURES, P.MANAGE_ATTENDANCE, P.VIEW_DEPARTMENT_DATA,
 })
 
 

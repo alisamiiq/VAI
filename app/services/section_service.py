@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from sqlalchemy import func, select, update
 
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError
 from app.core.permissions import P
 from app.models import Department, Lecture, Section, Student, Subject
 from app.services import scope
@@ -77,11 +77,18 @@ class SectionService(BaseService):
                 sec = s.get(Section, section_id)
                 if sec is None:
                     raise NotFoundError("Section not found.")
+                if p.is_instructor_scoped and sec.id not in (scope.section_ids(s, p) or set()):
+                    raise PermissionDeniedError("You can only edit your own sections.")
             else:
                 sec = Section()
                 s.add(sec)
             sec.name, sec.department_id = name, dept.id
-            sec.subjects = list(s.scalars(select(Subject).where(Subject.id.in_(subject_ids or []))))
+            if p.is_instructor_scoped:
+                allowed_subs = scope.subject_ids(s, p) or set()
+                safe_sub_ids = [sid for sid in (subject_ids or []) if sid in allowed_subs]
+            else:
+                safe_sub_ids = subject_ids or []
+            sec.subjects = list(s.scalars(select(Subject).where(Subject.id.in_(safe_sub_ids))))
             s.flush()
             # Students follow their section's department.
             s.execute(update(Student).where(Student.section_id == sec.id).values(department_id=dept.id))
@@ -95,8 +102,13 @@ class SectionService(BaseService):
             sec = s.get(Section, section_id)
             if sec is None:
                 raise NotFoundError("Section not found.")
-            result = s.execute(update(Student).where(Student.id.in_(student_ids or [-1]))
-                               .values(section_id=sec.id, department_id=sec.department_id))
+            if p.is_instructor_scoped and sec.id not in (scope.section_ids(s, p) or set()):
+                raise PermissionDeniedError("You can only manage your own sections.")
+            q = update(Student).where(Student.id.in_(student_ids or [-1]))
+            pred = scope.student_filter(s, p)
+            if pred is not None:
+                q = q.where(pred)
+            result = s.execute(q.values(section_id=sec.id, department_id=sec.department_id))
             self.audit(s, "section.students_assigned", principal=p, entity_type="section", entity_id=sec.id,
                        details={"count": result.rowcount})
             return result.rowcount
@@ -107,6 +119,8 @@ class SectionService(BaseService):
             sec = s.get(Section, section_id)
             if sec is None:
                 raise NotFoundError("Section not found.")
+            if p.is_instructor_scoped and sec.id not in (scope.section_ids(s, p) or set()):
+                raise PermissionDeniedError("You can only delete your own sections.")
             if s.scalar(select(func.count(Lecture.id)).where(Lecture.section_id == section_id)):
                 raise ConflictError("This section has lectures. Delete its lectures first.")
             name = section_label(sec)

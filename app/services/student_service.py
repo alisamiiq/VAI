@@ -76,12 +76,18 @@ class StudentService(BaseService):
             section = s.get(Section, section_id) if section_id else None
             if section_id and section is None:
                 raise ValidationError("Selected section does not exist.", field="section_id")
+            if p.is_instructor_scoped and section is not None:
+                if section.id not in (scope.section_ids(s, p) or set()):
+                    raise PermissionDeniedError("You can only assign students to your own sections.")
             dept = section.department if section else SectionService.resolve_department(s, data.get("department"))
 
             if student_id:
                 st = s.get(Student, student_id)
                 if st is None:
                     raise NotFoundError("Student not found.")
+                pred = scope.student_filter(s, p)
+                if pred is not None and s.scalar(select(Student.id).where(Student.id == st.id, pred)) is None:
+                    raise PermissionDeniedError("You can only edit your own students.")
             else:
                 st = Student()
                 s.add(st)
@@ -100,6 +106,9 @@ class StudentService(BaseService):
             st = s.get(Student, student_id)
             if st is None:
                 raise NotFoundError("Student not found.")
+            pred = scope.student_filter(s, p)
+            if pred is not None and s.scalar(select(Student.id).where(Student.id == st.id, pred)) is None:
+                raise PermissionDeniedError("You can only delete your own students.")
             number = st.student_number
             s.delete(st)
             self.audit(s, "student.deleted", principal=p, entity_type="student", entity_id=student_id,
@@ -255,11 +264,19 @@ class StudentService(BaseService):
                         sec = Section(name=sec_name[:64], department_id=dept.id)
                         s.add(sec)
                         s.flush()
-                s.add(Student(
+                        if p.is_instructor_scoped:
+                            self.audit(s, "section.created", principal=p, entity_type="section",
+                                       entity_id=sec.id, details={"name": sec.name, "department": dept.name})
+                st_new = Student(
                     student_number=num[:32], full_name=name[:160],
                     department_id=dept.id if dept else None, section_id=sec.id if sec else None,
                     phone=phone_val, email=email_val, status=StudentStatus.ACTIVE,
-                ))
+                )
+                s.add(st_new)
+                if p.is_instructor_scoped:
+                    s.flush()
+                    self.audit(s, "student.created", principal=p, entity_type="student",
+                               entity_id=st_new.id, details={"student_number": st_new.student_number})
                 added += 1
             self.audit(s, "student.imported_excel", principal=p, entity_type="student",
                        details={"added": added, "skipped": skipped})

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from sqlalchemy import func, or_, select
 
-from app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.permissions import P
 from app.models import Lecture, Section, Subject, User
 from app.services import scope
@@ -56,13 +56,22 @@ class SubjectService(BaseService):
                 subj = s.get(Subject, subject_id)
                 if subj is None:
                     raise NotFoundError("Subject not found.")
+                if p.is_instructor_scoped and subj.instructor_user_id != p.user_id:
+                    raise PermissionDeniedError("You can only edit your own subjects.")
             else:
                 subj = Subject()
                 s.add(subj)
             subj.code, subj.name = code, name
-            subj.instructor_user_id = instructor.id if instructor else None
-            subj.instructor_name = clean(instructor_name) or (instructor.name if instructor else "")
-            subj.sections = list(s.scalars(select(Section).where(Section.id.in_(section_ids or []))))
+            if p.is_instructor_scoped:
+                subj.instructor_user_id = p.user_id
+                subj.instructor_name = clean(instructor_name) or p.name
+                allowed_secs = scope.section_ids(s, p) or set()
+                safe_sec_ids = [sid for sid in (section_ids or []) if sid in allowed_secs]
+            else:
+                subj.instructor_user_id = instructor.id if instructor else None
+                subj.instructor_name = clean(instructor_name) or (instructor.name if instructor else "")
+                safe_sec_ids = section_ids or []
+            subj.sections = list(s.scalars(select(Section).where(Section.id.in_(safe_sec_ids))))
             s.flush()
             self.audit(s, "subject.edited" if subject_id else "subject.created", principal=p,
                        entity_type="subject", entity_id=subj.id, details={"code": code})
@@ -74,6 +83,8 @@ class SubjectService(BaseService):
             subj = s.get(Subject, subject_id)
             if subj is None:
                 raise NotFoundError("Subject not found.")
+            if p.is_instructor_scoped and subj.instructor_user_id != p.user_id:
+                raise PermissionDeniedError("You can only delete your own subjects.")
             if s.scalar(select(func.count(Lecture.id)).where(Lecture.subject_id == subject_id)):
                 raise ConflictError("This subject has lectures. Delete its lectures first.")
             code = subj.code
