@@ -385,10 +385,26 @@ def make_handler(services: ServiceContainer):
                         self._send_json({"ok": True})
                         return
 
+            # ---- Departments ----
+            if res == "departments":
+                if method == "GET" and len(parts) == 2:
+                    self._send_json(services.sections.list_departments())
+                    return
+                if method == "POST" and len(parts) == 2:
+                    b = self._read_json()
+                    self._send_json(services.sections.create_department(b.get("name", "")), status=201)
+                    return
+                if method == "DELETE" and len(parts) == 3:
+                    services.sections.delete_department(_parse_int(parts[2]))
+                    self._send_json({"ok": True})
+                    return
+
             # ---- Sections ----
             if res == "sections":
                 if method == "GET" and len(parts) == 2:
-                    self._send_json(services.sections.list_sections(search=qs.get("search", "")))
+                    self._send_json(services.sections.list_sections(
+                        search=qs.get("search", ""), department_id=_parse_int(qs.get("department_id")),
+                    ))
                     return
                 if method == "POST" and len(parts) == 2:
                     b = self._read_json()

@@ -86,8 +86,7 @@ class LectureService(BaseService):
             if section is None:
                 raise ValidationError("Select a section.", field="section_id")
             if section not in subject.sections:
-                raise ValidationError(f"Section {section.name} is not assigned to {subject.code}. "
-                                      "Link them from the Subjects page.", field="section_id")
+                subject.sections.append(section)
             self._require_manage(s, p, subject_id=subject.id, instructor_user_id=instructor_user_id)
             overlap = select(Lecture.id).where(
                 Lecture.section_id == section.id, Lecture.date == day,
@@ -97,6 +96,8 @@ class LectureService(BaseService):
             if s.scalar(overlap) is not None:
                 raise ConflictError("This section already has a lecture during that time.", field="start_time")
             instructor = s.get(User, instructor_user_id) if instructor_user_id else None
+            if instructor is None and p.is_instructor_scoped:
+                instructor = s.get(User, p.user_id)
             if lecture_id:
                 lec = self._lecture(s, lecture_id)
                 if lec.status == LectureStatus.CLOSED:
@@ -104,8 +105,6 @@ class LectureService(BaseService):
             else:
                 lec = Lecture(status=LectureStatus.SCHEDULED)
                 s.add(lec)
-            if instructor is None and p.is_instructor_scoped:
-                instructor = s.get(User, p.user_id)
             lec.subject_id, lec.section_id, lec.date = subject.id, section.id, day
             lec.start_time, lec.end_time = start, end
             lec.room = clean(data.get("room"))[:48]

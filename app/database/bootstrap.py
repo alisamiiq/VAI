@@ -99,17 +99,16 @@ def bootstrap(db: Database) -> None:
             admin.permissions = [existing[c] for c in ALL_PERMISSIONS]
 
         present = set(s.scalars(select(Setting.key)))
-        # One-time upgrade for existing databases: grant Professor self-service permissions
-        # (strictly scoped to each professor's own subjects, sections and students).
-        if "professor_self_service_v1" not in present:
-            prof_role = roles.get("Professor")
-            if prof_role is not None:
-                have = {p.code for p in prof_role.permissions}
-                for code in DEFAULT_ROLES["Professor"]["permissions"]:
-                    if code not in have and code in existing:
-                        prof_role.permissions.append(existing[code])
-            s.add(Setting(key="professor_self_service_v1", value=json.dumps(True)))
-            present.add("professor_self_service_v1")
+        # One-time upgrade for existing databases: centralized Departments -> Sections -> Students
+        # managed by Administrators, while Professors & Doctors view ready sections/students and run lectures.
+        if "centralized_departments_v1" not in present:
+            for rname in ("Professor", "Doctor"):
+                role_obj = roles.get(rname)
+                if role_obj is not None:
+                    role_obj.description = DEFAULT_ROLES[rname]["description"]
+                    role_obj.permissions = [existing[c] for c in DEFAULT_ROLES[rname]["permissions"] if c in existing]
+            s.add(Setting(key="centralized_departments_v1", value=json.dumps(True)))
+            present.add("centralized_departments_v1")
 
         for key, value in DEFAULT_SETTINGS.items():
             if key not in present:

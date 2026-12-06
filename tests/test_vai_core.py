@@ -413,61 +413,58 @@ class TestVAICore(unittest.TestCase):
         with self.assertRaises(PermissionDeniedError):
             self.svc.dashboard.master_overview()
 
-    def test_professor_self_service_isolated_from_other_professors(self) -> None:
+    def test_centralized_departments_and_professor_lecture_workflow(self) -> None:
         self._setup_admin()
         self.svc.auth.login("admin", "AdminPass123")
         roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
         self.svc.users.create_user("Prof A", "profa", "ProfPass123", roles["Professor"])
-        self.svc.users.create_user("Prof B", "profb", "ProfPass123", roles["Professor"])
+        self.svc.users.create_user("Dr. B", "docb", "ProfPass123", roles["Doctor"])
+
+        # Admin creates Departments -> Sections -> Students centrally
+        d_cs = self.svc.sections.create_department("CS")
+        self.assertEqual(d_cs["name"], "CS")
+        sec_a = self.svc.sections.save_section(None, "Sec-A", "CS", [])
+        st_a = self.svc.students.save_student(None, {
+            "student_number": "2026A01", "full_name": "Student A", "section_id": sec_a, "fingerprint_id": "FP-A1",
+        })
         self.svc.auth.logout()
 
-        # Professor A creates their own section, subject, and student
+        # Professor A logs in: sees ready sections/students, cannot add/delete students/sections
         pa = self.svc.auth.login("profa", "ProfPass123")
         self.assertTrue(pa.is_instructor_scoped)
-        self.assertFalse(pa.has_global_scope)
-        sec_a = self.svc.sections.save_section(None, "Sec-A", "CS", [])
-        sub_a = self.svc.subjects.save_subject(None, "CSA1", "Algorithms A", "", None, [sec_a])
-        st_a = self.svc.students.save_student(None, {
-            "student_number": "2026A01", "full_name": "Student A", "section_id": sec_a,
-        })
+        self.assertEqual(len(self.svc.sections.list_departments()), 1)
         self.assertEqual(len(self.svc.sections.list_sections()), 1)
-        self.assertEqual(len(self.svc.subjects.list_subjects()), 1)
         self.assertEqual(len(self.svc.students.list_students()), 1)
-        self.svc.auth.logout()
-
-        # Professor B creates their own section, subject, and student — must NOT see Prof A's data
-        pb = self.svc.auth.login("profb", "ProfPass123")
-        self.assertTrue(pb.is_instructor_scoped)
-        self.assertEqual(len(self.svc.sections.list_sections()), 0)
-        self.assertEqual(len(self.svc.subjects.list_subjects()), 0)
-        self.assertEqual(len(self.svc.students.list_students()), 0)
-
-        sec_b = self.svc.sections.save_section(None, "Sec-B", "IT", [])
-        self.svc.subjects.save_subject(None, "ITB1", "Networks B", "", None, [sec_b])
-        self.svc.students.save_student(None, {
-            "student_number": "2026B01", "full_name": "Student B", "section_id": sec_b,
-        })
-        self.assertEqual([s["name"] for s in self.svc.sections.list_sections()], ["Sec-B"])
-        self.assertEqual([s["code"] for s in self.svc.subjects.list_subjects()], ["ITB1"])
-        self.assertEqual([s["student_number"] for s in self.svc.students.list_students()], ["2026B01"])
-
-        # Professor B cannot edit or delete Professor A's subject, section, or student
-        with self.assertRaises(PermissionDeniedError):
-            self.svc.subjects.delete_subject(sub_a)
-        with self.assertRaises(PermissionDeniedError):
-            self.svc.sections.delete_section(sec_a)
         with self.assertRaises(PermissionDeniedError):
             self.svc.students.delete_student(st_a)
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.sections.delete_section(sec_a)
+
+        # Professor A creates subject & lecture for ready Section A and records attendance
+        sub_a = self.svc.subjects.save_subject(None, "CSA1", "Algorithms A", "", None, [])
+        lec_a = self.svc.lectures.save_lecture(None, {
+            "subject_id": sub_a, "section_id": sec_a, "date": date.today(),
+            "start_time": time(9, 0), "end_time": time(10, 0), "room": "H1",
+        })
+        self.svc.lectures.start_session(lec_a)
+        self.assertEqual(self.svc.attendance.record_by_fingerprint(lec_a, "FP-A1").outcome, ScanOutcome.SUCCESS)
         self.svc.auth.logout()
 
-        # Primary Administrator sees BOTH professors' data
+        # Doctor B logs in: also sees ready Section A & students, cannot touch Prof A's subject
+        self.svc.auth.login("docb", "ProfPass123")
+        self.assertEqual(len(self.svc.sections.list_sections()), 1)
+        self.assertEqual(len(self.svc.students.list_students()), 1)
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.subjects.delete_subject(sub_a)
+        self.svc.auth.logout()
+
+        # Primary Admin sees everything in Master Oversight
         self.svc.auth.login("admin", "AdminPass123")
-        self.assertEqual(len(self.svc.sections.list_sections()), 2)
-        self.assertEqual(len(self.svc.subjects.list_subjects()), 2)
-        self.assertEqual(len(self.svc.students.list_students()), 2)
         ov = self.svc.dashboard.master_overview()
-        self.assertEqual(ov["kpis"]["sections"], 2)
-        self.assertEqual(ov["kpis"]["students"], 2)
+        self.assertEqual(ov["kpis"]["departments"], 1)
+        self.assertEqual(ov["kpis"]["sections"], 1)
+        self.assertEqual(ov["kpis"]["students"], 1)
+        self.assertEqual(ov["kpis"]["present"], 1)
 
     def test_excused_quick_rollcall_pwa_and_student_portal(self) -> None:
         import io

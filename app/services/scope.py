@@ -37,25 +37,8 @@ def subject_ids(s: Session, p: Principal) -> set[int] | None:
 
 
 def section_ids(s: Session, p: Principal) -> set[int] | None:
-    if p.has_global_scope:
+    if p.has_global_scope or p.is_instructor_scoped:
         return None
-    if p.is_instructor_scoped:
-        subs = subject_ids(s, p) or set()
-        ids = set(s.scalars(select(section_subjects.c.section_id).where(section_subjects.c.section_id.is_not(None),
-                                                                       section_subjects.c.subject_id.in_(subs)))) if subs else set()
-        ids |= set(s.scalars(select(Lecture.section_id).where(Lecture.instructor_user_id == p.user_id)))
-        created = {
-            int(x) for x in s.scalars(
-                select(AuditLog.entity_id).where(
-                    AuditLog.actor == p.username,
-                    AuditLog.entity_type == "section",
-                    AuditLog.action == "section.created",
-                    AuditLog.entity_id.is_not(None),
-                )
-            ) if str(x).isdigit()
-        }
-        ids |= created
-        return ids
     if p.is_student_scoped:
         st = own_student(s, p)
         return {st.section_id} if st and st.section_id else set()
@@ -75,25 +58,12 @@ def lecture_filter(s: Session, p: Principal):
 
 def student_filter(s: Session, p: Principal):
     """SQL predicate restricting ``Student`` rows, or ``None``."""
-    if p.has_global_scope:
+    if p.has_global_scope or p.is_instructor_scoped:
         return None
     if p.is_student_scoped:
         st = own_student(s, p)
         return Student.id == (st.id if st else -1)
     secs = section_ids(s, p) or {-1}
-    if p.is_instructor_scoped:
-        created = {
-            int(x) for x in s.scalars(
-                select(AuditLog.entity_id).where(
-                    AuditLog.actor == p.username,
-                    AuditLog.entity_type == "student",
-                    AuditLog.action == "student.created",
-                    AuditLog.entity_id.is_not(None),
-                )
-            ) if str(x).isdigit()
-        }
-        if created:
-            return or_(Student.section_id.in_(secs), Student.id.in_(created))
     return Student.section_id.in_(secs)
 
 

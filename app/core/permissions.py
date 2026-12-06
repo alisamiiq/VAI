@@ -101,16 +101,18 @@ DEFAULT_ROLES: dict[str, dict] = {
                         P.MANAGE_ATTENDANCE, P.VIEW_ATTENDANCE, P.VIEW_REPORTS),
     },
     "Professor": {
-        "description": "Manages own subjects, sections, students, lectures and attendance",
+        "description": "Teaches subjects, creates lectures for ready sections and records attendance",
         "permissions": (
-            P.VIEW_ASSIGNED_SUBJECTS, P.MANAGE_ASSIGNED_LECTURES, P.RECORD_ATTENDANCE,
-            P.VIEW_ATTENDANCE, P.VIEW_REPORTS, P.EXPORT_EXCEL,
-            P.MANAGE_STUDENTS, P.MANAGE_SUBJECTS, P.MANAGE_SECTIONS,
+            P.VIEW_ASSIGNED_SUBJECTS, P.MANAGE_ASSIGNED_LECTURES, P.MANAGE_SUBJECTS,
+            P.VIEW_STUDENTS, P.RECORD_ATTENDANCE, P.VIEW_ATTENDANCE, P.VIEW_REPORTS, P.EXPORT_EXCEL,
         ),
     },
     "Doctor": {
-        "description": "Records attendance for assigned subjects",
-        "permissions": (P.VIEW_ASSIGNED_SUBJECTS, P.RECORD_ATTENDANCE, P.VIEW_ATTENDANCE),
+        "description": "Teaches subjects, creates lectures for ready sections and records attendance",
+        "permissions": (
+            P.VIEW_ASSIGNED_SUBJECTS, P.MANAGE_ASSIGNED_LECTURES, P.MANAGE_SUBJECTS,
+            P.VIEW_STUDENTS, P.RECORD_ATTENDANCE, P.VIEW_ATTENDANCE, P.VIEW_REPORTS,
+        ),
     },
     "Head of Department": {
         "description": "Department-wide visibility and reporting",

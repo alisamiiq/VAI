@@ -24,8 +24,41 @@ class SectionService(BaseService):
     def list_departments(self) -> list[dict]:
         self.authorize_any(*self.VIEW)
         with self.db.session() as s:
-            return [{"id": d.id, "name": d.name, "code": d.code}
-                    for d in s.scalars(select(Department).order_by(Department.name))]
+            sec_counts = dict(s.execute(select(Section.department_id, func.count(Section.id))
+                                        .group_by(Section.department_id)).all())
+            st_counts = dict(s.execute(select(Student.department_id, func.count(Student.id))
+                                       .group_by(Student.department_id)).all())
+            return [{
+                "id": d.id, "name": d.name, "code": d.code,
+                "sections": int(sec_counts.get(d.id, 0)),
+                "students": int(st_counts.get(d.id, 0)),
+            } for d in s.scalars(select(Department).order_by(Department.name))]
+
+    def create_department(self, name: str) -> dict:
+        p = self.authorize(P.MANAGE_SECTIONS)
+        name = v.required(name, "Department name", "name", 120)
+        with self.db.session() as s:
+            if s.scalar(select(Department.id).where(func.lower(Department.name) == name.lower())) is not None:
+                raise ConflictError("This department already exists.", field="name")
+            dept = Department(name=name)
+            s.add(dept)
+            s.flush()
+            self.audit(s, "department.created", principal=p, entity_type="department", entity_id=dept.id,
+                       details={"name": name})
+            return {"id": dept.id, "name": dept.name, "code": dept.code, "sections": 0, "students": 0}
+
+    def delete_department(self, department_id: int) -> None:
+        p = self.authorize(P.MANAGE_SECTIONS)
+        with self.db.session() as s:
+            dept = s.get(Department, department_id)
+            if dept is None:
+                raise NotFoundError("Department not found.")
+            if s.scalar(select(func.count(Section.id)).where(Section.department_id == department_id)):
+                raise ConflictError("This department has sections. Delete its sections first.")
+            name = dept.name
+            s.delete(dept)
+            self.audit(s, "department.deleted", principal=p, entity_type="department", entity_id=department_id,
+                       details={"name": name})
 
     @staticmethod
     def resolve_department(s, name: str | None) -> Department | None:
