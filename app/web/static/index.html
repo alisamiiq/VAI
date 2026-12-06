@@ -175,9 +175,9 @@
   label.field-lbl { display: block; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
   .field { margin-bottom: 10px; }
   .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 9px 12px; }
-  .toolbar input { width: auto; flex: 0 1 260px; min-width: 170px; }
-  .toolbar input[type="date"] { flex: 0 0 144px; min-width: 136px; }
-  .toolbar select { width: auto; flex: 0 0 auto; min-width: 135px; max-width: 220px; }
+  .toolbar input { width: 230px; max-width: 100%; flex: 0 1 240px; min-width: 160px; }
+  .toolbar input[type="date"] { width: 144px; flex: 0 0 144px; min-width: 136px; }
+  .toolbar select { width: auto; flex: 0 0 auto; min-width: 135px; max-width: 210px; }
 
   /* KPI Grid & Charts */
   .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 11px; }
@@ -353,8 +353,8 @@
     .chart-card { padding: 14px; }
     .chart-wrap { height: 168px; }
     .toolbar { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 12px; }
-    .toolbar input, .toolbar select { width: 100%; min-width: 0; }
-    input, select, textarea { font-size: 16px; padding: 10px 12px; }
+    .toolbar input, .toolbar select, .toolbar input[type="date"] { flex: none !important; width: 100% !important; min-width: 0 !important; max-width: none !important; height: 38px; }
+    input, select, textarea { font-size: 14px; padding: 7px 11px; }
     .tabs { flex-wrap: wrap; width: 100%; }
     .tab-btn { flex: 1; text-align: center; padding: 8px 10px; font-size: 12.5px; }
     .table-card { padding: 6px 8px; -webkit-overflow-scrolling: touch; }
@@ -1221,7 +1221,7 @@ async function loadDepartments() {
         <div class="page-sub">${ar ? `الطلبة المسجلون في هذه الشعبة (${rows.length})` : `Students enrolled in this section (${rows.length})`}</div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn" onclick="printSectionCards(${state.selSecId})">${ar ? 'طباعة بطاقات الشعبة (A4)' : 'Print Cards (A4)'}</button>
+        <button class="btn btn-emerald" onclick="printSectionCards(${state.selSecId})">${ar ? 'حفظ / مشاركة PDF لبطاقات الشعبة (CR80)' : 'Export / Share Section Cards PDF (CR80)'}</button>
         ${canStu ? `<label class="btn" style="cursor:pointer">Import Excel (.xlsx)<input type="file" accept=".xlsx" style="display:none" onchange="importStudentsExcel(this)"/></label>
         <button class="btn btn-primary" onclick="editStudent(null,${state.selSecId},'${esc(deptName)}')">${ar ? 'إضافة طالب للشعبة' : 'Add Student'}</button>` : ''}
       </div>
@@ -1419,13 +1419,136 @@ function buildLuxuryCardFaces(d, s, ar) {
   return { front, back, lbl };
 }
 
+function buildPrintableCR80Pair(d, s, ar) {
+  const lbl = ar
+    ? { title: 'بطاقة حضور المحاضرات', name: 'اسم الطالب', id: 'الرقم الجامعي', dept: 'القسم', sec: 'الشعبة',
+        backTitle: 'تنويه وتعليمات الاستخدام',
+        note: 'هذه البطاقة مخصصة لتسجيل حضور المحاضرات فقط ولا تُعد هوية جامعية رسمية.',
+        tip1: 'وجّه رمز QR على الوجه الأمامي لكاميرا أو قارئ المحاضرة لتسجيل الحضور.',
+        tip2: 'يمكن استخدام نفس الرمز للدخول إلى بوابة الطالب لمتابعة الحضور والغياب.' }
+    : { title: 'Lecture Attendance Card', name: 'Student Name', id: 'Student ID', dept: 'Department', sec: 'Section',
+        backTitle: 'Notice & Usage Guidelines',
+        note: 'This card is strictly for lecture attendance recording only and is not an official university ID.',
+        tip1: 'Present the front QR code to the lecture scanner to record attendance.',
+        tip2: 'Use the same QR code to sign in to the VAI Student Portal.' };
+  const dir = ar ? 'rtl' : 'ltr';
+  const front = `<div class="cr80-face cr80-front" dir="${dir}">
+    <div class="cr80-top">
+      <div class="cr80-brand">
+        <div class="cr80-uni">${esc(d.university_name)}</div>
+        <div class="cr80-sub">${d.college_name ? `<span>${esc(d.college_name)}</span> · ` : ''}<span class="cr80-pill">${lbl.title}</span></div>
+      </div>
+      <div class="cr80-logo">${vaiLogoSVG(17)}</div>
+    </div>
+    <div class="cr80-body">
+      <div class="cr80-info">
+        <div class="cr80-fld"><div class="cr80-k">${lbl.name}</div><div class="cr80-name">${esc(s.full_name)}</div></div>
+        <div class="cr80-row2">
+          <div class="cr80-fld"><div class="cr80-k">${lbl.id}</div><div class="cr80-id">${esc(s.student_number)}</div></div>
+          <div class="cr80-fld"><div class="cr80-k">${lbl.sec}</div><div class="cr80-v">${esc(s.section)}</div></div>
+        </div>
+        <div class="cr80-fld"><div class="cr80-k">${lbl.dept}</div><div class="cr80-v">${esc(s.department)}</div></div>
+      </div>
+      <div class="cr80-qr">${d.qr_svg}</div>
+    </div>
+  </div>`;
+  const back = `<div class="cr80-face cr80-back" dir="${dir}">
+    <div class="cr80-btop"><span class="cr80-btitle">${lbl.backTitle}</span>${vaiLogoSVG(15)}</div>
+    <div class="cr80-bbody">
+      <div class="cr80-note">${lbl.note}</div>
+      <div class="cr80-tips"><div>• ${lbl.tip1}</div><div>• ${lbl.tip2}</div></div>
+    </div>
+    <div class="cr80-bfoot"><span>VAI — Verified Attendance Intelligence</span><span class="cr80-mono">${esc(s.student_number)}</span></div>
+  </div>`;
+  return `<div class="cr80-pair">${front}<div class="cr80-fold"></div>${back}</div>`;
+}
+
+function buildCR80PrintDocument(title, pairsList, ar, fileName) {
+  // Exact ISO/IEC 7810 ID-1 (CR80 — Iraqi National ID standard): 85.6mm x 54mm per face.
+  // 4 foldable double-sided cards per A4 page with zero clipping and clean page breaks.
+  const pages = [];
+  for (let i = 0; i < pairsList.length; i += 4) {
+    pages.push(`<div class="a4-sheet">${pairsList.slice(i, i + 4).join('')}</div>`);
+  }
+  const safeFile = esc(fileName || 'VAI-Cards-CR80.html');
+  return `<!DOCTYPE html><html dir="${ar?'rtl':'ltr'}"><head><meta charset="UTF-8"><title>${esc(title)}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+    <style>
+      *{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box;margin:0;padding:0}
+      body{font-family:"Tajawal","Segoe UI",sans-serif;background:#e2e8f0;color:#0f172a;padding:14px 0 32px}
+      .bar{position:sticky;top:10px;z-index:20;max-width:210mm;margin:0 auto 14px;background:#0f172a;color:#f8fafc;padding:10px 16px;border-radius:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;box-shadow:0 10px 26px rgba(0,0,0,0.22)}
+      .bar-t{font-size:13px;font-weight:700}.bar-s{font-size:11px;color:#94a3b8}
+      .bar-acts{display:flex;gap:8px;flex-wrap:wrap}
+      .pbtn{border:none;border-radius:9px;padding:7px 14px;font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+      .pbtn-pri{background:linear-gradient(135deg,#38bdf8,#a78bfa);color:#fff}
+      .pbtn-sec{background:rgba(52,211,153,0.18);color:#34d399;border:1px solid rgba(52,211,153,0.4)}
+      .a4-sheet{width:210mm;min-height:297mm;margin:0 auto 14px;padding:10mm 12mm;background:#ffffff;box-shadow:0 8px 28px rgba(15,23,42,0.14);display:flex;flex-direction:column;align-items:center;gap:6mm;page-break-after:always}
+      .a4-sheet:last-child{page-break-after:auto}
+      .cr80-pair{display:flex;align-items:center;justify-content:center;padding:2.5mm;border:0.35mm dashed #94a3b8;border-radius:3mm;page-break-inside:avoid;break-inside:avoid}
+      .cr80-fold{width:0;height:54mm;border-inline-start:0.4mm dashed #64748b;margin:0 2.5mm}
+      .cr80-face{position:relative;width:85.6mm;height:54mm;border-radius:3.2mm;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;
+        background:radial-gradient(circle at 88% 14%,rgba(56,189,248,0.18),transparent 44%),radial-gradient(circle at 12% 88%,rgba(167,139,250,0.16),transparent 46%),linear-gradient(135deg,#070d19 0%,#0f1c34 55%,#171636 100%);
+        color:#f8fafc;border:0.35mm solid #38bdf8}
+      .cr80-face::before{content:"";position:absolute;top:0;left:0;right:0;height:0.8mm;background:linear-gradient(90deg,#38bdf8,#a78bfa,#34d399)}
+      .cr80-top{padding:2.4mm 3.4mm 1.8mm;background:rgba(15,23,42,0.48);border-bottom:0.25mm solid rgba(226,232,240,0.12);display:flex;align-items:center;justify-content:space-between;gap:2mm}
+      .cr80-brand{min-width:0}.cr80-uni{font-size:8.2pt;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .cr80-sub{font-size:6.6pt;color:#94a3b8;margin-top:0.5mm;display:flex;align-items:center;gap:1.2mm;flex-wrap:wrap}
+      .cr80-pill{color:#38bdf8;font-weight:700}
+      .cr80-logo{flex-shrink:0}
+      .cr80-body{flex:1;padding:2.4mm 3.4mm 2.8mm;display:flex;align-items:center;justify-content:space-between;gap:3mm}
+      .cr80-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:1.7mm}
+      .cr80-row2{display:flex;gap:3.5mm;align-items:flex-start}
+      .cr80-k{font-size:6pt;color:#94a3b8;font-weight:600;line-height:1.1}
+      .cr80-name{font-size:9.8pt;font-weight:800;color:#fff;line-height:1.2;margin-top:0.4mm;word-break:break-word}
+      .cr80-id{display:inline-block;font-size:7.6pt;font-weight:700;color:#38bdf8;background:rgba(56,189,248,0.14);border:0.25mm solid rgba(56,189,248,0.35);padding:0.4mm 1.8mm;border-radius:1.4mm;margin-top:0.5mm;font-family:monospace}
+      .cr80-v{font-size:7.5pt;font-weight:700;color:#e2e8f0;margin-top:0.4mm;line-height:1.2}
+      .cr80-qr{width:25mm;height:25mm;flex-shrink:0;background:#fff;padding:1.1mm;border-radius:2.2mm;border:0.45mm solid rgba(56,189,248,0.6)}
+      .cr80-qr svg{width:100%;height:100%;display:block}
+      .cr80-btop{padding:2.2mm 3.4mm 1.6mm;border-bottom:0.25mm solid rgba(226,232,240,0.1);display:flex;align-items:center;justify-content:space-between}
+      .cr80-btitle{font-size:7.6pt;font-weight:700;color:#38bdf8}
+      .cr80-bbody{flex:1;padding:2.2mm 3.4mm;display:flex;flex-direction:column;justify-content:center;gap:2mm}
+      .cr80-note{padding:1.8mm 2.4mm;border-radius:2mm;background:rgba(251,191,36,0.12);border:0.25mm solid rgba(251,191,36,0.38);color:#fde68a;font-size:7.2pt;font-weight:700;text-align:center;line-height:1.45}
+      .cr80-tips{font-size:6.6pt;color:#cbd5e1;line-height:1.45;display:flex;flex-direction:column;gap:0.8mm}
+      .cr80-bfoot{padding:1.6mm 3.4mm;background:rgba(15,23,42,0.55);border-top:0.25mm solid rgba(226,232,240,0.1);display:flex;justify-content:space-between;font-size:6pt;color:#94a3b8}
+      .cr80-mono{font-family:monospace;color:#38bdf8}
+      @page{size:A4 portrait;margin:0}
+      @media print{body{background:#fff;padding:0}.bar{display:none!important}.a4-sheet{margin:0;box-shadow:none}}
+    </style></head>
+    <body>
+      <div class="bar">
+        <div>
+          <div class="bar-t">${esc(title)} (${pairsList.length} ${ar ? 'بطاقة' : 'card(s)'})</div>
+          <div class="bar-s">${ar ? 'القياس الموحّد للهوية الوطنية العراقية (CR80 — 85.6 × 54 ملم) · 4 بطاقات بكل صفحة A4' : 'Standard CR80 National ID Size (85.6 × 54 mm) · 4 double-sided cards per A4 page'}</div>
+        </div>
+        <div class="bar-acts">
+          <button class="pbtn pbtn-pri" onclick="window.print()">${ar ? 'حفظ كملف PDF / طباعة' : 'Save as PDF / Print'}</button>
+          <button class="pbtn pbtn-sec" onclick="shareCardsFile()">${ar ? 'مشاركة ملف البطاقات' : 'Share Cards File'}</button>
+        </div>
+      </div>
+      ${pages.join('')}
+      <script>
+        async function shareCardsFile(){
+          try{
+            const blob = new Blob([document.documentElement.outerHTML], {type:'text/html;charset=utf-8'});
+            const file = new File([blob], '${safeFile}', {type:'text/html'});
+            if(navigator.canShare && navigator.canShare({files:[file]})){
+              await navigator.share({title:'${esc(title)}', files:[file]});
+              return;
+            }
+            const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='${safeFile}'; a.click();
+          }catch(e){}
+        }
+      <\/script>
+    </body></html>`;
+}
+
 async function viewIdCard(id) {
   const d = await api(`/students/${id}/id-card`), s = d.student;
   const ar = state.lang === 'ar';
   const { front, back, lbl } = buildLuxuryCardFaces(d, s, ar);
-  window._lastCardPrint = { front, back, name: s.full_name, title: lbl.title, ar };
+  window._lastCardPrint = { d, s, ar, title: `${s.full_name} — ${lbl.title}` };
   const cardHTML = `
-    <div style="text-align:center;margin-bottom:10px" class="muted">${ar ? 'اضغط على البطاقة لقلبها ومعاينة الوجهين (أمامي / خلفي)' : 'Click the card to flip and preview both sides'}</div>
+    <div style="text-align:center;margin-bottom:10px" class="muted">${ar ? 'اضغط على البطاقة لقلبها ومعاينة الوجهين · القياس الموحّد (85.6 × 54 ملم)' : 'Click to flip · Standard CR80 (85.6 × 54 mm)'}</div>
     <div class="vai-card-scene" onclick="document.getElementById('vai-card-3d')?.classList.toggle('flipped')">
       <div id="vai-card-3d" class="vai-card-3d">${front}${back}</div>
     </div>
@@ -1433,29 +1556,17 @@ async function viewIdCard(id) {
       <button class="btn" onclick="document.getElementById('vai-card-3d')?.classList.toggle('flipped')">${ar ? 'قلب البطاقة (أمامي / خلفي)' : 'Flip Card'}</button>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn" onclick="navigator.clipboard?.writeText('${esc(d.qr_payload)}');toast('${ar ? 'تم نسخ رمز QR.' : 'QR code copied.'}','info')">Copy QR Code</button>
-        <button class="btn btn-primary" onclick="printIdCard()">${ar ? 'طباعة وجهين (أمامي + خلفي)' : 'Print Double-Sided'}</button>
+        <button class="btn btn-primary" onclick="printIdCard()">${ar ? 'طباعة / PDF (CR80)' : 'Print / PDF (CR80)'}</button>
       </div>
     </div>`;
   openModal(`${s.full_name} — ${lbl.title}`, cardHTML);
 }
 function printIdCard() {
   const p = window._lastCardPrint; if (!p) return;
-  const w = window.open('', '_blank', 'width=900,height=480');
-  w.document.write(`<!DOCTYPE html><html dir="${p.ar?'rtl':'ltr'}"><head><meta charset="UTF-8"><title>${esc(p.name)} — ${esc(p.title)}</title>
-    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;600;700;800&display=swap" rel="stylesheet"/>
-    <style>*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}
-    body{margin:16mm;font-family:"Tajawal","Segoe UI",sans-serif;background:#fff;display:flex;flex-direction:column;align-items:center;gap:10px}
-    .pair{display:flex;align-items:stretch;gap:0;border:1px dashed #94a3b8;padding:4mm;border-radius:10px}
-    .fold{width:0;border-inline-start:1.5px dashed #64748b;margin:0 4mm}
-    .vai-card-face{position:relative!important;transform:none!important;width:85.6mm;height:54mm;border-radius:4mm;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;
-      background:radial-gradient(circle at 88% 14%,rgba(56,189,248,0.18),transparent 44%),linear-gradient(135deg,#070d19 0%,#0f1c34 55%,#171636 100%);
-      color:#f8fafc;border:1px solid #38bdf8}
-    .vai-card-face::before{content:"";position:absolute;top:0;left:0;right:0;height:2.5px;background:linear-gradient(90deg,#38bdf8,#a78bfa,#34d399)}
-    .hint{font-size:11px;color:#475569}
-    @media print{body{margin:8mm}.hint{display:none}}</style></head>
-    <body><div class="pair">${p.front}<div class="fold"></div>${p.back}</div>
-    <div class="hint">${p.ar ? 'قص البطاقة، اطوِها من الخط المتقطع في المنتصف، ثم غلّفها حراريًا.' : 'Cut, fold along the center dashed line, and laminate.'}</div>
-    <script>window.onload=()=>setTimeout(()=>window.print(),350)<\/script></body></html>`);
+  const pair = buildPrintableCR80Pair(p.d, p.s, p.ar);
+  const html = buildCR80PrintDocument(p.title, [pair], p.ar, `VAI-${p.s.student_number}-CR80.html`);
+  const w = window.open('', '_blank', 'width=940,height=740');
+  w.document.write(html);
   w.document.close();
 }
 async function viewProfile(id) {
@@ -1553,25 +1664,13 @@ async function delSection(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل �
 async function printSectionCards(secId) {
   try {
     const d = await api(`/sections/${secId}/id-cards`);
-    if (!d.cards.length) { toast('No active students in this section.', 'warning'); return; }
+    if (!d.cards.length) { toast(state.lang === 'ar' ? 'لا يوجد طلبة نشطون في هذه الشعبة.' : 'No active students in this section.', 'warning'); return; }
     const ar = state.lang === 'ar';
-    const rowsHTML = d.cards.map(c => {
-      const { front, back } = buildLuxuryCardFaces({ ...d, qr_svg: c.qr_svg }, c.student, ar);
-      return `<div class="pair">${front}<div class="fold"></div>${back}</div>`;
-    }).join('');
-    const w = window.open('', '_blank', 'width=980,height=800');
-    w.document.write(`<!DOCTYPE html><html dir="${ar?'rtl':'ltr'}"><head><meta charset="UTF-8"><title>${esc(d.section)} — ${ar ? 'بطاقات حضور المحاضرات' : 'Lecture Attendance Cards'}</title>
-      <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;600;700;800&display=swap" rel="stylesheet"/>
-      <style>*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-      body{margin:8mm;font-family:"Tajawal","Segoe UI",sans-serif;background:#fff;display:flex;flex-direction:column;gap:6mm;align-items:center}
-      .pair{display:flex;align-items:stretch;page-break-inside:avoid;border:1px dashed #94a3b8;padding:3mm;border-radius:8px}
-      .fold{width:0;border-inline-start:1.5px dashed #64748b;margin:0 3mm}
-      .vai-card-face{position:relative!important;transform:none!important;width:85.6mm;height:54mm;border-radius:3.5mm;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;
-        background:radial-gradient(circle at 88% 14%,rgba(56,189,248,0.18),transparent 44%),linear-gradient(135deg,#070d19 0%,#0f1c34 55%,#171636 100%);
-        color:#f8fafc;border:1px solid #38bdf8}
-      .vai-card-face::before{content:"";position:absolute;top:0;left:0;right:0;height:2.5px;background:linear-gradient(90deg,#38bdf8,#a78bfa,#34d399)}
-      @page{size:A4;margin:8mm}</style></head>
-      <body>${rowsHTML}<script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>`);
+    const pairs = d.cards.map(c => buildPrintableCR80Pair({ ...d, qr_svg: c.qr_svg }, c.student, ar));
+    const title = `${d.department ? d.department + ' · ' : ''}${d.section} — ${ar ? 'بطاقات حضور المحاضرات' : 'Lecture Attendance Cards'}`;
+    const html = buildCR80PrintDocument(title, pairs, ar, `VAI-${d.section}-Cards-CR80.html`);
+    const w = window.open('', '_blank', 'width=980,height=820');
+    w.document.write(html);
     w.document.close();
   } catch (err) { toast(err.message, 'error'); }
 }
