@@ -1545,7 +1545,7 @@ async function loadLectures() {
   el.innerHTML = `<div class="page-header"><div><div class="page-title">Lectures</div><div class="page-sub">Schedule lectures and open biometric attendance sessions</div></div>
     ${can ? `<button class="btn btn-primary" onclick="editLecture()">Create Lecture</button>` : ''}</div>
     ${rows.length ? `<div class="glass table-card"><table><thead><tr><th>Date</th><th>Time</th><th>Subject</th><th>Section</th><th>Room</th><th>Attendance</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-      ${rows.map(l => `<tr><td>${esc(l.date)}</td><td>${esc(l.start_time.slice(0,5))}-${esc(l.end_time.slice(0,5))}</td><td><b>${esc(l.subject_code)}</b> · ${esc(l.subject)}</td><td>${esc(l.section)}</td><td>${esc(l.room)}</td><td>${l.attended}/${l.enrolled}</td><td><span class="badge b-${l.status}">${l.status}</span></td>
+      ${rows.map(l => `<tr><td>${esc(l.date)}</td><td>${esc(l.start_time.slice(0,5))}-${esc(l.end_time.slice(0,5))}</td><td><b>${esc(l.subject_code)}</b> · ${esc(l.subject)}</td><td><b>${esc(l.section)}</b>${l.department ? ` <span class="muted">(${esc(l.department)})</span>` : ''}</td><td>${esc(l.room)}</td><td>${l.attended}/${l.enrolled}</td><td><span class="badge b-${l.status}">${l.status}</span></td>
         <td style="display:flex;gap:6px;flex-wrap:wrap">
           ${canRec && l.status==='scheduled' ? `<button class="btn btn-emerald btn-sm" onclick="startLecture(${l.id})">Start</button>` : ''}
           ${canRec && l.status==='active' ? `<button class="btn btn-primary btn-sm" onclick="openScannerFor(${l.id})">Scanner</button><button class="btn btn-ghost btn-sm" onclick="closeLecture(${l.id})">Close</button>` : ''}
@@ -1557,16 +1557,30 @@ async function loadLectures() {
 }
 function editLecture() {
   const subs = window._subjectsCache || [], secs = window._sectionsCache || [];
+  const depts = [...new Set(secs.map(x => x.department).filter(Boolean))].sort();
   const today = new Date().toISOString().slice(0, 10);
+  const ar = state.lang === 'ar';
   openModal('Create Lecture', `<form id="lec-form">
     <div class="field"><label class="field-lbl">Subject *</label><select name="subject_id" required>${subs.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join('')}</select></div>
-    <div class="field"><label class="field-lbl">Section *</label><select name="section_id" required>${secs.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join('')}</select></div>
+    <div class="split-2">
+      <div class="field"><label class="field-lbl">Department</label><select id="lec-dept-sel"><option value="">${ar ? 'كل الأقسام' : 'All Departments'}</option>${depts.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select></div>
+      <div class="field"><label class="field-lbl">Section *</label><select id="lec-sec-sel" name="section_id" required></select></div>
+    </div>
     <div class="field"><label class="field-lbl">Date *</label><input name="date" type="date" required value="${today}"/></div>
     <div class="split-2"><div class="field"><label class="field-lbl">Start *</label><input name="start_time" type="time" required value="09:00"/></div>
       <div class="field"><label class="field-lbl">End *</label><input name="end_time" type="time" required value="10:30"/></div></div>
     <div class="field"><label class="field-lbl">Room</label><input name="room" placeholder="e.g. Hall B-204"/></div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Lecture</button></div>
   </form>`);
+  const deptSel = document.getElementById('lec-dept-sel');
+  const secSel = document.getElementById('lec-sec-sel');
+  function syncLecSections() {
+    const chosen = deptSel.value;
+    const list = chosen ? secs.filter(x => x.department === chosen) : secs;
+    secSel.innerHTML = list.map(s => `<option value="${s.id}">${esc(chosen ? s.name : s.label)}</option>`).join('') || `<option value="">${ar ? 'لا توجد شعب' : 'No sections'}</option>`;
+  }
+  deptSel.onchange = syncLecSections;
+  syncLecSections();
   document.getElementById('lec-form').onsubmit = async e => {
     e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
     try { await api('/lectures', { method: 'POST', body: fd }); closeModal(); toast('Lecture created.', 'success'); loadLectures(); }
