@@ -261,6 +261,43 @@
   .scanner-ring.state-idle .scan-laser { display: none; }
   @keyframes laser { 0% { top: 18%; } 100% { top: 82%; } }
 
+  /* Futuristic Animated Camera Viewport (replaces static camera icon in Camera QR mode) */
+  .cam-frame-wrap {
+    --sc: var(--cyan);
+    position: relative; width: 276px; height: 276px; max-width: 82vw; max-height: 82vw;
+    margin: 14px auto; border-radius: 26px; padding: 3.5px; cursor: pointer;
+    overflow: hidden; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 0 36px color-mix(in srgb, var(--sc) 32%, transparent);
+    transition: box-shadow 0.25s ease;
+  }
+  .cam-frame-wrap::before {
+    content: ""; position: absolute; inset: -45%;
+    background: conic-gradient(from 0deg, var(--sc), var(--violet), var(--emerald), transparent 45%, var(--sc));
+    animation: camOrbit 3.4s linear infinite; will-change: transform;
+  }
+  @keyframes camOrbit { to { transform: rotate(360deg); } }
+  .cam-frame-wrap.state-ready { --sc: var(--cyan); }
+  .cam-frame-wrap.state-scanning { --sc: var(--violet); }
+  .cam-frame-wrap.state-success { --sc: var(--emerald); }
+  .cam-frame-wrap.state-warning { --sc: var(--amber); }
+  .cam-frame-wrap.state-error { --sc: var(--danger); }
+  .cam-frame-wrap.state-idle { --sc: var(--muted); }
+  .cam-frame-inner {
+    position: relative; z-index: 1; width: 100%; height: 100%; border-radius: 23px;
+    background: radial-gradient(circle, rgba(15,23,42,0.92), rgba(7,10,16,0.98));
+    overflow: hidden; display: flex; align-items: center; justify-content: center;
+  }
+  .cam-frame-inner video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
+  .cam-frame-inner.live video { display: block; }
+  .cam-frame-inner.live .cam-placeholder { display: none; }
+  .cam-placeholder { display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--sc); text-align: center; padding: 16px; }
+  .cam-corner { position: absolute; width: 26px; height: 26px; border: 3px solid var(--sc); pointer-events: none; z-index: 2; border-radius: 6px; transition: border-color 0.25s; }
+  .cam-corner.tl { top: 14px; left: 14px; border-right: none; border-bottom: none; }
+  .cam-corner.tr { top: 14px; right: 14px; border-left: none; border-bottom: none; }
+  .cam-corner.bl { bottom: 14px; left: 14px; border-right: none; border-top: none; }
+  .cam-corner.br { bottom: 14px; right: 14px; border-left: none; border-top: none; }
+  .cam-frame-inner .scan-laser { z-index: 2; left: 10%; right: 10%; }
+
   /* Modal */
   .modal-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(4, 8, 16, 0.58); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; padding: 20px; }
   .modal-backdrop.open { display: flex; animation: fadeIn 0.2s ease; }
@@ -1703,13 +1740,29 @@ async function renderScanner() {
           </div>
           <button type="button" class="btn btn-ghost btn-sm" id="sound-btn" onclick="state.soundMuted=!state.soundMuted;this.textContent=state.soundMuted?(state.lang==='ar'?'صوت: صامت':'Sound: Off'):(state.lang==='ar'?'صوت: مفعل':'Sound: On')">${state.soundMuted ? 'Sound: Off' : 'Sound: On'}</button>
         </div>
+        ${mode === 'camera' ? `
+        <div class="cam-frame-wrap ${isLive ? 'state-ready' : 'state-idle'}" id="scanner-ring" onclick="if(!_camStream)toggleQrCamera()">
+          <div class="cam-frame-inner" id="cam-box">
+            <video id="qr-video" autoplay playsinline muted></video>
+            <canvas id="qr-canvas" style="display:none"></canvas>
+            <div class="cam-placeholder">
+              ${icon('camera', 44)}
+              <div style="font-size:13px;font-weight:700;color:var(--text)">${ar ? 'اضغط لتشغيل الكاميرا' : 'Tap to Start Camera'}</div>
+              <div class="muted" style="font-size:11px">${ar ? 'وجّه بطاقة QR للطالب أمام العدسة' : 'Point student QR card at lens'}</div>
+            </div>
+            <div class="cam-corner tl"></div><div class="cam-corner tr"></div>
+            <div class="cam-corner bl"></div><div class="cam-corner br"></div>
+            <div class="scan-laser"></div>
+            <div id="cam-status" style="display:none;position:absolute;bottom:10px;left:50%;transform:translateX(-50%);z-index:3;background:rgba(15,23,42,0.82);color:#38bdf8;font-size:11px;font-weight:700;padding:3px 12px;border-radius:99px;white-space:nowrap;pointer-events:none"></div>
+          </div>
+        </div>` : `
         <div class="scanner-ring-wrap">
           <div class="radar-wave"></div><div class="radar-wave w2"></div><div class="radar-wave w3"></div>
           <div class="scanner-ring ${isLive ? 'state-ready' : 'state-idle'}" id="scanner-ring">
             <div id="scanner-center-icon" style="color:var(--sc);opacity:0.92">${icon(curMeta.icon, 80)}</div>
             <div class="scan-laser"></div>
           </div>
-        </div>
+        </div>`}
         <div style="text-align:center">
           <div id="sc-head" style="font-size:20px;font-weight:700;color:${isLive?'var(--cyan)':'var(--muted)'}">${isLive ? curMeta.ready : (ar ? 'الجلسة لم تبدأ بعد' : 'Session Not Started')}</div>
           <div id="sc-sub" class="muted" style="margin-top:4px">${isLive ? esc(snap.lecture.subject_code + ' · ' + snap.lecture.section) : (ar ? 'ابدأ جلسة المحاضرة لتفعيل المسح' : 'Start a lecture session to activate scanning')}</div>
@@ -1717,17 +1770,9 @@ async function renderScanner() {
         <div id="sc-result" class="glass" style="width:100%;padding:12px 16px;margin-top:14px;font-size:13px">${ar ? 'بانتظار المسح...' : 'Waiting for scan...'}</div>
 
         ${mode === 'camera' ? `
-        <div class="glass" style="width:100%;padding:10px 12px;margin-top:12px;display:flex;flex-direction:column;gap:8px">
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <select id="cam-sel" onchange="if(_camStream){stopQrCamera();toggleQrCamera();}" style="flex:1;min-width:180px"><option value="">Default Camera (Laptop / USB)</option></select>
-            <button type="button" class="btn btn-primary btn-sm" id="cam-toggle-btn" onclick="toggleQrCamera()">Start Camera QR</button>
-          </div>
-          <div id="cam-box" style="display:none;position:relative;border-radius:12px;overflow:hidden;border:1px solid rgba(56,189,248,0.45);background:#000;max-height:240px">
-            <video id="qr-video" autoplay playsinline muted style="width:100%;max-height:240px;object-fit:cover;display:block"></video>
-            <canvas id="qr-canvas" style="display:none"></canvas>
-            <div style="position:absolute;inset:14% 24%;border:2px solid var(--cyan);border-radius:12px;box-shadow:0 0 0 999px rgba(0,0,0,0.32);pointer-events:none"></div>
-            <div id="cam-status" style="position:absolute;bottom:8px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.82);color:#38bdf8;font-size:11px;font-weight:600;padding:3px 12px;border-radius:99px;pointer-events:none">Scanning for QR...</div>
-          </div>
+        <div class="glass" style="width:100%;padding:10px 12px;margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <select id="cam-sel" onchange="if(_camStream){stopQrCamera();toggleQrCamera();}" style="flex:1;min-width:180px"><option value="">Default Camera (Laptop / USB)</option></select>
+          <button type="button" class="btn btn-primary btn-sm" id="cam-toggle-btn" onclick="toggleQrCamera()">Start Camera QR</button>
           <input id="qr-scan-in" type="hidden"/>
         </div>` : ''}
 
@@ -1779,8 +1824,9 @@ async function populateCameraList() {
 function stopQrCamera() {
   if (_camLoopId) { cancelAnimationFrame(_camLoopId); _camLoopId = null; }
   if (_camStream) { _camStream.getTracks().forEach(t => t.stop()); _camStream = null; }
-  const box = document.getElementById('cam-box'), btn = document.getElementById('cam-toggle-btn');
-  if (box) box.style.display = 'none';
+  const box = document.getElementById('cam-box'), btn = document.getElementById('cam-toggle-btn'), st = document.getElementById('cam-status');
+  if (box) box.classList.remove('live');
+  if (st) st.style.display = 'none';
   if (btn) btn.textContent = state.lang === 'ar' ? 'فتح كاميرا QR' : 'Start Camera QR';
 }
 async function toggleQrCamera() {
@@ -1788,17 +1834,21 @@ async function toggleQrCamera() {
   if (!navigator.mediaDevices?.getUserMedia) { toast('Camera API is not available in this browser.', 'error'); return; }
   const sel = document.getElementById('cam-sel'), video = document.getElementById('qr-video'), canvas = document.getElementById('qr-canvas'), box = document.getElementById('cam-box'), btn = document.getElementById('cam-toggle-btn'), st = document.getElementById('cam-status');
   try {
-    await ensureJsQR();
     const devId = sel?.value;
     const constraints = devId
       ? { video: { deviceId: { exact: devId }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }
-      : { video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
-    _camStream = await navigator.mediaDevices.getUserMedia(constraints);
+      : { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
+    try {
+      _camStream = await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (_) {
+      _camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    }
     video.srcObject = _camStream;
     await video.play();
-    box.style.display = 'block';
-    btn.textContent = state.lang === 'ar' ? 'إيقاف الكاميرا' : 'Stop Camera';
-    if (st) st.textContent = state.lang === 'ar' ? 'وجّه رمز QR أمام الكاميرا...' : 'Hold QR code in front of camera...';
+    if (box) box.classList.add('live');
+    if (btn) btn.textContent = state.lang === 'ar' ? 'إيقاف الكاميرا' : 'Stop Camera';
+    if (st) { st.style.display = 'block'; st.textContent = state.lang === 'ar' ? 'وجّه بطاقة QR أمام الكاميرا...' : 'Hold QR card in front of camera...'; }
+    await ensureJsQR();
     await populateCameraList();
 
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -1843,7 +1893,7 @@ async function triggerQrScan() {
   if (!code) return;
   inp.value = '';
   const ring = document.getElementById('scanner-ring'), head = document.getElementById('sc-head'), sub = document.getElementById('sc-sub');
-  ring.className = 'scanner-ring state-scanning';
+  setRingState(ring, 'state-scanning');
   head.textContent = 'Scanning QR Code...'; head.style.color = 'var(--violet)';
   sub.textContent = 'Verifying Student ID Card';
   await new Promise(r => setTimeout(r, 260));
@@ -1852,6 +1902,12 @@ async function triggerQrScan() {
     await showScanOutcome(res);
   } catch (err) { toast(err.message, 'error'); }
   inp?.focus();
+}
+
+function setRingState(el, st) {
+  if (!el) return;
+  const base = el.classList.contains('cam-frame-wrap') ? 'cam-frame-wrap' : 'scanner-ring';
+  el.className = `${base} ${st}`;
 }
 
 function playScanTone(kind) {
@@ -1907,7 +1963,7 @@ async function showScanOutcome(res) {
   const loc = localizeScanResult(res);
   if (res.ok) {
     playScanTone('success');
-    ring.className = 'scanner-ring state-success'; head.textContent = ar ? 'تم التحقق بنجاح' : 'SUCCESS'; head.style.color = 'var(--emerald)';
+    setRingState(ring, 'state-success'); head.textContent = ar ? 'تم التحقق بنجاح' : 'SUCCESS'; head.style.color = 'var(--emerald)';
     sub.textContent = `${res.student.full_name} · ${loc.status}`;
     box.innerHTML = `<b style="color:var(--emerald)">${ar ? 'تم تسجيل الحضور' : 'VERIFIED'}</b> | <b>${esc(res.student.full_name)}</b> (${esc(res.student.student_number)}) · ${esc(res.lecture.subject_code)} · ${esc(res.student.section)} · <b>${esc(loc.status.toUpperCase())}</b>`;
     toast((ar ? 'تم تسجيل حضور: ' : 'Attendance recorded: ') + res.student.full_name, 'success');
@@ -1921,18 +1977,19 @@ async function showScanOutcome(res) {
     }
   } else if (['duplicate','not_assigned','inactive'].includes(res.outcome)) {
     playScanTone('warning');
-    ring.className = 'scanner-ring state-warning'; head.textContent = loc.title; head.style.color = 'var(--amber)';
+    setRingState(ring, 'state-warning'); head.textContent = loc.title; head.style.color = 'var(--amber)';
     sub.textContent = loc.message; box.innerHTML = `<b style="color:var(--amber)">${esc(loc.title)}</b> — ${esc(loc.message)}`;
     toast(loc.title, 'warning');
   } else {
     playScanTone('error');
-    ring.className = 'scanner-ring state-error'; head.textContent = loc.title; head.style.color = 'var(--danger)';
+    setRingState(ring, 'state-error'); head.textContent = loc.title; head.style.color = 'var(--danger)';
     sub.textContent = loc.message; box.innerHTML = `<b style="color:var(--danger)">${esc(loc.title)}</b> — ${esc(loc.message)}`;
     toast(loc.title, 'error');
   }
   setTimeout(() => {
-    if (document.getElementById('scanner-ring')) {
-      document.getElementById('scanner-ring').className = 'scanner-ring state-ready';
+    const rEl = document.getElementById('scanner-ring');
+    if (rEl) {
+      setRingState(rEl, 'state-ready');
       const readyTxt = state.scanMode === 'camera' ? (ar ? 'جاهز لمسح QR بالكاميرا' : 'Ready for Camera QR')
         : state.scanMode === 'reader' ? (ar ? 'جاهز لقارئ QR' : 'Ready for QR Reader')
         : (ar ? 'جاهز لمسح البصمة' : 'Ready for Fingerprint');
@@ -1947,7 +2004,7 @@ async function triggerScan(forcedFp = null) {
   const fp = forcedFp ?? document.getElementById('mock-fp')?.value;
   if (!fp) { toast('Selected student has no enrolled Fingerprint ID.', 'warning'); return; }
   const ring = document.getElementById('scanner-ring'), head = document.getElementById('sc-head'), sub = document.getElementById('sc-sub');
-  ring.className = 'scanner-ring state-scanning';
+  setRingState(ring, 'state-scanning');
   head.textContent = 'Scanning Fingerprint...'; head.style.color = 'var(--violet)';
   sub.textContent = 'Verifying biometric template';
   await new Promise(r => setTimeout(r, 420));
