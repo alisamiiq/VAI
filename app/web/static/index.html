@@ -4,6 +4,9 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>VAI — Verified Attendance Intelligence</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet" />
 <style>
   :root {
     --bg-base: #070a10;
@@ -48,7 +51,9 @@
     --grid: rgba(15, 23, 42, 0.045);
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { height: 100%; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--text); background: var(--bg-base); overflow: hidden; }
+  html, body { height: 100%; font-family: "Tajawal", "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--text); background: var(--bg-base); overflow: hidden; -webkit-font-smoothing: antialiased; }
+  button, input, select, textarea { font-family: "Tajawal", "Segoe UI", system-ui, -apple-system, sans-serif; }
+  [dir="rtl"] .page-title, [dir="rtl"] .brand-sub { letter-spacing: 0; }
 
   /* Lightweight GPU-Free Aurora Background (pure radial gradients, zero filter:blur cost) */
   .aurora {
