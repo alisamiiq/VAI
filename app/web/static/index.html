@@ -332,6 +332,26 @@
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
   @keyframes modalPop { from { opacity: 0; transform: scale(0.94) translateY(12px); } to { opacity: 1; transform: none; } }
 
+  .credits-pulse {
+    position: relative; overflow: hidden;
+    border-color: rgba(56, 189, 248, 0.28);
+    animation: teamPulse 3.6s ease-in-out infinite;
+  }
+  .credits-pulse::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(110deg, transparent 30%, rgba(56, 189, 248, 0.07) 50%, transparent 70%);
+    transform: translateX(-100%);
+    animation: teamSweep 5.2s ease-in-out infinite;
+  }
+  @keyframes teamPulse {
+    0%, 100% { border-color: rgba(56, 189, 248, 0.20); box-shadow: var(--shadow), 0 0 0 rgba(56, 189, 248, 0); }
+    50% { border-color: rgba(56, 189, 248, 0.48); box-shadow: var(--shadow), 0 0 22px rgba(56, 189, 248, 0.14); }
+  }
+  @keyframes teamSweep {
+    0%, 55% { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+  }
+
   /* Toast */
   #toast-host { position: fixed; right: 24px; bottom: 24px; z-index: 90; display: flex; flex-direction: column; gap: 8px; }
   .toast { padding: 11px 18px; border-radius: 12px; background: var(--glass-strong); backdrop-filter: blur(18px); border: 1px solid var(--cyan);
@@ -406,7 +426,7 @@
   <div id="splash">
     <div class="splash-logo" id="splash-logo-slot"></div>
     <div class="splash-sub">Verified Attendance Intelligence</div>
-    <div style="font-size:12px;color:var(--muted);margin-top:6px;letter-spacing:0.5px">برمجة : علي سامي مهنا الحسيني</div>
+    <div style="font-size:12px;color:var(--muted);margin-top:6px;letter-spacing:0.3px">تطوير وهندسة النظام · علي سامي مهنا الحسيني</div>
   </div>
 
   <!-- Auth Screen (First-Run Create Admin / Unified VAI Login) -->
@@ -414,7 +434,7 @@
     <button class="btn btn-sm" id="auth-lang-btn" onclick="toggleLang()" style="position:fixed;top:20px;right:24px;z-index:30">English</button>
     <div style="display:flex;flex-direction:column;align-items:center;gap:14px;width:100%;max-width:430px">
       <div class="glass auth-card" id="auth-card"></div>
-      <div style="font-size:12px;color:var(--muted);text-align:center">برمجة : علي سامي مهنا الحسيني</div>
+      <div style="font-size:12px;color:var(--muted);text-align:center">تطوير وهندسة النظام · علي سامي مهنا الحسيني</div>
     </div>
   </div>
 
@@ -451,7 +471,7 @@
           <div class="u-role" id="u-role">—</div>
           <button class="btn btn-ghost btn-sm" id="logout-btn" style="margin-top:8px;width:100%;justify-content:flex-start">Sign Out</button>
         </div>
-        <div style="font-size:11px;color:var(--muted);text-align:center;padding-top:2px">برمجة : علي سامي مهنا الحسيني</div>
+        <div style="font-size:11px;color:var(--muted);text-align:center;padding-top:2px">تطوير وهندسة النظام · علي سامي مهنا الحسيني</div>
       </div>
     </aside>
 
@@ -2894,7 +2914,30 @@ async function loadSettings() {
         <a class="btn" href="/api/backup/json" download>Export JSON</a>
         <label class="btn" style="cursor:pointer">Import JSON<input type="file" accept=".json" style="display:none" onchange="importJsonFile(this)"/></label>
       </div>
-    </div>` : ''}`;
+    </div>` : ''}
+    <div class="glass credits-pulse" style="padding:20px;max-width:680px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        <div class="section-title">${ar ? 'فريق التطوير والهندسة' : 'Development & Engineering Team'}</div>
+        <span class="badge b-scheduled">${ar ? 'VAI System' : 'VAI System'}</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <div style="padding:10px 14px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.2)">
+          <div class="muted" style="font-size:11px">${ar ? 'مطور ومصمم النظام' : 'System Developer & Architect'}</div>
+          <div style="font-size:15px;font-weight:800;color:var(--cyan);margin-top:2px">علي سامي مهنا الحسيني</div>
+        </div>
+        <div style="padding:10px 14px;border-radius:10px;background:rgba(148,163,184,0.06);border:1px solid var(--border)">
+          <div class="muted" style="font-size:11px">${ar ? 'المساهمون في بناء هذا النظام' : 'Contributors'}</div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;font-size:13.5px;font-weight:700">
+            <span>محمد وسام خميس</span>
+            <span class="muted">·</span>
+            <span>زيد عباس محمد</span>
+          </div>
+        </div>
+        <div class="muted" style="font-size:12.5px;padding-top:2px;font-weight:600">
+          طلبة قسم هندسة تقنيات البرمجيات والذكاء الاصطناعي — الشعبة الخامسة
+        </div>
+      </div>
+    </div>`;
   window.runManualSync = async () => {
     const btn = document.getElementById('sync-now-btn');
     const urlVal = document.getElementById('sync-url-in')?.value?.trim() || '';

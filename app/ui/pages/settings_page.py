@@ -173,6 +173,21 @@ class SettingsPage(BasePage):
         row.addStretch()
         bl.addLayout(row)
         lay.addWidget(self.bak_card)
+
+        # Development & Engineering Team card
+        team_card = GlassCard(palette=self.pal, radius=16)
+        tl = QVBoxLayout(team_card)
+        tl.setContentsMargins(20, 18, 20, 18)
+        tl.setSpacing(6)
+        tt = QLabel("فريق التطوير والهندسة")
+        tt.setProperty("role", "section")
+        t1 = QLabel("مطور ومصمم النظام: علي سامي مهنا الحسيني")
+        t2 = QLabel("المساهمون في العمل: محمد وسام خميس · زيد عباس محمد")
+        t3 = QLabel("طلبة قسم هندسة تقنيات البرمجيات والذكاء الاصطناعي — الشعبة الخامسة")
+        t3.setProperty("role", "muted")
+        for w in (tt, t1, t2, t3):
+            tl.addWidget(w)
+        lay.addWidget(team_card)
         lay.addStretch()
 
     def refresh(self) -> None:

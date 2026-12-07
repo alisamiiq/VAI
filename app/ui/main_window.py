@@ -189,7 +189,7 @@ class MainWindow(QMainWindow):
         ul.addWidget(self.logout_btn)
         s_lay.addWidget(self.user_card)
 
-        credit = QLabel("برمجة : علي سامي مهنا الحسيني")
+        credit = QLabel("تطوير وهندسة النظام · علي سامي مهنا الحسيني")
         credit.setProperty("role", "muted")
         credit.setAlignment(Qt.AlignmentFlag.AlignCenter)
         credit.setStyleSheet("font-size: 11px; padding-top: 4px;")

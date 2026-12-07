@@ -39,7 +39,7 @@ class SplashScreen(QWidget):
         lay.addWidget(self.subtitle)
         lay.addSpacing(12)
         lay.addWidget(self.status)
-        credit = QLabel("برمجة : علي سامي مهنا الحسيني")
+        credit = QLabel("تطوير وهندسة النظام · علي سامي مهنا الحسيني")
         credit.setStyleSheet(f"color: {palette.text_muted}; font-size: 11px; margin-top: 8px;")
         credit.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(credit)
