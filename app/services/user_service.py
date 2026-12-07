@@ -37,11 +37,14 @@ class UserService(BaseService):
             if not (allow_self_edit and actor_id == primary_id):
                 raise PermissionDeniedError("primary_administrator_protected")
 
-    def list_users(self, search: str = "", role_id: int | None = None, status: str | None = None) -> list[dict]:
+    def list_users(self, search: str = "", role_id: int | None = None, status: str | None = None,
+                   *, include_students: bool = False) -> list[dict]:
         self.authorize(P.MANAGE_USERS)
         with self.db.session() as s:
             primary_id = self._primary_admin_id(s)
-            q = select(User).order_by(User.id.asc())
+            q = select(User).join(Role).order_by(User.id.asc())
+            if not include_students:
+                q = q.where(Role.name != "Student")
             if search := clean(search):
                 like = f"%{search}%"
                 q = q.where(or_(User.name.ilike(like), User.username.ilike(like)))

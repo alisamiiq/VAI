@@ -537,8 +537,9 @@ class TestVAICore(unittest.TestCase):
         st_id = self.svc.students.save_student(None, {
             "student_number": "2026888", "full_name": "Mariam Saad", "section_id": sec_id,
         })
-        users = [u["username"] for u in self.svc.users.list_users()]
-        self.assertIn("2026888", users)
+        # Staff Accounts list stays clean (no Student accounts), while Student account exists in DB
+        self.assertNotIn("2026888", [u["username"] for u in self.svc.users.list_users()])
+        self.assertIn("2026888", [u["username"] for u in self.svc.users.list_users(include_students=True)])
 
         card = self.svc.students.id_card(st_id)
         qr_payload = card["qr_payload"]

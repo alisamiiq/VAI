@@ -337,6 +337,8 @@ class DashboardService(BaseService):
 
             accounts_out: list[dict] = []
             for u in users:
+                if u.role and u.role.name == "Student":
+                    continue
                 u_subs = subj_by_user.get(u.id, [])
                 u_lecs = sum(lec_by_sub_id.get(sub.id, 0) for sub in u_subs)
                 accounts_out.append({

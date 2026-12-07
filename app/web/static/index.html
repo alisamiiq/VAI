@@ -2667,7 +2667,7 @@ async function loadAccounts() {
     host.innerHTML = `
       <div class="glass toolbar" style="margin-bottom:12px">
         <input id="u-q" placeholder="Search by name or username..." oninput="filterUsers()"/>
-        <select id="u-role" onchange="filterUsers()"><option value="">All Roles</option>${rdata.roles.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
+        <select id="u-role" onchange="filterUsers()"><option value="">All Roles</option>${rdata.roles.filter(r=>r.name!=='Student').map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
         <select id="u-st" onchange="filterUsers()"><option value="">All Statuses</option><option value="active">Active</option><option value="disabled">Disabled</option></select>
         <button class="btn btn-primary" onclick="editAccountModal()">Add Account</button>
       </div>
