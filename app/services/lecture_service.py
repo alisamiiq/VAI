@@ -72,11 +72,22 @@ class LectureService(BaseService):
         p = self.authorize_any(P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES)
         subject_id = v.to_int(data.get("subject_id"), "Subject", "subject_id")
         section_id = v.to_int(data.get("section_id"), "Section", "section_id")
-        day = v.to_date(data.get("date"))
-        start = v.to_time(data.get("start_time"), "start_time")
-        end = v.to_time(data.get("end_time"), "end_time")
-        if end <= start:
-            raise ValidationError("End time must be after start time.", field="end_time")
+        instant = bool(data.get("instant") or data.get("ignore_time"))
+        if instant:
+            now_dt = datetime.now().replace(second=0, microsecond=0)
+            day = v.to_date(data.get("date")) if data.get("date") else now_dt.date()
+            start = now_dt.time()
+            end_dt = now_dt + timedelta(minutes=90)
+            end = time(23, 59) if end_dt.date() > now_dt.date() else end_dt.time()
+            if end <= start:
+                start = time(0, 0)
+                end = time(23, 59)
+        else:
+            day = v.to_date(data.get("date"))
+            start = v.to_time(data.get("start_time"), "start_time")
+            end = v.to_time(data.get("end_time"), "end_time")
+            if end <= start:
+                raise ValidationError("End time must be after start time.", field="end_time")
         instructor_user_id = v.to_int(data.get("instructor_user_id"), "Instructor", "instructor_user_id",
                                       optional=True)
         with self.db.session() as s:

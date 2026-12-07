@@ -2011,23 +2011,43 @@ function editLecture() {
       <div class="field"><label class="field-lbl">Department</label><select id="lec-dept-sel"><option value="">${ar ? 'كل الأقسام' : 'All Departments'}</option>${depts.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select></div>
       <div class="field"><label class="field-lbl">Section *</label><select id="lec-sec-sel" name="section_id" required></select></div>
     </div>
-    <div class="field"><label class="field-lbl">Date *</label><input name="date" type="date" required value="${today}"/></div>
-    <div class="split-2"><div class="field"><label class="field-lbl">Start *</label><input name="start_time" type="time" required value="09:00"/></div>
-      <div class="field"><label class="field-lbl">End *</label><input name="end_time" type="time" required value="10:30"/></div></div>
+    <div class="field"><label class="field-lbl">${ar ? 'الوقت' : 'Schedule Time'}</label>
+      <select id="lec-time-mode" name="time_mode">
+        <option value="instant" selected>${ar ? 'فوري (منذ الآن) / تجاهل تحديد الساعة' : 'Immediate (From Now) / Ignore Time'}</option>
+        <option value="custom">${ar ? 'تحديد التاريخ والساعة يدويًا' : 'Custom Date & Time'}</option>
+      </select>
+    </div>
+    <div id="lec-custom-time" style="display:none">
+      <div class="field"><label class="field-lbl">Date *</label><input id="lec-date-in" name="date" type="date" value="${today}"/></div>
+      <div class="split-2"><div class="field"><label class="field-lbl">Start *</label><input id="lec-start-in" name="start_time" type="time" value="09:00"/></div>
+        <div class="field"><label class="field-lbl">End *</label><input id="lec-end-in" name="end_time" type="time" value="10:30"/></div></div>
+    </div>
     <div class="field"><label class="field-lbl">Room</label><input name="room" placeholder="e.g. Hall B-204"/></div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Lecture</button></div>
   </form>`);
   const deptSel = document.getElementById('lec-dept-sel');
   const secSel = document.getElementById('lec-sec-sel');
+  const modeSel = document.getElementById('lec-time-mode');
+  const customBox = document.getElementById('lec-custom-time');
+  modeSel.onchange = () => {
+    const isCustom = modeSel.value === 'custom';
+    customBox.style.display = isCustom ? 'block' : 'none';
+    ['lec-date-in', 'lec-start-in', 'lec-end-in'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.required = isCustom;
+    });
+  };
   function syncLecSections() {
     const chosen = deptSel.value;
     const list = chosen ? secs.filter(x => x.department === chosen) : secs;
-    secSel.innerHTML = list.map(s => `<option value="${s.id}">${esc(chosen ? s.name : s.label)}</option>`).join('') || `<option value="">${ar ? 'لا توجد شعب' : 'No sections'}</option>`;
+    secSel.innerHTML = list.map(s => `<option value="${s.id}">${esc((chosen ? s.name : s.label) + (s.stage ? ' · ' + s.stage : ''))}</option>`).join('') || `<option value="">${ar ? 'لا توجد شعب' : 'No sections'}</option>`;
   }
   deptSel.onchange = syncLecSections;
   syncLecSections();
   document.getElementById('lec-form').onsubmit = async e => {
-    e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    fd.instant = fd.time_mode === 'instant';
     try { await api('/lectures', { method: 'POST', body: fd }); closeModal(); toast('Lecture created.', 'success'); loadLectures(); }
     catch (err) { modalError(err.message); }
   };
