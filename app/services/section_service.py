@@ -88,17 +88,19 @@ class SectionService(BaseService):
             counts = dict(s.execute(select(Student.section_id, func.count(Student.id))
                                     .group_by(Student.section_id)).all())
             return [{
-                "id": sec.id, "name": sec.name, "label": section_label(sec),
+                "id": sec.id, "name": sec.name, "stage": sec.stage or "", "label": section_label(sec),
                 "department_id": sec.department_id, "department": sec.department.name,
                 "students": counts.get(sec.id, 0),
                 "subject_ids": [x.id for x in sec.subjects],
                 "subjects": ", ".join(sorted(x.code for x in sec.subjects)) or "—",
             } for sec in s.scalars(q).unique()]
 
-    def save_section(self, section_id: int | None, name: str, department: str, subject_ids: list[int]) -> int:
+    def save_section(self, section_id: int | None, name: str, department: str, subject_ids: list[int],
+                     stage: str = "") -> int:
         p = self.authorize(P.MANAGE_SECTIONS)
         name = v.required(name, "Section name", "name", 64)
         dept_name = v.required(department, "Department", "department", 120)
+        stage_val = clean(stage)[:32]
         with self.db.session() as s:
             dept = self.resolve_department(s, dept_name)
             dup = select(Section.id).where(Section.department_id == dept.id, func.lower(Section.name) == name.lower())
@@ -115,7 +117,7 @@ class SectionService(BaseService):
             else:
                 sec = Section()
                 s.add(sec)
-            sec.name, sec.department_id = name, dept.id
+            sec.name, sec.department_id, sec.stage = name, dept.id, stage_val
             if p.is_instructor_scoped:
                 allowed_subs = scope.subject_ids(s, p) or set()
                 safe_sub_ids = [sid for sid in (subject_ids or []) if sid in allowed_subs]
@@ -123,10 +125,13 @@ class SectionService(BaseService):
                 safe_sub_ids = subject_ids or []
             sec.subjects = list(s.scalars(select(Subject).where(Subject.id.in_(safe_sub_ids))))
             s.flush()
-            # Students follow their section's department.
-            s.execute(update(Student).where(Student.section_id == sec.id).values(department_id=dept.id))
+            # Students follow their section's department (and stage when set).
+            vals: dict = {"department_id": dept.id}
+            if stage_val:
+                vals["stage"] = stage_val
+            s.execute(update(Student).where(Student.section_id == sec.id).values(**vals))
             self.audit(s, "section.edited" if section_id else "section.created", principal=p,
-                       entity_type="section", entity_id=sec.id, details={"name": name, "department": dept.name})
+                       entity_type="section", entity_id=sec.id, details={"name": name, "department": dept.name, "stage": stage_val})
             return sec.id
 
     def assign_students(self, section_id: int, student_ids: list[int]) -> int:
@@ -141,9 +146,35 @@ class SectionService(BaseService):
             pred = scope.student_filter(s, p)
             if pred is not None:
                 q = q.where(pred)
-            result = s.execute(q.values(section_id=sec.id, department_id=sec.department_id))
+            vals: dict = {"section_id": sec.id, "department_id": sec.department_id}
+            if sec.stage:
+                vals["stage"] = sec.stage
+            result = s.execute(q.values(**vals))
             self.audit(s, "section.students_assigned", principal=p, entity_type="section", entity_id=sec.id,
                        details={"count": result.rowcount})
+            return result.rowcount
+
+    def transfer_students(self, to_section_id: int, *, from_section_id: int | None = None,
+                          student_ids: list[int] | None = None) -> int:
+        """Transfer selected students (or an entire section) to another section with all data preserved."""
+        p = self.authorize_any(P.MANAGE_SECTIONS, P.MANAGE_STUDENTS)
+        with self.db.session() as s:
+            target = s.get(Section, to_section_id)
+            if target is None:
+                raise NotFoundError("Target section not found.")
+            q = update(Student)
+            if student_ids:
+                q = q.where(Student.id.in_(student_ids))
+            elif from_section_id:
+                q = q.where(Student.section_id == from_section_id)
+            else:
+                return 0
+            vals: dict = {"section_id": target.id, "department_id": target.department_id}
+            if target.stage:
+                vals["stage"] = target.stage
+            result = s.execute(q.values(**vals))
+            self.audit(s, "students.transferred", principal=p, entity_type="section", entity_id=target.id,
+                       details={"from_section": from_section_id, "to_section": target.id, "count": result.rowcount})
             return result.rowcount
 
     def delete_section(self, section_id: int) -> None:

@@ -302,6 +302,11 @@ def make_handler(services: ServiceContainer):
                     self._send_json({"ok": True})
                     return
 
+            # ---- Instructors (for Quick Start Lecture & Subjects) ----
+            if res == "instructors" and method == "GET":
+                self._send_json(services.users.list_instructors())
+                return
+
             # ---- Dashboard ----
             if res == "dashboard" and method == "GET":
                 self._send_json(services.dashboard.overview())
@@ -409,15 +414,24 @@ def make_handler(services: ServiceContainer):
                 if method == "POST" and len(parts) == 2:
                     b = self._read_json()
                     sid = services.sections.save_section(None, b.get("name", ""), b.get("department", ""),
-                                                         b.get("subject_ids", []))
+                                                         b.get("subject_ids", []), b.get("stage", ""))
                     self._send_json({"id": sid}, status=201)
+                    return
+                if method == "POST" and len(parts) == 3 and parts[2] == "transfer":
+                    b = self._read_json()
+                    n = services.sections.transfer_students(
+                        int(b["to_section_id"]),
+                        from_section_id=_parse_int(str(b.get("from_section_id") or "")),
+                        student_ids=[int(x) for x in b.get("student_ids", [])] if b.get("student_ids") else None,
+                    )
+                    self._send_json({"ok": True, "count": n})
                     return
                 if len(parts) >= 3:
                     sid = _parse_int(parts[2])
                     if method == "PUT" and len(parts) == 3:
                         b = self._read_json()
                         services.sections.save_section(sid, b.get("name", ""), b.get("department", ""),
-                                                       b.get("subject_ids", []))
+                                                       b.get("subject_ids", []), b.get("stage", ""))
                         self._send_json({"ok": True})
                         return
                     if method == "DELETE" and len(parts) == 3:
@@ -471,6 +485,10 @@ def make_handler(services: ServiceContainer):
                 if method == "POST" and len(parts) == 2:
                     lid = services.lectures.save_lecture(None, self._read_json())
                     self._send_json({"id": lid}, status=201)
+                    return
+                if method == "POST" and len(parts) == 3 and parts[2] == "quick-start":
+                    lec = services.lectures.quick_start(self._read_json())
+                    self._send_json(lec, status=201)
                     return
                 if len(parts) >= 3:
                     lid = _parse_int(parts[2])

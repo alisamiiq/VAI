@@ -55,7 +55,8 @@ class UserService(BaseService):
 
     def list_instructors(self) -> list[dict]:
         """Accounts that can teach (used to assign subjects/lectures)."""
-        self.authorize_any(P.MANAGE_SUBJECTS, P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES, P.MANAGE_USERS)
+        self.authorize_any(P.MANAGE_SUBJECTS, P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES,
+                           P.RECORD_ATTENDANCE, P.MANAGE_USERS)
         with self.db.session() as s:
             q = (select(User).join(Role).join(role_permissions).join(Permission)
                  .where(User.is_active.is_(True), Permission.code == P.VIEW_ASSIGNED_SUBJECTS)

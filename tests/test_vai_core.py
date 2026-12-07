@@ -557,6 +557,41 @@ class TestVAICore(unittest.TestCase):
         prof = self.svc.students.profile(None)
         self.assertEqual(prof["student"]["full_name"], "Mariam Saad")
 
+    def test_stage_student_transfer_and_quick_start_lecture(self) -> None:
+        self._setup_admin()
+        self.svc.auth.login("admin", "AdminPass123")
+        roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
+        prof = self.svc.users.create_user("Dr. Tariq", "dtariq", "ProfPass123", roles["Professor"])
+
+        sec1 = self.svc.sections.save_section(None, "1", "هندسة تقنيات البرمجيات والذكاء الاصطناعي", [], stage="المرحلة الأولى")
+        sec2 = self.svc.sections.save_section(None, "2", "هندسة تقنيات البرمجيات والذكاء الاصطناعي", [], stage="المرحلة الثانية")
+        sub = self.svc.subjects.save_subject(None, "AI101", "Foundations of AI", "Dr. Tariq", prof["id"], [sec1, sec2])
+
+        st1 = self.svc.students.save_student(None, {
+            "student_number": "2026701", "full_name": "Hassan Ali", "section_id": sec1, "fingerprint_id": "FP-T1",
+        })
+        st_row = [s for s in self.svc.students.list_students(section_id=sec1) if s["id"] == st1][0]
+        self.assertEqual(st_row["stage"], "المرحلة الأولى")
+
+        # Quick Start Lecture from Dashboard with Professor + Subject + Section + "end" timing
+        ql = self.svc.lectures.quick_start({
+            "instructor_user_id": prof["id"],
+            "subject_id": sub,
+            "section_id": sec1,
+            "attendance_timing": "end",
+            "room": "Lab 2",
+        })
+        self.assertEqual(ql["status"], "active")
+        self.assertEqual(ql["attendance_timing"], "end")
+        self.assertEqual(self.svc.attendance.record_by_fingerprint(ql["id"], "FP-T1").status, "present")
+
+        # Transfer student to Section 2 (المرحلة الثانية) — attendance history stays intact!
+        moved = self.svc.sections.transfer_students(sec2, from_section_id=sec1, student_ids=[st1])
+        self.assertEqual(moved, 1)
+        st_after = [s for s in self.svc.students.list_students(section_id=sec2) if s["id"] == st1][0]
+        self.assertEqual(st_after["stage"], "المرحلة الثانية")
+        self.assertEqual(len(self.svc.attendance.list_records(student_id=st1)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

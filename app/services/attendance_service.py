@@ -120,12 +120,13 @@ class AttendanceService(BaseService):
 
     def _record(self, lecture_id: int, method: str, find_student, *, identity: str) -> ScanResult:
         p = self.authorize(P.RECORD_ATTENDANCE)
-        timing = str(self.ctx.settings.value("attendance_timing") or "start")
+        default_timing = str(self.ctx.settings.value("attendance_timing") or "start")
         late_after = int(self.ctx.settings.value("late_threshold_minutes"))
         with self.db.session() as s:
             lec = s.get(Lecture, lecture_id)
             if lec is None or not scope.can_access_lecture(s, p, lec):
                 raise PermissionDeniedError(P.RECORD_ATTENDANCE)
+            timing = (lec.attendance_timing or "") or default_timing
             ldict = lecture_dict(lec)
             if lec.status != LectureStatus.ACTIVE:
                 return ScanResult(ScanOutcome.NO_SESSION, OUTCOME_TITLES[ScanOutcome.NO_SESSION],

@@ -827,7 +827,7 @@ function renderNavDeptTree() {
     </button>
     <div class="nav-sec-list ${isExp ? 'open' : ''}">
       ${dSecs.map(s => `<button type="button" class="nav-sec-btn ${state.page==='departments' && Number(state.selSecId)===s.id ? 'active' : ''}" onclick="navigate('departments',{selDeptId:${d.id},selDeptName:'${esc(d.name)}',selSecId:${s.id},selSecName:'${esc(s.name)}'})">
-        <span>${ar ? 'شعبة' : 'Sec'} ${esc(s.name)}</span>
+        <span>${ar ? 'شعبة' : 'Sec'} ${esc(s.name)}${s.stage ? ` · <span style="opacity:0.8">${esc(s.stage)}</span>` : ''}</span>
         <span style="font-size:10px;opacity:0.75">${s.students}</span>
       </button>`).join('') || `<div class="muted" style="font-size:11px;padding:3px 8px">${ar ? 'لا توجد شعب' : 'No sections'}</div>`}
       ${canSec ? `<button type="button" class="nav-sec-btn" style="color:var(--cyan)" onclick="editSection(null,'${esc(d.name)}')">+ ${ar ? 'إضافة شعبة' : 'Add Section'}</button>` : ''}
@@ -1232,7 +1232,10 @@ async function loadDashboard() {
     <div class="page-header">
       <div><div class="page-title">${greet}, ${esc(state.user.name)}</div>
       <div class="page-sub">${instLine ? esc(instLine) + ' — ' : ''}Welcome to VAI — Verified Attendance Intelligence</div></div>
-      <button class="btn" onclick="loadDashboard()">Refresh</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${d.can_record ? `<button class="btn btn-primary" onclick="quickStartLectureModal()">${state.lang === 'ar' ? 'بدء محاضرة سريعة' : 'Quick Start Lecture'}</button>` : ''}
+        <button class="btn" onclick="loadDashboard()">Refresh</button>
+      </div>
     </div>
     <div class="kpi-grid">${kpis.map((x, i) => `
       <div class="glass glass-hover kpi-card" style="animation-delay:${i * 45}ms">
@@ -1277,6 +1280,69 @@ async function loadDashboard() {
       </div>
     </div>` : ''}`;
   el.querySelectorAll('.kpi-val').forEach(v => animateCounter(v, parseFloat(v.dataset.target || 0), v.dataset.suffix, parseInt(v.dataset.dec || 0)));
+}
+
+async function quickStartLectureModal() {
+  const ar = state.lang === 'ar';
+  const [instructors, subs, secs, cfg] = await Promise.all([
+    api('/instructors').catch(() => []),
+    api('/subjects').catch(() => []),
+    api('/sections').catch(() => []),
+    api('/settings').catch(() => ({ attendance_timing: 'start' })),
+  ]);
+  const depts = [...new Set(secs.map(x => x.department).filter(Boolean))].sort();
+  const curUid = state.user?.user_id;
+  const defTiming = cfg.attendance_timing || 'start';
+  openModal(ar ? 'بدء محاضرة سريعة' : 'Quick Start Lecture', `<form id="qs-lec-form">
+    <div class="field"><label class="field-lbl">${ar ? 'الأستاذ' : 'Professor'}</label>
+      <select name="instructor_user_id">
+        <option value="">${ar ? 'تلقائي (حسب المادة / الحساب الحالي)' : 'Auto (Subject / Current Account)'}</option>
+        ${instructors.map(u => `<option value="${u.id}" ${u.id===curUid?'selected':''}>${esc(u.name)} (@${esc(u.username)})</option>`).join('')}
+      </select>
+    </div>
+    <div class="field"><label class="field-lbl">${ar ? 'المادة الدراسية *' : 'Subject *'}</label>
+      <select name="subject_id" required>
+        ${subs.length ? subs.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join('') : `<option value="">${ar ? 'أضف مادة أولًا' : 'Add a subject first'}</option>`}
+      </select>
+    </div>
+    <div class="split-2">
+      <div class="field"><label class="field-lbl">${ar ? 'القسم' : 'Department'}</label>
+        <select id="qs-dept-sel"><option value="">${ar ? 'كل الأقسام' : 'All Departments'}</option>${depts.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>
+      </div>
+      <div class="field"><label class="field-lbl">${ar ? 'الشعبة *' : 'Section *'}</label>
+        <select id="qs-sec-sel" name="section_id" required></select>
+      </div>
+    </div>
+    <div class="field"><label class="field-lbl">${ar ? 'توقيت تسجيل الحضور *' : 'Attendance Timing *'}</label>
+      <select name="attendance_timing">
+        <option value="start" ${defTiming==='start'?'selected':''}>${ar ? 'بداية المحاضرة (مع احتساب التأخير)' : 'Start of Lecture (Apply Late Threshold)'}</option>
+        <option value="end" ${defTiming==='end'?'selected':''}>${ar ? 'نهاية المحاضرة / عند الخروج (بدون تأخير)' : 'End of Lecture / Exit (No Late Threshold)'}</option>
+      </select>
+    </div>
+    <div class="field"><label class="field-lbl">${ar ? 'القاعة (اختياري)' : 'Room (Optional)'}</label><input name="room" placeholder="${ar ? 'مثال: قاعة B-204' : 'e.g. Hall B-204'}"/></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+      <button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" type="submit">${ar ? 'بدء المحاضرة والماسح الآن' : 'Start Live Session Now'}</button>
+    </div>
+  </form>`);
+  const dSel = document.getElementById('qs-dept-sel'), sSel = document.getElementById('qs-sec-sel');
+  function syncQsSecs() {
+    const ch = dSel.value;
+    const list = ch ? secs.filter(x => x.department === ch) : secs;
+    sSel.innerHTML = list.map(s => `<option value="${s.id}">${esc((ch ? s.name : s.label) + (s.stage ? ' · ' + s.stage : ''))}</option>`).join('') || `<option value="">${ar ? 'لا توجد شعب' : 'No sections'}</option>`;
+  }
+  dSel.onchange = syncQsSecs;
+  syncQsSecs();
+  document.getElementById('qs-lec-form').onsubmit = async e => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    try {
+      const lec = await api('/lectures/quick-start', { method: 'POST', body: fd });
+      closeModal();
+      toast(ar ? 'بدأت المحاضرة مباشرةً — الماسح جاهز!' : 'Lecture is LIVE!', 'success');
+      openScannerFor(lec.id);
+    } catch (err) { modalError(err.message); }
+  };
 }
 
 /* ---------- Unified Departments -> Sections -> Students ---------- */
@@ -1336,7 +1402,10 @@ async function loadDepartments() {
       ${secs.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(275px,1fr));gap:12px">
         ${secs.map(s => `<div class="glass glass-hover" style="padding:16px 18px;display:flex;flex-direction:column;gap:10px;cursor:pointer" onclick="navigate('departments',{selDeptId:${state.selDeptId},selDeptName:'${esc(deptName)}',selSecId:${s.id},selSecName:'${esc(s.name)}'})">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-            <div style="font-size:16px;font-weight:800">${ar ? 'الشعبة:' : 'Section:'} ${esc(s.name)}</div>
+            <div>
+              <div style="font-size:16px;font-weight:800">${ar ? 'الشعبة:' : 'Section:'} ${esc(s.name)}</div>
+              ${s.stage ? `<div style="font-size:12px;color:var(--cyan);font-weight:600;margin-top:2px">${esc(s.stage)}</div>` : ''}
+            </div>
             <span class="badge b-present">${s.students} ${ar ? 'طالب' : 'students'}</span>
           </div>
           <div class="muted" style="font-size:12px">${ar ? 'المواد:' : 'Subjects:'} ${esc(s.subjects)}</div>
@@ -1368,11 +1437,12 @@ async function loadDepartments() {
     </div>
     <div class="page-header">
       <div>
-        <div class="page-title">${esc(deptName)} · ${ar ? 'الشعبة' : 'Section'} ${esc(secName)}</div>
+        <div class="page-title">${esc(deptName)} · ${ar ? 'الشعبة' : 'Section'} ${esc(secName)}${curSec?.stage ? ` · ${esc(curSec.stage)}` : ''}</div>
         <div class="page-sub">${ar ? `الطلبة المسجلون في هذه الشعبة (${rows.length})` : `Students enrolled in this section (${rows.length})`}</div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-emerald" onclick="printSectionCards(${state.selSecId})">${ar ? 'حفظ / مشاركة PDF لبطاقات الشعبة (CR80)' : 'Export / Share Section Cards PDF (CR80)'}</button>
+        ${canStu || canSec ? `<button class="btn" onclick="batchTransferModal(${state.selSecId},'${esc(deptName)}','${esc(secName)}')">${ar ? 'نقل / ترحيل الطلبة' : 'Transfer / Promote'}</button>` : ''}
         ${canStu ? `<label class="btn" style="cursor:pointer">Import Excel (.xlsx)<input type="file" accept=".xlsx" style="display:none" onchange="importStudentsExcel(this)"/></label>
         <button class="btn btn-primary" onclick="editStudent(null,${state.selSecId},'${esc(deptName)}')">${ar ? 'إضافة طالب للشعبة' : 'Add Student'}</button>` : ''}
       </div>
@@ -1436,17 +1506,92 @@ async function filterStudents() {
   const rows = await api(`/students?search=${q}&section_id=${sec}&status=${st}`);
   window._studentsCache = rows; renderStudentsTable(rows);
 }
+const STAGES_AR = ['المرحلة الأولى', 'المرحلة الثانية', 'المرحلة الثالثة', 'المرحلة الرابعة', 'المرحلة الخامسة', 'المرحلة السادسة'];
+
 function renderStudentsTable(rows) {
   const host = document.getElementById('st-host'), can = hasPerm('manage_students');
+  const ar = state.lang === 'ar';
   if (!rows.length) {
     host.innerHTML = `<div class="glass empty-state">${icon('students', 38)}<div class="section-title">No Students Yet</div><div class="muted">Add your first student to begin tracking biometric attendance.</div>${can ? `<button class="btn btn-primary" onclick="editStudent()">Add Student</button>` : ''}</div>`;
     return;
   }
-  host.innerHTML = `<div class="glass table-card"><table><thead><tr><th>Student ID</th><th>Full Name</th><th>Department</th><th>Section</th><th>Fingerprint ID</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-    ${rows.map(s => `<tr><td><b>${esc(s.student_number)}</b></td><td>${esc(s.full_name)}</td><td>${esc(s.department)}</td><td>${esc(s.section)}</td><td><code>${esc(s.fingerprint_id || 'Not Enrolled')}</code></td><td><span class="badge b-${s.status}">${s.status}</span></td>
+  host.innerHTML = `<div class="glass table-card"><table><thead><tr><th>Student ID</th><th>Full Name</th><th>Department</th><th>${ar ? 'المرحلة' : 'Stage'}</th><th>Section</th><th>Fingerprint ID</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+    ${rows.map(s => `<tr><td><b>${esc(s.student_number)}</b></td><td>${esc(s.full_name)}</td><td>${esc(s.department)}</td><td>${esc(s.stage || '—')}</td><td>${esc(s.section)}</td><td><code>${esc(s.fingerprint_id || 'Not Enrolled')}</code></td><td><span class="badge b-${s.status}">${s.status}</span></td>
       <td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="viewProfile(${s.id})">Profile</button><button class="btn btn-ghost btn-sm" onclick="viewIdCard(${s.id})">ID Card (QR)</button>
-      ${can ? `<button class="btn btn-ghost btn-sm" onclick="editStudent(${s.id})">Edit</button><button class="btn btn-danger btn-sm" onclick="delStudent(${s.id})">Delete</button>` : ''}</td></tr>`).join('')}
+      ${can ? `<button class="btn btn-ghost btn-sm" onclick="transferSingleModal(${s.id},'${esc(s.full_name)}')">${ar ? 'نقل' : 'Transfer'}</button><button class="btn btn-ghost btn-sm" onclick="editStudent(${s.id})">Edit</button><button class="btn btn-danger btn-sm" onclick="delStudent(${s.id})">Delete</button>` : ''}</td></tr>`).join('')}
   </tbody></table></div>`;
+}
+
+async function transferSingleModal(studentId, studentName) {
+  const ar = state.lang === 'ar';
+  const secs = await api('/sections').catch(() => window._sectionsCache || []);
+  const depts = [...new Set(secs.map(x => x.department).filter(Boolean))].sort();
+  openModal(`${ar ? 'نقل الطالب' : 'Transfer Student'} — ${studentName}`, `<form id="tr1-form">
+    <div class="field"><label class="field-lbl">${ar ? 'القسم المستهدف' : 'Target Department'}</label>
+      <select id="tr1-dept"><option value="">${ar ? 'كل الأقسام' : 'All Departments'}</option>${depts.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>
+    </div>
+    <div class="field"><label class="field-lbl">${ar ? 'الشعبة المستهدفة *' : 'Target Section *'}</label>
+      <select id="tr1-sec" name="to_section_id" required></select>
+    </div>
+    <p class="muted" style="font-size:12px;margin-bottom:10px">${ar ? 'سيتم نقل الطالب مع الاحتفاظ بكامل سجل حضوره وغيابه وبياناته.' : 'Student will be moved with all attendance records preserved.'}</p>
+    <div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">${ar ? 'تأكيد النقل' : 'Confirm Transfer'}</button></div>
+  </form>`);
+  const dSel = document.getElementById('tr1-dept'), sSel = document.getElementById('tr1-sec');
+  function syncTr1() {
+    const ch = dSel.value;
+    const list = ch ? secs.filter(x => x.department === ch) : secs;
+    sSel.innerHTML = list.map(s => `<option value="${s.id}">${esc((ch ? s.name : s.label) + (s.stage ? ' · ' + s.stage : ''))}</option>`).join('');
+  }
+  dSel.onchange = syncTr1; syncTr1();
+  document.getElementById('tr1-form').onsubmit = async e => {
+    e.preventDefault();
+    try {
+      await api('/sections/transfer', { method: 'POST', body: { to_section_id: Number(sSel.value), student_ids: [studentId] } });
+      closeModal();
+      toast(ar ? 'تم نقل الطالب مع جميع بياناته.' : 'Student transferred.', 'success');
+      refreshNavDeptTree();
+      if (state.page === 'departments') loadDepartments(); else loadStudents();
+    } catch (err) { modalError(err.message); }
+  };
+}
+
+async function batchTransferModal(fromSecId, deptName, secName) {
+  const ar = state.lang === 'ar';
+  const [secs, students] = await Promise.all([api('/sections').catch(() => []), api(`/students?section_id=${fromSecId}`)]);
+  const otherSecs = secs.filter(x => x.id !== fromSecId);
+  const depts = [...new Set(otherSecs.map(x => x.department).filter(Boolean))].sort();
+  openModal(ar ? `نقل / ترحيل طلبة (${deptName} · ${secName})` : `Transfer / Promote (${secName})`, `<form id="trb-form">
+    <div class="field"><label class="field-lbl">${ar ? 'القسم المستهدف' : 'Target Department'}</label>
+      <select id="trb-dept"><option value="">${ar ? 'كل الأقسام' : 'All Departments'}</option>${depts.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>
+    </div>
+    <div class="field"><label class="field-lbl">${ar ? 'الشعبة / المرحلة المستهدفة *' : 'Target Section / Stage *'}</label>
+      <select id="trb-sec" name="to_section_id" required></select>
+    </div>
+    <div class="field"><label class="field-lbl">${ar ? 'اختر الطلبة المراد نقلهم' : 'Select Students to Transfer'}</label>
+      <div style="margin-bottom:6px"><button type="button" class="btn btn-ghost btn-sm" onclick="document.querySelectorAll('#trb-form input[name=st]').forEach(c=>c.checked=true)">${ar ? 'تحديد الكل' : 'Select All'}</button></div>
+      <div class="check-list" style="max-height:200px">${students.map(st => `<label class="check-row"><input type="checkbox" name="st" value="${st.id}" checked/><span><b>${esc(st.full_name)}</b> (${esc(st.student_number)})</span></label>`).join('') || `<span class="muted">${ar ? 'لا يوجد طلاب' : 'No students'}</span>`}</div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">${ar ? 'نقل / ترحيل الآن' : 'Transfer Now'}</button></div>
+  </form>`);
+  const dSel = document.getElementById('trb-dept'), sSel = document.getElementById('trb-sec');
+  function syncTrb() {
+    const ch = dSel.value;
+    const list = ch ? otherSecs.filter(x => x.department === ch) : otherSecs;
+    sSel.innerHTML = list.map(s => `<option value="${s.id}">${esc((ch ? s.name : s.label) + (s.stage ? ' · ' + s.stage : ''))}</option>`).join('') || `<option value="">${ar ? 'أنشئ شعبة أخرى أولًا' : 'Create another section first'}</option>`;
+  }
+  dSel.onchange = syncTrb; syncTrb();
+  document.getElementById('trb-form').onsubmit = async e => {
+    e.preventDefault();
+    const ids = [...e.target.querySelectorAll('input[name=st]:checked')].map(c => Number(c.value));
+    if (!ids.length) { modalError(ar ? 'اختر طالبًا واحدًا على الأقل.' : 'Select at least one student.'); return; }
+    try {
+      const r = await api('/sections/transfer', { method: 'POST', body: { from_section_id: fromSecId, to_section_id: Number(sSel.value), student_ids: ids } });
+      closeModal();
+      toast(ar ? `تم نقل/ترحيل ${r.count} طالب مع جميع بياناتهم.` : `Transferred ${r.count} student(s).`, 'success');
+      refreshNavDeptTree();
+      loadDepartments();
+    } catch (err) { modalError(err.message); }
+  };
 }
 async function editStudent(id = null, presetSecId = null, presetDept = '') {
   const s = id ? (window._studentsCache || []).find(x => x.id === id) : null;
@@ -1460,7 +1605,10 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
     <div class="field"><label class="field-lbl">Student ID *</label><input name="student_number" required value="${esc(s?.student_number || '')}"/></div>
     <div class="field"><label class="field-lbl">Full Name *</label><input name="full_name" required value="${esc(s?.full_name || '')}"/></div>
     <div class="field"><label class="field-lbl">Department</label><select id="st-dept-sel" name="department"><option value="">Select Department</option>${depts.map(d => `<option value="${esc(d)}" ${curDept===d?'selected':''}>${esc(d)}</option>`).join('')}</select></div>
-    <div class="field"><label class="field-lbl">Section</label><select id="st-sec-sel" name="section_id"></select></div>
+    <div class="split-2">
+      <div class="field"><label class="field-lbl">Section</label><select id="st-sec-sel" name="section_id"></select></div>
+      <div class="field"><label class="field-lbl">${state.lang==='ar'?'المرحلة الدراسية':'Academic Stage'}</label><select id="st-stage-sel" name="stage"><option value="">${state.lang==='ar'?'حسب الشعبة / غير محدد':'From Section / Unset'}</option>${STAGES_AR.map(st => `<option value="${esc(st)}" ${s?.stage===st?'selected':''}>${esc(st)}</option>`).join('')}</select></div>
+    </div>
     <div class="field"><label class="field-lbl">Phone</label><input name="phone" value="${esc(s?.phone || '')}"/></div>
     <div class="field"><label class="field-lbl">Email</label><input name="email" value="${esc(s?.email || '')}"/></div>
     <div class="field"><label class="field-lbl">Fingerprint ID</label><div style="display:flex;gap:8px"><input id="fp-in" name="fingerprint_id" value="${esc(s?.fingerprint_id || '')}"/><button type="button" class="btn" onclick="enrollFp()">Enroll</button></div></div>
@@ -1543,7 +1691,7 @@ function buildLuxuryCardFaces(d, s, ar) {
         </div>
         <div>
           <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.dept}</div>
-          <div style="font-size:12.5px;font-weight:600;color:#cbd5e1;margin-top:1px">${esc(s.department)}</div>
+          <div style="font-size:12.5px;font-weight:600;color:#cbd5e1;margin-top:1px">${esc(s.department)}${s.stage ? ` · ${esc(s.stage)}` : ''}</div>
         </div>
       </div>
       <div style="flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:4px">
@@ -1599,7 +1747,7 @@ function buildPrintableCR80Pair(d, s, ar) {
           <div class="cr80-fld"><div class="cr80-k">${lbl.id}</div><div class="cr80-id">${esc(s.student_number)}</div></div>
           <div class="cr80-fld"><div class="cr80-k">${lbl.sec}</div><div class="cr80-v">${esc(s.section)}</div></div>
         </div>
-        <div class="cr80-fld"><div class="cr80-k">${lbl.dept}</div><div class="cr80-v">${esc(s.department)}</div></div>
+        <div class="cr80-fld"><div class="cr80-k">${lbl.dept}</div><div class="cr80-v">${esc(s.department)}${s.stage ? ` · ${esc(s.stage)}` : ''}</div></div>
       </div>
       <div class="cr80-qr">${d.qr_svg}</div>
     </div>
@@ -1727,7 +1875,7 @@ async function viewProfile(id) {
     <div class="split-2" style="margin-bottom:14px">
       <div class="muted">Student ID: <b style="color:var(--text)">${esc(s.student_number)}</b></div>
       <div class="muted">Department: <b style="color:var(--text)">${esc(s.department)}</b></div>
-      <div class="muted">Section: <b style="color:var(--text)">${esc(s.section)}</b></div>
+      <div class="muted">Section: <b style="color:var(--text)">${esc(s.section)}${s.stage ? ` · ${esc(s.stage)}` : ''}</b></div>
       <div class="muted">Fingerprint: <b style="color:var(--text)">${esc(s.fingerprint_id || 'None')}</b></div>
     </div>
     <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px">
@@ -1799,8 +1947,14 @@ async function assignSecStudents(secId, secName) {
 function editSection(id = null, presetDept = '') {
   const s = id ? (window._sectionsCache || []).find(x => x.id === id) : null;
   const subs = window._subjectsCache || [];
+  const ar = state.lang === 'ar';
   openModal(s ? 'Edit Section' : 'Add Section', `<form id="sec-form">
-    <div class="field"><label class="field-lbl">Section Name or Number *</label><input name="name" required value="${esc(s?.name || '')}" placeholder="e.g. 1, 2, A, or Section A"/></div>
+    <div class="split-2">
+      <div class="field"><label class="field-lbl">Section Name or Number *</label><input name="name" required value="${esc(s?.name || '')}" placeholder="e.g. 1, 2, A, or Section A"/></div>
+      <div class="field"><label class="field-lbl">${ar ? 'المرحلة الدراسية' : 'Academic Stage'}</label>
+        <select name="stage"><option value="">${ar ? 'غير محدد' : 'Unset'}</option>${STAGES_AR.map(st => `<option value="${esc(st)}" ${s?.stage===st?'selected':''}>${esc(st)}</option>`).join('')}</select>
+      </div>
+    </div>
     <div class="field"><label class="field-lbl">Department *</label><input name="department" required value="${esc(s?.department || presetDept || '')}" placeholder="e.g. Computer Science"/></div>
     <div class="field"><label class="field-lbl">Linked Subjects</label><div class="check-list">${subs.map(x => `<label class="check-row"><input type="checkbox" name="sub" value="${x.id}" ${(s?.subject_ids||[]).includes(x.id)?'checked':''}/>${esc(x.label)}</label>`).join('') || '<span class="muted">No subjects yet</span>'}</div></div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Section</button></div>
@@ -1808,7 +1962,7 @@ function editSection(id = null, presetDept = '') {
   document.getElementById('sec-form').onsubmit = async e => {
     e.preventDefault(); const f = e.target;
     const subject_ids = [...f.querySelectorAll('input[name=sub]:checked')].map(c => Number(c.value));
-    try { await api(s ? `/sections/${s.id}` : '/sections', { method: s ? 'PUT' : 'POST', body: { name: f.name.value, department: f.department.value, subject_ids } }); closeModal(); toast('Section saved.', 'success'); refreshNavDeptTree(); if (state.page === 'departments') loadDepartments(); else loadSections(); }
+    try { await api(s ? `/sections/${s.id}` : '/sections', { method: s ? 'PUT' : 'POST', body: { name: f.name.value, department: f.department.value, stage: f.stage.value, subject_ids } }); closeModal(); toast('Section saved.', 'success'); refreshNavDeptTree(); if (state.page === 'departments') loadDepartments(); else loadSections(); }
     catch (err) { modalError(err.message); }
   };
 }
@@ -2828,10 +2982,10 @@ const AR_DICT = {
   "All Sections": "كل الشعب", "All Subjects": "كل المواد", "All Statuses": "كل الحالات", "All Roles": "كل الأدوار",
   "Select Department": "اختر القسم", "Unassigned": "غير معيّن",
   "No Students Yet": "لا يوجد طلاب بعد", "Add your first student to begin tracking biometric attendance.": "أضف أول طالب لبدء تتبع الحضور بالبصمة.",
-  "Manage courses, instructors and section assignments": "إدارة المواد الدراسية والمدرسين والشعب المرتبطة",
+  "Manage courses, instructors and section assignments": "إدارة المواد الدراسية والأساتذة والشعب المرتبطة",
   "Add Subject": "إضافة مادة", "Edit Subject": "تعديل مادة", "Save Subject": "حفظ المادة",
   "Code": "الرمز", "Subject Code *": "رمز المادة *", "Subject Name": "اسم المادة", "Subject Name *": "اسم المادة *",
-  "Instructor": "المدرس", "Instructor Name": "اسم المدرس", "Assigned Sections": "الشعب المرتبطة",
+  "Instructor": "الأستاذ", "Instructor Name": "اسم الأستاذ", "Assigned Sections": "الشعب المرتبطة",
   "No Subjects Yet": "لا توجد مواد بعد", "Create your first academic subject.": "أنشئ أول مادة دراسية.",
   "Departments, student cohorts and linked subjects": "الأقسام والشعب الدراسية والمواد المرتبطة",
   "Add Section": "إضافة شعبة", "Edit Section": "تعديل شعبة", "Save Section": "حفظ الشعبة",

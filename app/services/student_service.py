@@ -22,6 +22,7 @@ def student_dict(st: Student) -> dict:
         "id": st.id, "student_number": st.student_number, "full_name": st.full_name,
         "department_id": st.department_id, "department": st.department.name if st.department else "—",
         "section_id": st.section_id, "section": st.section.name if st.section else "—",
+        "stage": st.stage or (st.section.stage if st.section else "") or "",
         "phone": st.phone or "", "email": st.email or "", "fingerprint_id": st.fingerprint_id or "",
         "status": st.status, "created_at": st.created_at,
     }
@@ -122,6 +123,7 @@ class StudentService(BaseService):
             st.fingerprint_id, st.status = fingerprint, status
             st.section_id = section.id if section else None
             st.department_id = dept.id if dept else None
+            st.stage = clean(data.get("stage"))[:32] or (section.stage if section and section.stage else "")
             s.flush()
             self.ensure_student_account(s, st)
             self.audit(s, "student.edited" if student_id else "student.created", principal=p,

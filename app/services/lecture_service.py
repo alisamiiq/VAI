@@ -1,7 +1,7 @@
 """Lectures and attendance session lifecycle."""
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import and_, func, select
 
@@ -24,6 +24,7 @@ def lecture_dict(l: Lecture, attended: int = 0, enrolled: int = 0) -> dict:
         "instructor": l.instructor_name or l.subject.instructor_name or "—",
         "instructor_name": l.instructor_name, "instructor_user_id": l.instructor_user_id,
         "date": l.date, "start_time": l.start_time, "end_time": l.end_time, "room": l.room or "—",
+        "attendance_timing": l.attendance_timing or "",
         "status": l.status, "opened_at": l.opened_at, "closed_at": l.closed_at,
         "attended": attended, "enrolled": enrolled,
         "label": f"{l.subject.code} · {l.section.name} · {l.date:%Y-%m-%d} {l.start_time:%H:%M}",
@@ -108,6 +109,8 @@ class LectureService(BaseService):
             lec.subject_id, lec.section_id, lec.date = subject.id, section.id, day
             lec.start_time, lec.end_time = start, end
             lec.room = clean(data.get("room"))[:48]
+            t_mode = clean(data.get("attendance_timing"))
+            lec.attendance_timing = t_mode if t_mode in ("start", "end") else ""
             lec.instructor_user_id = instructor.id if instructor else subject.instructor_user_id
             lec.instructor_name = (clean(data.get("instructor_name")) or (instructor.name if instructor else "")
                                    or subject.instructor_name)
@@ -130,6 +133,66 @@ class LectureService(BaseService):
                        details={"attendance_records_removed": records})
 
     # ---- session lifecycle ---------------------------------------------
+    def quick_start(self, data: dict) -> dict:
+        """1-step shortcut from Dashboard: pick Professor + Subject + Section + Timing and go LIVE immediately."""
+        p = self.authorize(P.RECORD_ATTENDANCE)
+        subject_id = v.to_int(data.get("subject_id"), "Subject", "subject_id")
+        section_id = v.to_int(data.get("section_id"), "Section", "section_id")
+        instructor_user_id = v.to_int(data.get("instructor_user_id"), "Professor", "instructor_user_id", optional=True)
+        timing = clean(data.get("attendance_timing"))
+        if timing not in ("start", "end"):
+            timing = str(self.ctx.settings.value("attendance_timing") or "start")
+        now_dt = datetime.now().replace(second=0, microsecond=0)
+        start_t = now_dt.time()
+        end_dt = now_dt + timedelta(minutes=90)
+        end_t = time(23, 59) if end_dt.date() > now_dt.date() else end_dt.time()
+        if end_t <= start_t:
+            start_t = time(0, 0)
+            end_t = time(23, 59)
+
+        with self.db.session() as s:
+            subject = s.get(Subject, subject_id)
+            section = s.get(Section, section_id)
+            if subject is None:
+                raise ValidationError("Select a subject.", field="subject_id")
+            if section is None:
+                raise ValidationError("Select a section.", field="section_id")
+            if section not in subject.sections:
+                subject.sections.append(section)
+
+            instructor = s.get(User, instructor_user_id) if instructor_user_id else None
+            if instructor is None and p.is_instructor_scoped:
+                instructor = s.get(User, p.user_id)
+
+            # Reuse any currently active lecture for this same subject+section today if present,
+            # otherwise create a fresh live session cleanly.
+            lec = s.scalar(select(Lecture).where(
+                Lecture.subject_id == subject.id, Lecture.section_id == section.id,
+                Lecture.date == now_dt.date(), Lecture.status == LectureStatus.ACTIVE,
+            ))
+            if lec is None:
+                lec = Lecture(
+                    subject_id=subject.id, section_id=section.id, date=now_dt.date(),
+                    start_time=start_t, end_time=end_t,
+                    room=clean(data.get("room"))[:48],
+                    attendance_timing=timing,
+                    instructor_user_id=instructor.id if instructor else subject.instructor_user_id,
+                    instructor_name=(clean(data.get("instructor_name")) or (instructor.name if instructor else "")
+                                         or subject.instructor_name),
+                    status=LectureStatus.ACTIVE, opened_at=now_dt,
+                )
+                s.add(lec)
+                s.flush()
+            else:
+                lec.attendance_timing = timing
+                if instructor is not None:
+                    lec.instructor_user_id = instructor.id
+                    lec.instructor_name = instructor.name
+            self.audit(s, "lecture.quick_started", principal=p, entity_type="lecture", entity_id=lec.id,
+                       details={"subject": subject.code, "section": section.name, "timing": timing})
+            lid = lec.id
+        return self.get(lid)
+
     def start_session(self, lecture_id: int) -> dict:
         p = self.authorize(P.RECORD_ATTENDANCE)
         with self.db.session() as s:

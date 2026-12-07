@@ -66,6 +66,7 @@ class Section(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(64), nullable=False)
+    stage: Mapped[str] = mapped_column(String(32), default="", nullable=False)
     department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="RESTRICT"), nullable=False,
                                                index=True)
 
@@ -101,6 +102,7 @@ class Student(TimestampMixin, Base):
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id", ondelete="SET NULL"), index=True)
     section_id: Mapped[int | None] = mapped_column(ForeignKey("sections.id", ondelete="SET NULL"), index=True)
+    stage: Mapped[str] = mapped_column(String(32), default="", nullable=False)
     phone: Mapped[str | None] = mapped_column(String(32))
     email: Mapped[str | None] = mapped_column(String(160))
     fingerprint_id: Mapped[str | None] = mapped_column(String(64), unique=True)
@@ -127,6 +129,7 @@ class Lecture(TimestampMixin, Base):
     start_time: Mapped[dt.time] = mapped_column(Time, nullable=False)
     end_time: Mapped[dt.time] = mapped_column(Time, nullable=False)
     room: Mapped[str] = mapped_column(String(48), default="", nullable=False)
+    attendance_timing: Mapped[str] = mapped_column(String(16), default="", nullable=False)
     status: Mapped[str] = mapped_column(String(16), default=LectureStatus.SCHEDULED, nullable=False)
     opened_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
     closed_at: Mapped[dt.datetime | None] = mapped_column(DateTime)

@@ -72,10 +72,31 @@ def _ensure_excused_status_constraint(db: Database) -> None:
         pass
 
 
+def _ensure_stage_and_timing_columns(db: Database) -> None:
+    """Idempotently add stage (sections/students) and attendance_timing (lectures) columns."""
+    stmts = [
+        ("sections", "stage", "VARCHAR(32) NOT NULL DEFAULT ''"),
+        ("students", "stage", "VARCHAR(32) NOT NULL DEFAULT ''"),
+        ("lectures", "attendance_timing", "VARCHAR(16) NOT NULL DEFAULT ''"),
+    ]
+    try:
+        with db.engine.begin() as conn:
+            for tbl, col, col_def in stmts:
+                if db.is_sqlite:
+                    cols = {row[1] for row in conn.execute(text(f"PRAGMA table_info({tbl})")).all()}
+                    if col not in cols:
+                        conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN {col} {col_def}"))
+                else:
+                    conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col} {col_def}"))
+    except Exception:
+        pass
+
+
 def bootstrap(db: Database) -> None:
     """Create tables and seed reference data. Safe to run at every start."""
     db.create_schema()
     _ensure_excused_status_constraint(db)
+    _ensure_stage_and_timing_columns(db)
     with db.session() as s:
         existing = {p.code: p for p in s.scalars(select(Permission))}
         for code in ALL_PERMISSIONS:
