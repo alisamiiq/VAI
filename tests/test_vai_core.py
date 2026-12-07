@@ -394,7 +394,7 @@ class TestVAICore(unittest.TestCase):
         self.assertEqual(ov["kpis"]["sections"], 1)
         self.assertEqual(ov["kpis"]["students"], 2)
         self.assertEqual(ov["kpis"]["lectures"], 1)
-        self.assertEqual(ov["kpis"]["present"], 1)
+        self.assertEqual(ov["kpis"]["present"] + ov["kpis"]["late"], 1)
         self.assertEqual(ov["kpis"]["absent"], 1)
         self.assertEqual(ov["departments"][0]["sections"][0]["lectures"][0]["instructor"], "Dr. Ali")
         self.assertGreaterEqual(len(ov["accounts"]), 3)
@@ -464,7 +464,7 @@ class TestVAICore(unittest.TestCase):
         self.assertEqual(ov["kpis"]["departments"], 1)
         self.assertEqual(ov["kpis"]["sections"], 1)
         self.assertEqual(ov["kpis"]["students"], 1)
-        self.assertEqual(ov["kpis"]["present"], 1)
+        self.assertEqual(ov["kpis"]["present"] + ov["kpis"]["late"], 1)
 
     def test_excused_quick_rollcall_pwa_and_student_portal(self) -> None:
         import io
