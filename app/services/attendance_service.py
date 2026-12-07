@@ -118,6 +118,52 @@ class AttendanceService(BaseService):
             identity=student_num,
         )
 
+    def record_by_nfc(self, lecture_id: int | None, *, nfc_uid: str = "", qr_payload: str = "") -> ScanResult:
+        """Record attendance via NFC card tap (hardware UID or signed NDEF VAI payload)."""
+        p = self.authorize(P.RECORD_ATTENDANCE)
+        uid = clean(nfc_uid)
+        payload = clean(qr_payload)
+        if not uid and not payload:
+            raise ValidationError("Tap a valid NFC card or enter NFC UID.")
+
+        lookup_num: str | None = None
+        if payload and payload.upper().startswith("VAI:STU:"):
+            secret = self.ctx.config.auth_secret or "VAI-QR-KEY"
+            num, sig_ok = parse_student_qr(payload, secret=secret)
+            if not num or not sig_ok:
+                return ScanResult(ScanOutcome.NOT_FOUND, OUTCOME_TITLES[ScanOutcome.NOT_FOUND],
+                                  "Invalid or tampered NFC NDEF signature.")
+            lookup_num = num
+
+        if lecture_id is None:
+            with self.db.session() as s:
+                q = select(Lecture).where(Lecture.status == LectureStatus.ACTIVE).order_by(Lecture.opened_at.desc())
+                pred = scope.lecture_filter(s, p)
+                if pred is not None:
+                    q = q.where(pred)
+                active = list(s.scalars(q).unique())
+                if not active:
+                    return ScanResult(ScanOutcome.NO_SESSION, OUTCOME_TITLES[ScanOutcome.NO_SESSION],
+                                      "No active lecture session is currently open.")
+                lecture_id = active[0].id
+
+        if lookup_num is not None:
+            return self._record(
+                lecture_id, AttendanceMethod.NFC,
+                lambda s: s.scalar(select(Student).where(func.lower(Student.student_number) == lookup_num.lower())),
+                identity=lookup_num,
+            )
+
+        lookup = (uid or payload).strip()
+        return self._record(
+            lecture_id, AttendanceMethod.NFC,
+            lambda s: s.scalar(select(Student).where(
+                or_(func.lower(Student.nfc_uid) == lookup.lower(),
+                    func.lower(Student.student_number) == lookup.lower())
+            )),
+            identity=lookup,
+        )
+
     def _record(self, lecture_id: int, method: str, find_student, *, identity: str) -> ScanResult:
         p = self.authorize(P.RECORD_ATTENDANCE)
         default_timing = str(self.ctx.settings.value("attendance_timing") or "start")

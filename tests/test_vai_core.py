@@ -593,6 +593,38 @@ class TestVAICore(unittest.TestCase):
         self.assertEqual(st_after["stage"], "المرحلة الثانية")
         self.assertEqual(len(self.svc.attendance.list_records(student_id=st1)), 1)
 
+    def test_nfc_attendance_uid_and_ndef_signed_payload(self) -> None:
+        self._setup_admin()
+        self.svc.auth.login("admin", "AdminPass123")
+        sec = self.svc.sections.save_section(None, "N1", "Computer Science", [], stage="المرحلة الثالثة")
+        sub = self.svc.subjects.save_subject(None, "NFC1", "IoT Systems", "Dr. Ali", None, [sec])
+        st_uid = self.svc.students.save_student(None, {
+            "student_number": "2026301", "full_name": "Noor NFC", "section_id": sec, "nfc_uid": "04:AA:BB:CC:11",
+        })
+        st_ndef = self.svc.students.save_student(None, {
+            "student_number": "2026302", "full_name": "Ali NDEF", "section_id": sec,
+        })
+        lec = self.svc.lectures.save_lecture(None, {
+            "subject_id": sub, "section_id": sec, "instant": True,
+        })
+        self.svc.lectures.start_session(lec)
+
+        # 1. Hardware NFC UID tap
+        r1 = self.svc.attendance.record_by_nfc(lec, nfc_uid="04:AA:BB:CC:11")
+        self.assertTrue(r1.ok)
+        self.assertEqual(r1.student["id"], st_uid)
+
+        # 2. Signed NDEF VAI payload on NFC
+        ndef_payload = self.svc.students.id_card(st_ndef)["qr_payload"]
+        r2 = self.svc.attendance.record_by_nfc(lec, qr_payload=ndef_payload)
+        self.assertTrue(r2.ok)
+        self.assertEqual(r2.student["id"], st_ndef)
+
+        # 3. Unknown NFC UID rejected cleanly
+        r_unk = self.svc.attendance.record_by_nfc(lec, nfc_uid="FF:FF:FF:FF")
+        self.assertFalse(r_unk.ok)
+        self.assertEqual(r_unk.outcome, ScanOutcome.NOT_FOUND)
+
 
 if __name__ == "__main__":
     unittest.main()

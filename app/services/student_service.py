@@ -23,7 +23,8 @@ def student_dict(st: Student) -> dict:
         "department_id": st.department_id, "department": st.department.name if st.department else "—",
         "section_id": st.section_id, "section": st.section.name if st.section else "—",
         "stage": st.stage or (st.section.stage if st.section else "") or "",
-        "phone": st.phone or "", "email": st.email or "", "fingerprint_id": st.fingerprint_id or "",
+        "phone": st.phone or "", "email": st.email or "",
+        "fingerprint_id": st.fingerprint_id or "", "nfc_uid": st.nfc_uid or "",
         "status": st.status, "created_at": st.created_at,
     }
 
@@ -68,7 +69,8 @@ class StudentService(BaseService):
             if search := clean(search):
                 like = f"%{search}%"
                 q = q.where(or_(Student.full_name.ilike(like), Student.student_number.ilike(like),
-                                Student.fingerprint_id.ilike(like), Student.email.ilike(like)))
+                                Student.fingerprint_id.ilike(like), Student.nfc_uid.ilike(like),
+                                Student.email.ilike(like)))
             if section_id:
                 q = q.where(Student.section_id == section_id)
             if department_id:
@@ -84,6 +86,7 @@ class StudentService(BaseService):
         email = v.email(data.get("email"))
         phone = v.phone(data.get("phone"))
         fingerprint = optional(data.get("fingerprint_id"))
+        nfc_uid = optional(data.get("nfc_uid"))
         status = data.get("status") or StudentStatus.ACTIVE
         if status not in StudentStatus.ALL:
             raise ValidationError("Invalid status.", field="status")
@@ -101,6 +104,9 @@ class StudentService(BaseService):
             if fingerprint and taken(Student.fingerprint_id, fingerprint):
                 raise ConflictError("This fingerprint ID is already linked to another student.",
                                     field="fingerprint_id")
+            if nfc_uid and taken(Student.nfc_uid, nfc_uid):
+                raise ConflictError("This NFC card UID is already linked to another student.",
+                                    field="nfc_uid")
             section = s.get(Section, section_id) if section_id else None
             if section_id and section is None:
                 raise ValidationError("Selected section does not exist.", field="section_id")
@@ -120,7 +126,7 @@ class StudentService(BaseService):
                 st = Student()
                 s.add(st)
             st.student_number, st.full_name, st.email, st.phone = number, name, email, phone
-            st.fingerprint_id, st.status = fingerprint, status
+            st.fingerprint_id, st.nfc_uid, st.status = fingerprint, nfc_uid, status
             st.section_id = section.id if section else None
             st.department_id = dept.id if dept else None
             st.stage = clean(data.get("stage"))[:32] or (section.stage if section and section.stage else "")

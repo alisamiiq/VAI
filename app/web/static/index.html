@@ -520,9 +520,8 @@ const ICONS = {
   settings: '<circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8"/>',
   moon: '<path d="M16 4.5A7.5 7.5 0 1 0 19.5 17 6 6 0 0 1 16 4.5z"/>',
-  fingerprint: '<path d="M12 11v6"/><path d="M9 11a3 3 0 0 1 6 0v3.5"/><path d="M6.2 11a5.8 5.8 0 0 1 11.6 0v3"/><path d="M3.5 11a8.5 8.5 0 0 1 17 0v2"/>',
   camera: '<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.4-2h4.2l1.4 2h2A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/>',
-  qr_reader: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><rect x="7.5" y="7.5" width="3.5" height="3.5" rx="0.6"/><rect x="13" y="7.5" width="3.5" height="3.5" rx="0.6"/><rect x="7.5" y="13" width="3.5" height="3.5" rx="0.6"/><path d="M13 13h3.5v3.5"/>',
+  nfc: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M9 9.5a3.5 3.5 0 0 1 0 5"/><path d="M12 8a6 6 0 0 1 0 8"/><path d="M15 6.5a8.5 8.5 0 0 1 0 11"/>',
   shield: '<path d="M12 3l7 3v5c0 4.5-3 8.2-7 9.8C8 19.2 5 15.5 5 11V6l7-3z"/><path d="M9.5 12l1.8 1.8L15 10"/>',
 };
 function icon(name, size = 18) {
@@ -567,7 +566,9 @@ function localizeMsg(msg) {
     'This section already exists in the department.': 'هذه الشعبة موجودة مسبقًا في نفس القسم.',
     'This section has lectures. Delete its lectures first.': 'تحتوي هذه الشعبة على محاضرات. احذف محاضراتها أولًا.',
     'This subject has lectures. Delete its lectures first.': 'تحتوي هذه المادة على محاضرات. احذف محاضراتها أولًا.',
-    'This fingerprint ID is already linked to another student.': 'معرف البصمة هذا مرتبط بطالب آخر بالفعل.',
+    'This NFC card UID is already linked to another student.': 'بطاقة الـ NFC هذه مرتبطة بطالب آخر بالفعل.',
+    'Tap a valid NFC card or enter NFC UID.': 'قرّب بطاقة NFC أو أدخل معرف البطاقة.',
+    'Invalid or tampered NFC NDEF signature.': 'توقيع بطاقة NFC غير صالح.',
     'You cannot disable your own account.': 'لا يمكنك تعطيل حسابك الشخصي.',
     'You cannot delete your own account.': 'لا يمكنك حذف حسابك الشخصي.',
     'You cannot change your own role.': 'لا يمكنك تغيير دورك الشخصي.',
@@ -911,6 +912,7 @@ function navigate(key, opts = {}) {
 
   closeDrawer();
   if (typeof stopQrCamera === 'function' && state.page === 'attendance' && key !== 'attendance') stopQrCamera();
+  if (typeof stopNfcReader === 'function' && state.page === 'attendance' && key !== 'attendance') stopNfcReader();
   const prev = document.querySelector('.page.active');
   const next = document.getElementById('page-' + key);
   if (!next) return;
@@ -1508,8 +1510,8 @@ function renderStudentsTable(rows) {
     host.innerHTML = `<div class="glass empty-state">${icon('students', 38)}<div class="section-title">No Students Yet</div><div class="muted">Add your first student to begin tracking biometric attendance.</div>${can ? `<button class="btn btn-primary" onclick="editStudent()">Add Student</button>` : ''}</div>`;
     return;
   }
-  host.innerHTML = `<div class="glass table-card"><table><thead><tr><th>Student ID</th><th>Full Name</th><th>Department</th><th>${ar ? 'المرحلة' : 'Stage'}</th><th>Section</th><th>Fingerprint ID</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-    ${rows.map(s => `<tr><td><b>${esc(s.student_number)}</b></td><td>${esc(s.full_name)}</td><td>${esc(s.department)}</td><td>${esc(s.stage || '—')}</td><td>${esc(s.section)}</td><td><code>${esc(s.fingerprint_id || 'Not Enrolled')}</code></td><td><span class="badge b-${s.status}">${s.status}</span></td>
+  host.innerHTML = `<div class="glass table-card"><table><thead><tr><th>Student ID</th><th>Full Name</th><th>Department</th><th>${ar ? 'المرحلة' : 'Stage'}</th><th>Section</th><th>${ar ? 'بطاقة NFC' : 'NFC UID'}</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+    ${rows.map(s => `<tr><td><b>${esc(s.student_number)}</b></td><td>${esc(s.full_name)}</td><td>${esc(s.department)}</td><td>${esc(s.stage || '—')}</td><td>${esc(s.section)}</td><td><code>${esc(s.nfc_uid || '—')}</code></td><td><span class="badge b-${s.status}">${s.status}</span></td>
       <td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="viewProfile(${s.id})">Profile</button><button class="btn btn-ghost btn-sm" onclick="viewIdCard(${s.id})">ID Card (QR)</button>
       ${can ? `<button class="btn btn-ghost btn-sm" onclick="transferSingleModal(${s.id},'${esc(s.full_name)}')">${ar ? 'نقل' : 'Transfer'}</button><button class="btn btn-ghost btn-sm" onclick="editStudent(${s.id})">Edit</button><button class="btn btn-danger btn-sm" onclick="delStudent(${s.id})">Delete</button>` : ''}</td></tr>`).join('')}
   </tbody></table></div>`;
@@ -1604,7 +1606,7 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
     </div>
     <div class="field"><label class="field-lbl">Phone</label><input name="phone" value="${esc(s?.phone || '')}"/></div>
     <div class="field"><label class="field-lbl">Email</label><input name="email" value="${esc(s?.email || '')}"/></div>
-    <div class="field"><label class="field-lbl">Fingerprint ID</label><div style="display:flex;gap:8px"><input id="fp-in" name="fingerprint_id" value="${esc(s?.fingerprint_id || '')}"/><button type="button" class="btn" onclick="enrollFp()">Enroll</button></div></div>
+    <div class="field"><label class="field-lbl">${state.lang==='ar'?'معرف بطاقة NFC':'NFC Card UID'}</label><div style="display:flex;gap:8px"><input id="nfc-in" name="nfc_uid" value="${esc(s?.nfc_uid || '')}" placeholder="04:A1:B2:C3..."/><button type="button" class="btn" onclick="enrollNfcUid()">${state.lang==='ar'?'مسح NFC':'Tap NFC'}</button></div></div>
     <div class="field"><label class="field-lbl">Status</label><select name="status">${['active','suspended','graduated','withdrawn'].map(x => `<option value="${x}" ${s?.status===x?'selected':''}>${x}</option>`).join('')}</select></div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Student</button></div>
   </form>`);
@@ -1628,7 +1630,25 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
     catch (err) { modalError(err.message); }
   };
 }
-async function enrollFp() { const r = await api('/students/enroll', { method: 'POST' }); document.getElementById('fp-in').value = r.fingerprint_id; }
+async function enrollNfcUid() {
+  const ar = state.lang === 'ar';
+  const inp = document.getElementById('nfc-in');
+  if ('NDEFReader' in window) {
+    try {
+      const ndef = new NDEFReader();
+      await ndef.scan();
+      toast(ar ? 'قرّب بطاقة NFC من الهاتف الآن...' : 'Hold NFC card near phone...', 'info');
+      ndef.onreading = ev => {
+        if (ev.serialNumber && inp) {
+          inp.value = ev.serialNumber;
+          toast(ar ? 'تمت قراءة معرف بطاقة NFC!' : 'NFC UID captured!', 'success');
+        }
+      };
+      return;
+    } catch (_) {}
+  }
+  if (inp) { inp.focus(); toast(ar ? 'وجّه البطاقة لقارئ NFC أو أدخل المعرف يدويًا.' : 'Tap card on USB NFC reader or type UID.', 'info'); }
+}
 async function importStudentsExcel(input) {
   const file = input.files?.[0]; if (!file) return;
   try {
@@ -2105,20 +2125,21 @@ async function quickMark(studentId, status) {
 
 async function renderScanner() {
   stopQrCamera();
+  stopNfcReader();
   const host = document.getElementById('att-body');
-  const [lecs, cands] = await Promise.all([api('/lectures'), api('/attendance/candidates')]);
+  const lecs = await api('/lectures');
   const openLecs = lecs.filter(l => l.status !== 'closed');
   if (!state.activeLectureId && openLecs.length) state.activeLectureId = (openLecs.find(l => l.status === 'active') || openLecs[0]).id;
   const snap = state.activeLectureId ? await api(`/attendance/session/${state.activeLectureId}`).catch(() => null) : null;
   const isLive = snap && snap.lecture.status === 'active';
-  const mode = state.scanMode || 'camera';
+  const mode = state.scanMode === 'nfc' ? 'nfc' : 'camera';
+  state.scanMode = mode;
   const ar = state.lang === 'ar';
   const modeMeta = {
     camera: { icon: 'camera', ready: ar ? 'جاهز لمسح QR بالكاميرا' : 'Ready for Camera QR', label: ar ? 'كاميرا QR' : 'Camera QR' },
-    reader: { icon: 'qr_reader', ready: ar ? 'جاهز لقارئ QR' : 'Ready for QR Reader', label: ar ? 'قارئ QR' : 'QR Reader' },
-    fingerprint: { icon: 'fingerprint', ready: ar ? 'جاهز لمسح البصمة' : 'Ready for Fingerprint', label: ar ? 'البصمة' : 'Fingerprint' },
+    nfc: { icon: 'nfc', ready: ar ? 'جاهز لقراءة بطاقة NFC' : 'Ready for NFC Tap', label: ar ? 'قارئ NFC' : 'NFC Reader' },
   };
-  const curMeta = modeMeta[mode] || modeMeta.camera;
+  const curMeta = modeMeta[mode];
 
   host.innerHTML = `
     <div class="glass toolbar" style="margin-bottom:14px">
@@ -2133,7 +2154,7 @@ async function renderScanner() {
       <div class="glass scanner-stage">
         <div style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <div style="display:flex;gap:6px;flex-wrap:wrap">
-            ${(['camera','reader','fingerprint']).map(m => `<button type="button" class="tab-btn ${mode===m?'active':''}" style="display:inline-flex;align-items:center;gap:6px;padding:7px 14px;font-size:12.5px" onclick="setScanMode('${m}')">${icon(modeMeta[m].icon, 16)}<span>${modeMeta[m].label}</span></button>`).join('')}
+            ${(['camera','nfc']).map(m => `<button type="button" class="tab-btn ${mode===m?'active':''}" style="display:inline-flex;align-items:center;gap:6px;padding:7px 14px;font-size:12.5px" onclick="setScanMode('${m}')">${icon(modeMeta[m].icon, 16)}<span>${modeMeta[m].label}</span></button>`).join('')}
           </div>
           <button type="button" class="btn btn-ghost btn-sm" id="sound-btn" onclick="state.soundMuted=!state.soundMuted;this.textContent=state.soundMuted?(state.lang==='ar'?'صوت: صامت':'Sound: Off'):(state.lang==='ar'?'صوت: مفعل':'Sound: On')">${state.soundMuted ? 'Sound: Off' : 'Sound: On'}</button>
         </div>
@@ -2153,10 +2174,10 @@ async function renderScanner() {
             <div id="cam-status" style="display:none;position:absolute;bottom:10px;left:50%;transform:translateX(-50%);z-index:3;background:rgba(15,23,42,0.82);color:#38bdf8;font-size:11px;font-weight:700;padding:3px 12px;border-radius:99px;white-space:nowrap;pointer-events:none"></div>
           </div>
         </div>` : `
-        <div class="scanner-ring-wrap">
+        <div class="scanner-ring-wrap" onclick="toggleNfcReader()" style="cursor:pointer">
           <div class="radar-wave"></div><div class="radar-wave w2"></div><div class="radar-wave w3"></div>
           <div class="scanner-ring ${isLive ? 'state-ready' : 'state-idle'}" id="scanner-ring">
-            <div id="scanner-center-icon" style="color:var(--sc);opacity:0.92">${icon(curMeta.icon, 80)}</div>
+            <div id="scanner-center-icon" style="color:var(--sc);opacity:0.92">${icon('nfc', 76)}</div>
             <div class="scan-laser"></div>
           </div>
         </div>`}
@@ -2171,20 +2192,17 @@ async function renderScanner() {
           <select id="cam-sel" onchange="if(_camStream){stopQrCamera();toggleQrCamera();}" style="flex:1;min-width:180px"><option value="">Default Camera (Laptop / USB)</option></select>
           <button type="button" class="btn btn-primary btn-sm" id="cam-toggle-btn" onclick="toggleQrCamera()">Start Camera QR</button>
           <input id="qr-scan-in" type="hidden"/>
-        </div>` : ''}
-
-        ${mode === 'reader' ? `
-        <form onsubmit="event.preventDefault();triggerQrScan()" style="width:100%;display:flex;gap:8px;margin-top:12px">
-          <input id="qr-scan-in" placeholder="Scan Student QR Card here (USB QR Reader) or enter Student ID..." autocomplete="off"/>
-          <button class="btn btn-emerald" type="submit">Scan QR</button>
-        </form>` : ''}
-
-        ${mode === 'fingerprint' ? `
-        <div style="width:100%;display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center">
-          <select id="mock-fp" style="flex:1;min-width:200px">${cands.map(c => `<option value="${esc(c.fingerprint_id || '')}">${esc(c.label)} [${esc(c.section)}] (${esc(c.fingerprint_id || 'NO-FP')})</option>`).join('')}</select>
-          <button class="btn btn-primary" onclick="triggerScan()">Simulate Fingerprint</button>
-          <button class="btn btn-ghost" onclick="triggerScan('FP-UNKNOWN-000')">Test Unknown</button>
-        </div>` : ''}
+        </div>` : `
+        <div class="glass" style="width:100%;padding:10px 12px;margin-top:12px;display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary btn-sm" id="nfc-toggle-btn" onclick="toggleNfcReader()">${ar ? 'تفعيل قارئ NFC بالهاتف' : 'Start Phone NFC'}</button>
+            <span class="muted" style="font-size:11.5px">${'NDEFReader' in window ? (ar ? 'جاهز — قرّب بطاقة الطالب من ظهر الهاتف' : 'Ready — tap card on phone') : (ar ? 'على الحاسوب/آيفون: استخدم قارئ NFC USB أو أدخل معرف البطاقة أدناه' : 'Desktop/iOS: use USB NFC reader or enter UID below')}</span>
+          </div>
+          <form onsubmit="event.preventDefault();triggerNfcScan()" style="display:flex;gap:8px">
+            <input id="nfc-scan-in" placeholder="${ar ? 'مرّر البطاقة على قارئ NFC USB أو أدخل المعرف / الرقم الجامعي...' : 'Tap card on USB NFC reader or enter UID / Student ID...'}" autocomplete="off"/>
+            <button class="btn btn-emerald" type="submit">${ar ? 'تسجيل NFC' : 'Tap NFC'}</button>
+          </form>
+        </div>`}
       </div>
       <div class="glass" style="padding:18px;display:flex;flex-direction:column;gap:12px">
         <div class="section-title">Session Summary</div>
@@ -2195,13 +2213,71 @@ async function renderScanner() {
         </tbody></table></div>
       </div>
     </div>`;
-  if (mode === 'reader' && isLive) setTimeout(() => document.getElementById('qr-scan-in')?.focus(), 80);
+  if (mode === 'nfc' && isLive) setTimeout(() => document.getElementById('nfc-scan-in')?.focus(), 80);
   if (mode === 'camera') populateCameraList();
 }
 function setScanMode(mode) {
   stopQrCamera();
+  stopNfcReader();
   state.scanMode = mode;
   renderScanner();
+}
+
+let _nfcAbort = null;
+function stopNfcReader() {
+  if (_nfcAbort) { try { _nfcAbort.abort(); } catch (_) {} _nfcAbort = null; }
+  const btn = document.getElementById('nfc-toggle-btn');
+  if (btn) btn.textContent = state.lang === 'ar' ? 'تفعيل قارئ NFC بالهاتف' : 'Start Phone NFC';
+}
+async function toggleNfcReader() {
+  const ar = state.lang === 'ar';
+  if (_nfcAbort) { stopNfcReader(); return; }
+  if (!('NDEFReader' in window)) {
+    toast(ar ? 'متصفح هذا الجهاز لا يدعم Web NFC المباشر (يعمل على Android Chrome، أو استخدم قارئ NFC USB أدناه).' : 'Web NFC requires Android Chrome; use USB NFC input below.', 'warning');
+    document.getElementById('nfc-scan-in')?.focus();
+    return;
+  }
+  try {
+    _nfcAbort = new AbortController();
+    const ndef = new NDEFReader();
+    await ndef.scan({ signal: _nfcAbort.signal });
+    const btn = document.getElementById('nfc-toggle-btn');
+    if (btn) btn.textContent = ar ? 'إيقاف قارئ NFC' : 'Stop NFC Reader';
+    toast(ar ? 'قارئ NFC مفعّل — قرّب بطاقة الطالب من الهاتف.' : 'NFC Reader active — tap student card.', 'success');
+    ndef.onreading = ev => {
+      let txt = '';
+      try {
+        for (const rec of (ev.message?.records || [])) {
+          if (rec.recordType === 'text') {
+            txt = new TextDecoder(rec.encoding || 'utf-8').decode(rec.data);
+            break;
+          }
+        }
+      } catch (_) {}
+      triggerNfcScan(ev.serialNumber || '', txt);
+    };
+  } catch (err) {
+    stopNfcReader();
+    toast(err.message || 'NFC error', 'error');
+  }
+}
+async function triggerNfcScan(forcedUid = null, forcedPayload = '') {
+  const ar = state.lang === 'ar';
+  if (!state.activeLectureId) { toast(ar ? 'اختر محاضرة أولًا.' : 'Select a lecture first.', 'warning'); return; }
+  const inp = document.getElementById('nfc-scan-in');
+  const uid = (forcedUid !== null ? forcedUid : (inp?.value || '')).trim();
+  const payload = (forcedPayload || '').trim();
+  if (inp && forcedUid === null) inp.value = '';
+  if (!uid && !payload) return;
+  const ring = document.getElementById('scanner-ring'), head = document.getElementById('sc-head'), sub = document.getElementById('sc-sub');
+  setRingState(ring, 'state-scanning');
+  head.textContent = ar ? 'جارٍ قراءة بطاقة NFC...' : 'Reading NFC Card...'; head.style.color = 'var(--violet)';
+  sub.textContent = ar ? 'جارٍ التحقق من البطاقة' : 'Verifying NFC card';
+  try {
+    const res = await api('/attendance/scan-nfc', { method: 'POST', body: { lecture_id: state.activeLectureId, nfc_uid: uid, qr_payload: payload } });
+    await showScanOutcome(res);
+  } catch (err) { toast(err.message, 'error'); }
+  inp?.focus();
 }
 
 let _camStream = null, _camLoopId = null, _lastQr = { code: '', at: 0 };
@@ -2388,27 +2464,11 @@ async function showScanOutcome(res) {
     if (rEl) {
       setRingState(rEl, 'state-ready');
       const readyTxt = state.scanMode === 'camera' ? (ar ? 'جاهز لمسح QR بالكاميرا' : 'Ready for Camera QR')
-        : state.scanMode === 'reader' ? (ar ? 'جاهز لقارئ QR' : 'Ready for QR Reader')
-        : (ar ? 'جاهز لمسح البصمة' : 'Ready for Fingerprint');
+        : (ar ? 'جاهز لقراءة بطاقة NFC' : 'Ready for NFC Tap');
       document.getElementById('sc-head').textContent = readyTxt;
       document.getElementById('sc-head').style.color = 'var(--cyan)';
     }
   }, 2400);
-}
-
-async function triggerScan(forcedFp = null) {
-  if (!state.activeLectureId) { toast('Select a lecture first.', 'warning'); return; }
-  const fp = forcedFp ?? document.getElementById('mock-fp')?.value;
-  if (!fp) { toast('Selected student has no enrolled Fingerprint ID.', 'warning'); return; }
-  const ring = document.getElementById('scanner-ring'), head = document.getElementById('sc-head'), sub = document.getElementById('sc-sub');
-  setRingState(ring, 'state-scanning');
-  head.textContent = 'Scanning Fingerprint...'; head.style.color = 'var(--violet)';
-  sub.textContent = 'Verifying biometric template';
-  await new Promise(r => setTimeout(r, 420));
-  try {
-    const res = await api('/attendance/scan', { method: 'POST', body: { lecture_id: state.activeLectureId, fingerprint_id: fp } });
-    await showScanOutcome(res);
-  } catch (err) { toast(err.message, 'error'); }
 }
 
 async function renderAttendanceRecords() {
@@ -3057,7 +3117,7 @@ const AR_DICT = {
   "present": "حاضر", "late": "متأخر", "absent": "غائب", "excused": "مجاز", "scheduled": "مجدولة", "closed": "مغلقة",
   "success": "ناجح", "failure": "فشل", "suspended": "موقوف", "graduated": "متخرج", "withdrawn": "منسحب",
   "Present": "حاضر", "Late": "متأخر", "Absent": "غائب", "Excused": "مجاز بعذر", "Monthly Attendance": "الحضور الشهري", "Rate": "النسبة",
-  "Method": "الطريقة", "biometric": "بصمة", "qr": "QR", "manual": "يدوي", "system": "تلقائي",
+  "Method": "الطريقة", "biometric": "بصمة", "qr": "QR", "nfc": "NFC", "manual": "يدوي", "system": "تلقائي",
   "Absence Warnings & Critical Alerts": "تنبيهات الغياب والإنذارات الحرجة",
   "First Warning (10%+)": "إنذار أول (10%+)", "Final Warning (15%+)": "إنذار نهائي (15%+)", "Dismissal Risk (20%+)": "حرمان بالغياب (20%+)",
   "Default Camera (Laptop / USB)": "الكاميرا الافتراضية (لابتوب / USB)",

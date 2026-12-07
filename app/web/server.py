@@ -576,6 +576,18 @@ def make_handler(services: ServiceContainer):
                         "recorded_at": r.recorded_at,
                     })
                     return
+                if method == "POST" and len(parts) == 3 and parts[2] == "scan-nfc":
+                    b = self._read_json()
+                    lid = _parse_int(str(b.get("lecture_id") or ""))
+                    r = services.attendance.record_by_nfc(
+                        lid, nfc_uid=str(b.get("nfc_uid", "")), qr_payload=str(b.get("qr_payload", "")),
+                    )
+                    self._send_json({
+                        "outcome": r.outcome.value, "ok": r.ok, "title": r.title, "message": r.message,
+                        "student": r.student, "lecture": r.lecture, "status": r.status,
+                        "recorded_at": r.recorded_at,
+                    })
+                    return
                 if len(parts) == 3:
                     rid = _parse_int(parts[2])
                     if method == "PUT":
