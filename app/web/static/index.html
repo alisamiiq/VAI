@@ -455,7 +455,7 @@
     <aside class="glass sidebar" id="sidebar">
       <div class="brand-box">
         <div id="sidebar-logo-slot"></div>
-        <div class="brand-sub">Verified Attendance</div>
+        <div class="brand-sub">Verified Attendance · V1.24</div>
       </div>
       <nav class="nav-list" id="nav-list">
         <div class="nav-indicator" id="nav-indicator"></div>
@@ -479,9 +479,7 @@
       <section class="page" id="page-dashboard"></section>
       <section class="page" id="page-master"></section>
       <section class="page" id="page-departments"></section>
-      <section class="page" id="page-students"></section>
       <section class="page" id="page-subjects"></section>
-      <section class="page" id="page-sections"></section>
       <section class="page" id="page-lectures"></section>
       <section class="page" id="page-attendance"></section>
       <section class="page" id="page-reports"></section>
@@ -938,7 +936,7 @@ function navigate(key, opts = {}) {
   }
 
   const loaders = {
-    dashboard: loadDashboard, master: loadMaster, departments: loadDepartments, students: loadStudents, subjects: loadSubjects, sections: loadSections,
+    dashboard: loadDashboard, master: loadMaster, departments: loadDepartments, subjects: loadSubjects,
     lectures: loadLectures, attendance: loadAttendance, reports: loadReports, accounts: loadAccounts, settings: loadSettings,
   };
   loaders[key]?.();
@@ -1501,31 +1499,6 @@ async function delDepartment(id) {
   catch (e) { toast(e.message, 'error'); }
 }
 
-/* ---------- Students ---------- */
-async function loadStudents() {
-  const el = document.getElementById('page-students');
-  const can = hasPerm('manage_students');
-  const [sections, rows] = await Promise.all([api('/sections').catch(() => []), api('/students')]);
-  el.innerHTML = `
-    <div class="page-header"><div><div class="page-title">Students</div><div class="page-sub">Directory, biometric templates and individual profiles</div></div>
-      ${can ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn btn-ghost" href="/api/students/excel-template" download>Excel Template</a><label class="btn" style="cursor:pointer">Import Excel (.xlsx)<input type="file" accept=".xlsx" style="display:none" onchange="importStudentsExcel(this)"/></label><button class="btn btn-primary" onclick="editStudent()">Add Student</button></div>` : ''}
-    </div>
-    <div class="glass toolbar">
-      <input id="st-q" placeholder="Search name, Student ID or fingerprint..." oninput="filterStudents()"/>
-      <select id="st-sec" onchange="filterStudents()"><option value="">All Sections</option>${sections.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join('')}</select>
-      <select id="st-st" onchange="filterStudents()"><option value="">All Statuses</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="graduated">Graduated</option></select>
-    </div>
-    <div id="st-host"></div>`;
-  window._studentsCache = rows; window._sectionsCache = sections;
-  renderStudentsTable(rows);
-}
-async function filterStudents() {
-  const q = encodeURIComponent(document.getElementById('st-q')?.value || '');
-  const sec = document.getElementById('st-sec')?.value || '';
-  const st = document.getElementById('st-st')?.value || '';
-  const rows = await api(`/students?search=${q}&section_id=${sec}&status=${st}`);
-  window._studentsCache = rows; renderStudentsTable(rows);
-}
 const STAGES_AR = ['المرحلة الأولى', 'المرحلة الثانية', 'المرحلة الثالثة', 'المرحلة الرابعة', 'المرحلة الخامسة', 'المرحلة السادسة'];
 
 function renderStudentsTable(rows) {
@@ -1570,7 +1543,7 @@ async function transferSingleModal(studentId, studentName) {
       closeModal();
       toast(ar ? 'تم نقل الطالب مع جميع بياناته.' : 'Student transferred.', 'success');
       refreshNavDeptTree();
-      if (state.page === 'departments') loadDepartments(); else loadStudents();
+      loadDepartments();
     } catch (err) { modalError(err.message); }
   };
 }
@@ -1651,7 +1624,7 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
 
   document.getElementById('st-form').onsubmit = async e => {
     e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
-    try { await api(s ? `/students/${s.id}` : '/students', { method: s ? 'PUT' : 'POST', body: fd }); closeModal(); toast('Student saved.', 'success'); refreshNavDeptTree(); if (state.page === 'departments') loadDepartments(); else loadStudents(); }
+    try { await api(s ? `/students/${s.id}` : '/students', { method: s ? 'PUT' : 'POST', body: fd }); closeModal(); toast('Student saved.', 'success'); refreshNavDeptTree(); loadDepartments(); }
     catch (err) { modalError(err.message); }
   };
 }
@@ -1664,11 +1637,11 @@ async function importStudentsExcel(input) {
     if (!res.ok) throw new Error(data.error || 'Import failed');
     toast(`Imported ${data.added} student(s) (${data.skipped} skipped).`, 'success');
     refreshNavDeptTree();
-    if (state.page === 'departments') loadDepartments(); else loadStudents();
+    loadDepartments();
   } catch (err) { toast(err.message, 'error'); }
   input.value = '';
 }
-async function delStudent(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذا الطالب وسجلاته؟':'Delete this student and their records?'))) return; await api(`/students/${id}`, { method: 'DELETE' }); toast('Student removed.', 'warning'); refreshNavDeptTree(); if (state.page === 'departments') loadDepartments(); else loadStudents(); }
+async function delStudent(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذا الطالب وسجلاته؟':'Delete this student and their records?'))) return; await api(`/students/${id}`, { method: 'DELETE' }); toast('Student removed.', 'warning'); refreshNavDeptTree(); loadDepartments(); }
 function buildLuxuryCardFaces(d, s, ar) {
   const lbl = ar
     ? { title: 'بطاقة حضور المحاضرات', name: 'اسم الطالب', id: 'الرقم الجامعي', dept: 'القسم', sec: 'الشعبة',
@@ -1940,30 +1913,6 @@ function editSubject(id = null) {
 async function delSubject(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذه المادة الدراسية؟':'Delete this subject?'))) return; try { await api(`/subjects/${id}`, { method: 'DELETE' }); toast('Subject deleted.', 'warning'); loadSubjects(); } catch (e) { toast(e.message, 'error'); } }
 
 /* ---------- Sections ---------- */
-async function loadSections() {
-  const el = document.getElementById('page-sections'), can = hasPerm('manage_sections');
-  const [rows, subs] = await Promise.all([api('/sections'), api('/subjects').catch(() => [])]);
-  window._sectionsCache = rows; window._subjectsCache = subs;
-  el.innerHTML = `<div class="page-header"><div><div class="page-title">Sections</div><div class="page-sub">Departments, student cohorts and linked subjects</div></div>
-    ${can ? `<button class="btn btn-primary" onclick="editSection()">Add Section</button>` : ''}</div>
-    ${rows.length ? `<div class="glass table-card"><table><thead><tr><th>Section</th><th>Department</th><th>Students</th><th>Subjects</th><th>Actions</th></tr></thead><tbody>
-      ${rows.map(s => `<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.department)}</td><td>${s.students}</td><td>${esc(s.subjects)}</td>
-        <td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="printSectionCards(${s.id})">Print Cards (A4)</button>${can ? `<button class="btn btn-ghost btn-sm" onclick="assignSecStudents(${s.id},'${esc(s.name)}')">Students</button><button class="btn btn-ghost btn-sm" onclick="editSection(${s.id})">Edit</button><button class="btn btn-danger btn-sm" onclick="delSection(${s.id})">Delete</button>` : ''}</td></tr>`).join('')}
-    </tbody></table></div>` : `<div class="glass empty-state">${icon('sections', 38)}<div class="section-title">No Sections Yet</div><div class="muted">Create a section to group students and subjects.</div>${can ? `<button class="btn btn-primary" onclick="editSection()">Add Section</button>` : ''}</div>`}`;
-}
-async function assignSecStudents(secId, secName) {
-  const students = await api('/students');
-  openModal(`${secName} — Students`, `<form id="asg-form">
-    <div class="check-list" style="max-height:260px">${students.map(st=>`<label class="check-row"><input type="checkbox" name="st" value="${st.id}" ${st.section_id===secId?'checked':''}/><span><b>${esc(st.full_name)}</b> (${esc(st.student_number)}) — ${esc(st.section)}</span></label>`).join('') || '<span class="muted">No Students Yet</span>'}</div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Changes</button></div>
-  </form>`);
-  document.getElementById('asg-form').onsubmit = async e => {
-    e.preventDefault();
-    const student_ids = [...e.target.querySelectorAll('input[name=st]:checked')].map(c => Number(c.value));
-    try { const r = await api(`/sections/${secId}/students`, { method: 'POST', body: { student_ids } }); closeModal(); toast(`Assigned ${r.count} student(s).`, 'success'); loadSections(); }
-    catch (err) { modalError(err.message); }
-  };
-}
 function editSection(id = null, presetDept = '') {
   const s = id ? (window._sectionsCache || []).find(x => x.id === id) : null;
   const subs = window._subjectsCache || [];
@@ -1982,11 +1931,11 @@ function editSection(id = null, presetDept = '') {
   document.getElementById('sec-form').onsubmit = async e => {
     e.preventDefault(); const f = e.target;
     const subject_ids = [...f.querySelectorAll('input[name=sub]:checked')].map(c => Number(c.value));
-    try { await api(s ? `/sections/${s.id}` : '/sections', { method: s ? 'PUT' : 'POST', body: { name: f.name.value, department: f.department.value, stage: f.stage.value, subject_ids } }); closeModal(); toast('Section saved.', 'success'); refreshNavDeptTree(); if (state.page === 'departments') loadDepartments(); else loadSections(); }
+    try { await api(s ? `/sections/${s.id}` : '/sections', { method: s ? 'PUT' : 'POST', body: { name: f.name.value, department: f.department.value, stage: f.stage.value, subject_ids } }); closeModal(); toast('Section saved.', 'success'); refreshNavDeptTree(); loadDepartments(); }
     catch (err) { modalError(err.message); }
   };
 }
-async function delSection(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذه الشعبة؟':'Delete this section?'))) return; try { await api(`/sections/${id}`, { method: 'DELETE' }); toast('Section deleted.', 'warning'); refreshNavDeptTree(); if (state.page === 'departments') loadDepartments(); else loadSections(); } catch (e) { toast(e.message, 'error'); } }
+async function delSection(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذه الشعبة؟':'Delete this section?'))) return; try { await api(`/sections/${id}`, { method: 'DELETE' }); toast('Section deleted.', 'warning'); refreshNavDeptTree(); loadDepartments(); } catch (e) { toast(e.message, 'error'); } }
 async function printSectionCards(secId) {
   try {
     const d = await api(`/sections/${secId}/id-cards`);
@@ -2918,7 +2867,7 @@ async function loadSettings() {
     <div class="glass credits-pulse" style="padding:20px;max-width:680px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px">
         <div class="section-title">${ar ? 'فريق التطوير والهندسة' : 'Development & Engineering Team'}</div>
-        <span class="badge b-scheduled">${ar ? 'VAI System' : 'VAI System'}</span>
+        <span class="badge b-scheduled">VAI V1.24</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:10px">
         <div style="padding:10px 14px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.2)">
