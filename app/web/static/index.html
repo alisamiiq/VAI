@@ -1644,6 +1644,9 @@ async function enrollNfcUid() {
           toast(ar ? 'تمت قراءة معرف بطاقة NFC!' : 'NFC UID captured!', 'success');
         }
       };
+      ndef.onreadingerror = () => {
+        toast(ar ? 'هذه البطاقة مشفّرة أو ليست بصيغة NDEF (مثل الهوية الوطنية أو بطاقات البنك) — المتصفح لا يقرأها، استخدم بطاقة NTAG213/215 أو قارئ NFC USB.' : 'Card is encrypted / non-NDEF; use an NTAG213/215 tag or USB NFC reader.', 'warning');
+      };
       return;
     } catch (_) {}
   }
@@ -2255,6 +2258,14 @@ async function toggleNfcReader() {
         }
       } catch (_) {}
       triggerNfcScan(ev.serialNumber || '', txt);
+    };
+    ndef.onreadingerror = () => {
+      const msg = ar ? 'هذه البطاقة مشفّرة أو ليست بصيغة NDEF (مثل الهوية الوطنية أو بطاقات البنك) — متصفح الهاتف يقرأ فقط بطاقات NFC القياسية (NTAG)، أما القارئ الخارجي USB فيقرأ جميع البطاقات.' : 'Card is encrypted or non-NDEF. Phone browser reads NDEF tags (NTAG); use a USB NFC reader for raw UIDs.';
+      const ring = document.getElementById('scanner-ring'), head = document.getElementById('sc-head'), sub = document.getElementById('sc-sub');
+      setRingState(ring, 'state-warning');
+      if (head) { head.textContent = ar ? 'بطاقة غير مدعومة عبر المتصفح' : 'Unsupported NFC Card'; head.style.color = 'var(--amber)'; }
+      if (sub) sub.textContent = msg;
+      toast(msg, 'warning');
     };
   } catch (err) {
     stopNfcReader();
