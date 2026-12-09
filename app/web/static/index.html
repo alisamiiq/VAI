@@ -2199,10 +2199,9 @@ async function renderScanner() {
         <div class="glass" style="width:100%;padding:10px 12px;margin-top:12px;display:flex;flex-direction:column;gap:8px">
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <button type="button" class="btn btn-primary btn-sm" id="nfc-toggle-btn" onclick="toggleNfcReader()">${ar ? 'تفعيل قارئ NFC بالهاتف' : 'Start Phone NFC'}</button>
-            <span class="muted" style="font-size:11.5px">${'NDEFReader' in window ? (ar ? 'جاهز — قرّب بطاقة الطالب من ظهر الهاتف' : 'Ready — tap card on phone') : (ar ? 'على الحاسوب/آيفون: استخدم قارئ NFC USB أو أدخل معرف البطاقة أدناه' : 'Desktop/iOS: use USB NFC reader or enter UID below')}</span>
           </div>
           <form onsubmit="event.preventDefault();triggerNfcScan()" style="display:flex;gap:8px">
-            <input id="nfc-scan-in" placeholder="${ar ? 'مرّر البطاقة على قارئ NFC USB أو أدخل المعرف / الرقم الجامعي...' : 'Tap card on USB NFC reader or enter UID / Student ID...'}" autocomplete="off"/>
+            <input id="nfc-scan-in" placeholder="${ar ? 'معرف بطاقة NFC أو الرقم الجامعي...' : 'NFC UID or Student ID...'}" autocomplete="off"/>
             <button class="btn btn-emerald" type="submit">${ar ? 'تسجيل NFC' : 'Tap NFC'}</button>
           </form>
         </div>`}
