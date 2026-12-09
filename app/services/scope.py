@@ -13,7 +13,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.permissions import Principal
-from app.models import AuditLog, Lecture, Student, Subject, section_subjects
+from app.models import Lecture, Student, Subject, section_subjects
 
 
 def own_student(s: Session, p: Principal) -> Student | None:
