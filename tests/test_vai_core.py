@@ -682,8 +682,26 @@ class TestVAICore(unittest.TestCase):
                                "data": f"lec:close:{lid}"}
         })
 
-        # 3. Both Primary Admin (1001) and Instructor (2002) received the .xlsx Excel report!
-        self.assertFalse(any("حدث خطأ" in m[1] for m in sent_messages))
+        # 3. Exercise every Admin menu button to guarantee zero KeyErrors / broken callbacks
+        for cb_data in (
+            "nav:menu", "nav:dashboard", "nav:master",
+            "quick:start", f"quick:subj:{sub}", f"quick:sec:{sub}:{sec}",
+            "lec:list:0", f"lec:view:{lid}", f"att:roster:{lid}:0",
+            "dept:list", f"sec:view:{sec}",
+            "stu:menu", f"stu:view:{st}",
+            "subj:list",
+            "rep:menu", "rep:gen:daily", "rep:gen:percentage", "rep:workbook",
+            "acc:list", "set:menu", "set:toggle:auto_mark_absent",
+        ):
+            self.svc.telegram.handle_update({
+                "callback_query": {"id": f"cb_{cb_data}", "from": {"id": 1001},
+                                   "message": {"message_id": 20, "chat": {"id": 1001}},
+                                   "data": cb_data}
+            })
+
+        # 4. Both Primary Admin (1001) and Instructor (2002) received the .xlsx Excel report, with zero errors!
+        self.assertFalse(any("حدث خطأ" in m[1] or "⚠️" in m[1] for m in sent_messages),
+                         f"Unexpected bot error message: {[m for m in sent_messages if 'حدث خطأ' in m[1] or '⚠️' in m[1]]}")
         doc_cids = [d[0] for d in sent_docs]
         self.assertIn("1001", doc_cids)
         self.assertIn("2002", doc_cids)

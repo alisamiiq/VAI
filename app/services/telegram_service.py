@@ -591,12 +591,13 @@ class TelegramService(BaseService):
         if p.role == "Student":
             prof = self._app.students.profile()
             st = prof["student"]
-            ov = prof["overall"]
+            ov = prof["stats"]
+            rate_val = ov.get("rate") or 0.0
             text = (
                 f"{banner}🎓 <b>بوابة الطالب — VAI</b>\n"
                 f"👤 {_esc(st['full_name'])} (<code>{_esc(st['student_number'])}</code>)\n"
                 f"🏫 الشعبة: {_esc(st['section'])} | المرحلة: {_esc(st.get('stage') or '—')}\n"
-                f"📊 نسبة الحضور: <b>{ov['rate']:.1f}%</b> ({ov['attended']}/{ov['total']})"
+                f"📊 نسبة الحضور: <b>{rate_val:.1f}%</b> ({ov.get('attended', 0)}/{ov.get('expected', 0)})"
             )
             btns = [[{"text": "🔄 تحديث", "callback_data": "nav:menu"},
                      {"text": "🚪 خروج", "callback_data": "auth:logout"}]]
@@ -667,14 +668,14 @@ class TelegramService(BaseService):
     def _render_dashboard(self, chat_id: str, msg_id: int, p) -> None:
         ov = self._app.dashboard.overview()
         k = ov["kpis"]
-        rate = ov.get("overall_rate", 0.0)
+        rate = float(k.get("attendance_rate") or 0.0)
+        today_lecs = ov.get("today_lectures") or []
         lines = [
             "📊 <b>لوحة التحكم — VAI</b>\n",
             f"🎓 إجمالي الطلاب: <b>{k['total_students']}</b>",
-            f"📅 محاضرات اليوم: <b>{k['lectures_today']}</b> (جارية الآن: <b>{k['active_sessions']}</b>)",
+            f"📅 محاضرات اليوم: <b>{len(today_lecs)}</b> (جارية الآن: <b>{k['active_lectures']}</b>)",
             f"📈 نسبة الحضور العامة: <b>{rate:.1f}%</b>",
         ]
-        today_lecs = ov.get("today_lectures") or []
         if today_lecs:
             lines.append("\n<b>محاضرات اليوم:</b>")
             for l in today_lecs[:6]:
@@ -693,14 +694,16 @@ class TelegramService(BaseService):
         lines = [
             "👁️ <b>متابعة المشرف الرئيسي الشاملة</b>\n",
             f"🏛️ الأقسام: <b>{k['departments']}</b> | 🏫 الشعب: <b>{k['sections']}</b>",
-            f"👨‍🏫 الأساتذة: <b>{k['instructors']}</b> | 🎓 الطلاب: <b>{k['students']}</b>",
-            f"📅 محاضرات اليوم: <b>{k['lectures_today']}</b> | 🟢 جارية الآن: <b>{k['active_now']}</b>",
+            f"👥 الحسابات: <b>{k['accounts']}</b> | 🎓 الطلاب: <b>{k['students']}</b>",
+            f"📅 المحاضرات: <b>{k['lectures']}</b> | 📈 نسبة الحضور: <b>{float(k['attendance_rate']):.1f}%</b>",
         ]
         depts = m.get("departments") or []
         if depts:
             lines.append("\n<b>ملخص الأقسام:</b>")
             for d in depts[:8]:
-                lines.append(f"• {_esc(d['name'])}: {d['sections_count']} شعب، {d['students_count']} طالب، حضور {d['rate']:.1f}%")
+                lines.append(
+                    f"• {_esc(d['name'])}: {d['section_count']} شعب، {d['student_count']} طالب، حضور {float(d['attendance_rate']):.1f}%"
+                )
         self._reply(chat_id, msg_id, "\n".join(lines), [
             [{"text": "🔄 تحديث", "callback_data": "nav:master"},
              {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
@@ -925,7 +928,7 @@ class TelegramService(BaseService):
             if len(students) > 20:
                 lines.append(f"... و {len(students) - 20} طالب آخر.")
             btns = []
-            if p.has_any(P.MANAGE_STUDENTS, P.MANAGE_OWN_STUDENTS):
+            if p.has(P.MANAGE_STUDENTS):
                 btns.append([{"text": "➕ إضافة طالب لهذه الشعبة", "callback_data": f"stu:add_sec:{sid}"}])
             btns.append([{"text": "🔙 الأقسام", "callback_data": "dept:list"},
                          {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
@@ -943,7 +946,7 @@ class TelegramService(BaseService):
             btns = [
                 [{"text": "🔎 بحث عن طالب", "callback_data": "stu:search"}],
             ]
-            if p.has_any(P.MANAGE_STUDENTS, P.MANAGE_OWN_STUDENTS):
+            if p.has(P.MANAGE_STUDENTS):
                 btns.append([{"text": "➕ إضافة طالب جديد", "callback_data": "stu:add"}])
             btns.append([{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
             self._reply(chat_id, msg_id, "🎓 <b>إدارة الطلاب</b>\nاختر إجراءً:", btns)
@@ -966,13 +969,14 @@ class TelegramService(BaseService):
             st_id = int(args[1])
             prof = self._app.students.profile(st_id)
             st = prof["student"]
-            ov = prof["overall"]
+            ov = prof["stats"]
+            rate_val = ov.get("rate") or 0.0
             text = (
                 f"🎓 <b>ملف الطالب</b>\n"
                 f"👤 الاسم: <b>{_esc(st['full_name'])}</b>\n"
                 f"🆔 الكود: <code>{_esc(st['student_number'])}</code>\n"
                 f"🏫 الشعبة: {_esc(st['section'])} | المرحلة: {_esc(st.get('stage') or '—')}\n"
-                f"📊 نسبة الحضور: <b>{ov['rate']:.1f}%</b> ({ov['attended']}/{ov['total']})"
+                f"📊 نسبة الحضور: <b>{rate_val:.1f}%</b> ({ov.get('attended', 0)}/{ov.get('expected', 0)})"
             )
             btns = []
             if p.has(P.MANAGE_SECTIONS) or p.has(P.MANAGE_STUDENTS):
@@ -1013,7 +1017,7 @@ class TelegramService(BaseService):
             for s in subjs[:20]:
                 lines.append(f"• <code>{_esc(s['code'])}</code> — <b>{_esc(s['name'])}</b> ({_esc(s['instructor'] or '—')})")
             btns = []
-            if p.has_any(P.MANAGE_SUBJECTS, P.MANAGE_OWN_SUBJECTS):
+            if p.has(P.MANAGE_SUBJECTS):
                 btns.append([{"text": "➕ إضافة مادة جديدة", "callback_data": "subj:add"}])
             btns.append([{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
             self._reply(chat_id, msg_id, "\n".join(lines), btns)
@@ -1028,9 +1032,9 @@ class TelegramService(BaseService):
         if act == "menu":
             btns = [
                 [{"text": "📅 التقرير اليومي", "callback_data": "rep:gen:daily"},
-                 {"text": "📆 التقرير الأسبوعي", "callback_data": "rep:gen:weekly"}],
-                [{"text": "🗓️ التقرير الشهري", "callback_data": "rep:gen:monthly"},
-                 {"text": "⚠️ المتدني حضورهم", "callback_data": "rep:gen:low_attendance"}],
+                 {"text": "🗓️ التقرير الشهري", "callback_data": "rep:gen:monthly"}],
+                [{"text": "🏫 تقرير الشعب", "callback_data": "rep:gen:section"},
+                 {"text": "📊 نسب الحضور", "callback_data": "rep:gen:percentage"}],
                 [{"text": "📥 تصدير ملف Excel الشامل", "callback_data": "rep:workbook"}],
                 [{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
             ]
@@ -1040,10 +1044,11 @@ class TelegramService(BaseService):
         if act == "gen" and len(args) >= 2:
             key = args[1]
             today = date.today()
-            d_from = today if key == "daily" else (today - timedelta(days=7 if key == "weekly" else 30))
+            d_from = today if key == "daily" else (today - timedelta(days=30))
             rep = self._app.reports.generate(key, date_from=d_from, date_to=today)
             lines = [f"📊 <b>{_esc(rep.title)}</b>\n"]
-            for k_sum, v_sum in (rep.summary or {}).items():
+            summary_items = rep.summary.items() if isinstance(rep.summary, dict) else (rep.summary or [])
+            for k_sum, v_sum in summary_items:
                 lines.append(f"• {_esc(k_sum)}: <b>{_esc(v_sum)}</b>")
             lines.append(f"\nعدد السجلات: <b>{len(rep.rows)}</b>")
             uni = str(self.ctx.settings.value("university_name") or "VAI")
@@ -1061,7 +1066,7 @@ class TelegramService(BaseService):
             uni = str(self.ctx.settings.value("university_name") or "VAI")
             with tempfile.TemporaryDirectory() as td:
                 fname = f"VAI_Full_Report_{date.today().isoformat()}.xlsx"
-                out = export_full_workbook(Path(td) / fname, [
+                out = export_full_workbook([
                     ("Students", ["ID", "Name", "Section", "Stage", "Status"],
                      [[s["student_number"], s["full_name"], s["section"], s.get("stage", ""), s["status"]] for s in students]),
                     ("Subjects", ["Code", "Subject", "Instructor", "Sections", "Lectures"],
@@ -1070,7 +1075,7 @@ class TelegramService(BaseService):
                      [[fmt_date(l["date"]), fmt_time(l["start_time"]), fmt_time(l["end_time"]),
                        l["subject"], l["section"], l["instructor"], l["attended"], l["enrolled"], l["status"]]
                       for l in lectures]),
-                ], university_name=uni)
+                ], Path(td) / fname, university_name=uni)
                 self._send_document(chat_id, fname, out.read_bytes(), "📥 <b>ملف Excel الشامل لنظام VAI</b>")
 
     # ---- Accounts & Settings -------------------------------------------
