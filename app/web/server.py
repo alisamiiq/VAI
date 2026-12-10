@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import secrets
 import tempfile
 from datetime import date, datetime, time
 from email.message import Message
@@ -229,7 +230,8 @@ def make_handler(services: ServiceContainer):
                 return
 
             try:
-                self._verify_csrf(method)
+                if not (method == "POST" and path == "/api/telegram/webhook"):
+                    self._verify_csrf(method)
                 self._route_api(method, path, qs)
             except VAIError as exc:
                 self._send_json({"error": exc.message, "field": exc.field}, status=_status_for(exc))
@@ -765,6 +767,35 @@ def make_handler(services: ServiceContainer):
                     return
                 if method == "POST" and sub == "now":
                     self._send_json(services.sync.sync_now())
+                    return
+
+            if res == "telegram":
+                sub = parts[2] if len(parts) > 2 else ""
+                if method == "POST" and sub == "webhook":
+                    expected = services.telegram.webhook_secret()
+                    if expected:
+                        got = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+                        if not secrets.compare_digest(got, expected):
+                            raise PermissionDeniedError("Invalid Telegram webhook secret.")
+                    self._send_json(services.telegram.handle_update(self._read_json()))
+                    return
+                if method == "GET" and sub == "status":
+                    self._send_json(services.telegram.status())
+                    return
+                if method == "POST" and sub == "setup-webhook":
+                    b = self._read_json()
+                    host = self.headers.get("Host") or ""
+                    proto = "https" if (self._is_https() or (host and "localhost" not in host and not host.startswith("127."))) else "http"
+                    base_url = (b.get("base_url") or (f"{proto}://{host}" if host else "")).strip()
+                    self._send_json(services.telegram.setup_webhook(base_url))
+                    return
+                if method == "POST" and sub == "test":
+                    self._send_json(services.telegram.send_test_message())
+                    return
+                if method == "POST" and sub == "unlink":
+                    b = self._read_json()
+                    services.telegram.unlink_chat(str(b.get("chat_id") or ""))
+                    self._send_json({"ok": True})
                     return
 
             raise NotFoundError("Endpoint not found.")

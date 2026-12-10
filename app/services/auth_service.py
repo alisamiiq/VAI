@@ -1,6 +1,8 @@
 """Authentication, first-run administrator setup and session management."""
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import re
 import secrets
 import threading
@@ -37,6 +39,9 @@ def validate_name(name: str) -> str:
 class AuthService(BaseService):
     _PRINCIPAL_TTL = 10.0          # seconds a validated principal is cached in memory
     _TOUCH_INTERVAL = 60           # seconds between last_seen writes
+    _override_principal: contextvars.ContextVar[Principal | None] = contextvars.ContextVar(
+        "vai_override_principal", default=None
+    )
 
     def __init__(self, ctx) -> None:
         super().__init__(ctx)
@@ -228,7 +233,24 @@ class AuthService(BaseService):
         self.ctx.tokens.set(None)
 
     # ---- session validation ------------------------------------------------
+    @contextlib.contextmanager
+    def run_as_user(self, user_id: int):
+        """Temporarily execute service calls under ``user_id`` (for Telegram / internal automation)."""
+        with self.db.session() as s:
+            user = s.get(User, user_id)
+            if user is None or not user.is_active:
+                raise AuthenticationError("Account is disabled or does not exist.")
+            principal = self._principal_from(s, user, None)
+        tok = self._override_principal.set(principal)
+        try:
+            yield principal
+        finally:
+            self._override_principal.reset(tok)
+
     def current_principal(self) -> Principal:
+        override = self._override_principal.get()
+        if override is not None:
+            return override
         token = self.ctx.tokens.get()
         if not token:
             raise SessionExpiredError("Please sign in.")

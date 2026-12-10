@@ -31,6 +31,10 @@ _SCHEMA: dict[str, tuple[type, float | None, float | None]] = {
     "backup_retention": (int, 1, 100),
     "cloud_sync_url": (str, None, None),
     "auto_sync": (bool, None, None),
+    "telegram_bot_token": (str, None, None),
+    "telegram_webhook_secret": (str, None, None),
+    "telegram_admin_chat_id": (str, None, None),
+    "telegram_auto_send_excel": (bool, None, None),
 }
 
 
@@ -58,8 +62,12 @@ class SettingsService(BaseService):
 
     # ---- public API -----------------------------------------------------
     def get_all(self) -> dict[str, Any]:
-        self.principal()  # any authenticated user may read
-        return {k: self.value(k) for k in _SCHEMA}
+        p = self.principal()  # any authenticated user may read
+        out = {k: self.value(k) for k in _SCHEMA}
+        if not p.has(P.MANAGE_SETTINGS):
+            out["telegram_bot_token"] = ""
+            out["telegram_webhook_secret"] = ""
+        return out
 
     def update(self, changes: dict[str, Any]) -> dict[str, Any]:
         p = self.authorize(P.MANAGE_SETTINGS)

@@ -5,10 +5,10 @@ from app.models.academic import (
     Attendance, AttendanceMethod, AttendanceStatus, Department, Lecture, LectureStatus, Section,
     Student, StudentStatus, Subject, section_subjects,
 )
-from app.models.system import Setting
+from app.models.system import Setting, TelegramLink
 
 __all__ = [
     "Base", "TimestampMixin", "AuditLog", "Permission", "Role", "User", "UserSession", "role_permissions",
     "Attendance", "AttendanceMethod", "AttendanceStatus", "Department", "Lecture", "LectureStatus",
-    "Section", "Student", "StudentStatus", "Subject", "section_subjects", "Setting",
+    "Section", "Student", "StudentStatus", "Subject", "section_subjects", "Setting", "TelegramLink",
 ]

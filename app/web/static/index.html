@@ -2926,6 +2926,24 @@ async function loadSettings() {
         </div>
       </form>
     </div>` : ''}
+    ${hasPerm('manage_settings') ? `<div class="glass" style="padding:20px;max-width:680px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap">
+        <div class="section-title">${ar ? 'بوت التليجرام والتحكم التلقائي (Telegram Bot)' : 'Telegram Bot Integration'}</div>
+        <span id="tg-status-pill" class="badge ${cfg.telegram_bot_token ? 'b-active' : 'b-scheduled'}">${cfg.telegram_bot_token ? (ar ? 'مربوط' : 'Configured') : (ar ? 'غير مربوط' : 'Not Configured')}</span>
+      </div>
+      <p class="muted" style="margin-bottom:12px">${ar ? 'تحكم بالنظام بالكامل من تليجرام مع إرسال ملف Excel الحضور تلقائياً للمشرف الرئيسي والأستاذ فور إنهاء أي محاضرة.' : 'Control VAI from Telegram and auto-send attendance Excel sheets to the primary admin and instructor when any lecture closes.'}</p>
+      <form id="tg-form">
+        <div class="field"><label class="field-lbl">Bot Token (@BotFather)</label><input id="tg-token-in" type="password" autocomplete="off" value="${esc(cfg.telegram_bot_token || '')}" placeholder="123456789:ABCdef..."/></div>
+        <div class="field"><label class="field-lbl">${ar ? 'معرّف تليجرام للمشرف الرئيسي (اختياري — يُربط تلقائياً عند تسجيل الدخول بالبوت)' : 'Primary Admin Chat ID (optional)'}</label><input id="tg-admin-cid-in" type="text" value="${esc(cfg.telegram_admin_chat_id || '')}" placeholder="e.g. 123456789"/></div>
+        <label class="check-row" style="margin-bottom:12px"><input id="tg-auto-excel-cb" type="checkbox" ${cfg.telegram_auto_send_excel !== false ? 'checked' : ''}/><span>${ar ? 'إرسال ملف Excel الحضور تلقائياً عند إنهاء المحاضرة' : 'Auto-send attendance Excel on lecture close'}</span></label>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <button class="btn btn-primary" type="submit">${ar ? 'حفظ وتفعيل البوت' : 'Save & Activate Bot'}</button>
+          <button type="button" class="btn btn-emerald" onclick="testTelegramBot()">${ar ? 'إرسال رسالة تجريبية' : 'Send Test'}</button>
+          <button type="button" class="btn" onclick="checkTelegramStatus()">${ar ? 'فحص الحالة' : 'Check Status'}</button>
+        </div>
+        <div id="tg-status-box" class="muted" style="margin-top:10px;font-size:12px"></div>
+      </form>
+    </div>` : ''}
     ${hasPerm('manage_backup') ? `<div class="glass" style="padding:20px;max-width:680px">
       <div class="section-title" style="margin-bottom:8px">Backup & Portability</div>
       <p class="muted" style="margin-bottom:12px">Create a local SQLite snapshot or export portable JSON.</p>
@@ -2992,6 +3010,40 @@ async function loadSettings() {
       toast(state.lang === 'ar' ? 'تم حفظ إعدادات المزامنة.' : 'Sync settings saved.', 'success');
       initAutoSyncLoop();
       await loadSettings();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  const tgf = document.getElementById('tg-form');
+  if (tgf) tgf.onsubmit = async e => {
+    e.preventDefault();
+    const tok = document.getElementById('tg-token-in')?.value?.trim() || '';
+    const acid = document.getElementById('tg-admin-cid-in')?.value?.trim() || '';
+    const autoEx = !!document.getElementById('tg-auto-excel-cb')?.checked;
+    try {
+      await api('/settings', { method: 'PUT', body: { telegram_bot_token: tok, telegram_admin_chat_id: acid, telegram_auto_send_excel: autoEx } });
+      if (tok && window.location.protocol === 'https:') {
+        const res = await api('/telegram/setup-webhook', { method: 'POST', body: { base_url: window.location.origin } });
+        const botName = res.bot?.username ? `@${res.bot.username}` : '';
+        toast(state.lang === 'ar' ? `تم حفظ وتفعيل البوت ${botName} بنجاح!` : `Telegram Bot ${botName} activated!`, 'success');
+      } else {
+        toast(state.lang === 'ar' ? 'تم حفظ إعدادات التليجرام.' : 'Telegram settings saved.', 'success');
+      }
+      await loadSettings();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  window.checkTelegramStatus = async () => {
+    const box = document.getElementById('tg-status-box');
+    try {
+      const st = await api('/telegram/status');
+      const uname = st.bot?.username ? `@${st.bot.username}` : '—';
+      const cnt = (st.linked_users || []).length;
+      const whUrl = st.webhook?.url || (state.lang === 'ar' ? 'غير مفعّل' : 'Not set');
+      if (box) box.innerHTML = `${state.lang === 'ar' ? 'البوت' : 'Bot'}: <b>${esc(uname)}</b> | ${state.lang === 'ar' ? 'الحسابات المرتبطة' : 'Linked'}: <b>${cnt}</b> | Webhook: <code>${esc(whUrl)}</code>`;
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  window.testTelegramBot = async () => {
+    try {
+      const res = await api('/telegram/test', { method: 'POST', body: {} });
+      toast(state.lang === 'ar' ? `تم إرسال رسالة الاختبار إلى ${res.sent_to} محادثة.` : `Test message sent to ${res.sent_to} chat(s).`, 'success');
     } catch (err) { toast(err.message, 'error'); }
   };
   window.importJsonFile = async input => {

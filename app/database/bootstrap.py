@@ -25,6 +25,10 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "backup_retention": 10,
     "cloud_sync_url": "",
     "auto_sync": True,
+    "telegram_bot_token": "",
+    "telegram_webhook_secret": "",
+    "telegram_admin_chat_id": "",
+    "telegram_auto_send_excel": True,
 }
 
 

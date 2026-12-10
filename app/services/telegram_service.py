@@ -1,0 +1,1179 @@
+"""Telegram Bot integration: webhook controller, RBAC-scoped actions, and auto Excel dispatch."""
+from __future__ import annotations
+
+import html
+import json
+import logging
+import os
+import secrets
+import tempfile
+import urllib.error
+import urllib.request
+import uuid
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import select
+
+from app.core import security
+from app.core.exceptions import AuthenticationError, VAIError
+from app.core.permissions import ADMIN_ROLE, P
+from app.models import Lecture, Role, Student, TelegramLink, User
+from app.reports import export_full_workbook, export_report_to_excel
+from app.services.base import BaseService, clean
+from app.utils.formatting import fmt_date, fmt_time
+
+if TYPE_CHECKING:
+    from app.services.container import ServiceContainer
+
+_log = logging.getLogger("vai.telegram")
+
+_COMMANDS = [
+    {"command": "start", "description": "القائمة الرئيسية / تسجيل الدخول"},
+    {"command": "menu", "description": "عرض القائمة الرئيسية"},
+    {"command": "dashboard", "description": "لوحة التحكم والإحصائيات"},
+    {"command": "quick", "description": "بدء محاضرة سريعة"},
+    {"command": "lectures", "description": "إدارة المحاضرات والحضور"},
+    {"command": "departments", "description": "الأقسام والشعب"},
+    {"command": "students", "description": "البحث وإدارة الطلاب"},
+    {"command": "reports", "description": "التقارير وملفات Excel"},
+    {"command": "logout", "description": "تسجيل الخروج من البوت"},
+]
+
+
+def _esc(val: Any) -> str:
+    return html.escape("" if val is None else str(val), quote=False)
+
+
+class TelegramService(BaseService):
+    """Controls the entire VAI system via Telegram Bot & dispatches Excel reports."""
+
+    def __init__(self, ctx, container: "ServiceContainer") -> None:
+        super().__init__(ctx)
+        self._app = container
+
+    # ---- configuration helpers -----------------------------------------
+    def bot_token(self) -> str:
+        tok = clean(self.ctx.settings.value("telegram_bot_token"))
+        return tok or clean(os.environ.get("TELEGRAM_BOT_TOKEN"))
+
+    def webhook_secret(self) -> str:
+        sec = clean(self.ctx.settings.value("telegram_webhook_secret"))
+        return sec or clean(os.environ.get("TELEGRAM_WEBHOOK_SECRET"))
+
+    def admin_chat_id(self) -> str:
+        cid = clean(self.ctx.settings.value("telegram_admin_chat_id"))
+        return cid or clean(os.environ.get("TELEGRAM_ADMIN_CHAT_ID"))
+
+    def is_configured(self) -> bool:
+        return bool(self.bot_token())
+
+    # ---- Telegram HTTP API (stdlib only) -------------------------------
+    def _api(self, method: str, payload: dict[str, Any] | None = None, *, timeout: float = 10.0) -> dict[str, Any]:
+        token = self.bot_token()
+        if not token:
+            return {"ok": False, "description": "Telegram bot token is not configured."}
+        url = f"https://api.telegram.org/bot{token}/{method}"
+        data = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            url, data=data, method="POST",
+            headers={"Content-Type": "application/json; charset=utf-8"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", "replace")
+            try:
+                return json.loads(raw)
+            except Exception:
+                return {"ok": False, "description": f"HTTP {exc.code}: {raw[:200]}"}
+        except Exception as exc:
+            return {"ok": False, "description": str(exc)}
+
+    def _send_document(self, chat_id: str, filename: str, file_bytes: bytes,
+                       caption: str = "", *, timeout: float = 20.0) -> dict[str, Any]:
+        token = self.bot_token()
+        if not token:
+            return {"ok": False, "description": "Telegram bot token is not configured."}
+        boundary = f"----VAIBoundary{uuid.uuid4().hex}"
+        parts: list[bytes] = []
+
+        def add_field(name: str, val: str) -> None:
+            parts.append(
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{val}\r\n".encode("utf-8")
+            )
+
+        add_field("chat_id", str(chat_id))
+        if caption:
+            add_field("caption", caption[:1024])
+            add_field("parse_mode", "HTML")
+
+        parts.append(
+            (
+                f"--{boundary}\r\n"
+                f"Content-Disposition: form-data; name=\"document\"; filename=\"{filename}\"\r\n"
+                f"Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n"
+            ).encode("utf-8")
+            + file_bytes
+            + b"\r\n"
+        )
+        parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+        body = b"".join(parts)
+
+        url = f"https://api.telegram.org/bot{token}/sendDocument"
+        req = urllib.request.Request(
+            url, data=body, method="POST",
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                     "Content-Length": str(len(body))},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", "replace")
+            try:
+                return json.loads(raw)
+            except Exception:
+                return {"ok": False, "description": f"HTTP {exc.code}: {raw[:200]}"}
+        except Exception as exc:
+            return {"ok": False, "description": str(exc)}
+
+    def _send(self, chat_id: str, text: str, buttons: list[list[dict[str, str]]] | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "chat_id": str(chat_id),
+            "text": text[:4096],
+            "parse_mode": "HTML",
+        }
+        if buttons is not None:
+            payload["reply_markup"] = {"inline_keyboard": buttons}
+        return self._api("sendMessage", payload)
+
+    def _edit(self, chat_id: str, message_id: int, text: str,
+              buttons: list[list[dict[str, str]]] | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "chat_id": str(chat_id),
+            "message_id": message_id,
+            "text": text[:4096],
+            "parse_mode": "HTML",
+        }
+        if buttons is not None:
+            payload["reply_markup"] = {"inline_keyboard": buttons}
+        res = self._api("editMessageText", payload)
+        if not res.get("ok") and "message is not modified" not in str(res.get("description", "")).lower():
+            return self._send(chat_id, text, buttons)
+        return res
+
+    def _answer_cb(self, cb_id: str, text: str = "", *, alert: bool = False) -> None:
+        if not cb_id:
+            return
+        self._api("answerCallbackQuery", {
+            "callback_query_id": cb_id,
+            "text": text[:200],
+            "show_alert": alert,
+        })
+
+    # ---- Admin management API (called from Web Settings) ---------------
+    def status(self) -> dict[str, Any]:
+        self.authorize(P.MANAGE_SETTINGS)
+        configured = self.is_configured()
+        bot_info: dict[str, Any] = {}
+        webhook_info: dict[str, Any] = {}
+        if configured:
+            me = self._api("getMe", timeout=6.0)
+            if me.get("ok"):
+                bot_info = me.get("result") or {}
+            wh = self._api("getWebhookInfo", timeout=6.0)
+            if wh.get("ok"):
+                webhook_info = wh.get("result") or {}
+        with self.db.session() as s:
+            rows = s.execute(
+                select(TelegramLink, User)
+                .outerjoin(User, TelegramLink.user_id == User.id)
+                .where(TelegramLink.user_id.is_not(None))
+                .order_by(TelegramLink.last_interaction_at.desc())
+            ).all()
+            linked = [
+                {
+                    "chat_id": link.chat_id,
+                    "user_id": link.user_id,
+                    "user_name": user.name if user else "",
+                    "username": user.username if user else "",
+                    "role": user.role.name if user and user.role else "",
+                    "telegram_username": link.telegram_username,
+                    "telegram_name": link.telegram_name,
+                    "last_interaction_at": link.last_interaction_at,
+                }
+                for link, user in rows
+            ]
+        return {
+            "configured": configured,
+            "bot": bot_info,
+            "webhook": webhook_info,
+            "linked_users": linked,
+            "auto_send_excel": bool(self.ctx.settings.value("telegram_auto_send_excel")),
+        }
+
+    def setup_webhook(self, base_url: str) -> dict[str, Any]:
+        p = self.authorize(P.MANAGE_SETTINGS)
+        if not self.is_configured():
+            raise VAIError("أدخل توكن بوت التليجرام (Bot Token) أولاً ثم احفظ الإعدادات.")
+        base = clean(base_url).rstrip("/")
+        if not base.startswith("https://"):
+            raise VAIError("تفعيل الويب هوك يتطلب رابط HTTPS عام (مثل رابط Vercel).")
+        secret = self.webhook_secret()
+        if not secret:
+            secret = secrets.token_hex(24)
+            self.ctx.settings.update({"telegram_webhook_secret": secret})
+        webhook_url = f"{base}/api/telegram/webhook"
+        res = self._api("setWebhook", {
+            "url": webhook_url,
+            "secret_token": secret,
+            "allowed_updates": ["message", "callback_query"],
+        })
+        if not res.get("ok"):
+            raise VAIError(f"فشل تفعيل الويب هوك: {res.get('description', 'Unknown error')}")
+        self._api("setMyCommands", {"commands": _COMMANDS})
+        with self.db.session() as s:
+            self.audit(s, "telegram.webhook_configured", principal=p, details={"url": webhook_url})
+        return {"ok": True, "url": webhook_url, "bot": self._api("getMe").get("result") or {}}
+
+    def send_test_message(self) -> dict[str, Any]:
+        p = self.authorize(P.MANAGE_SETTINGS)
+        if not self.is_configured():
+            raise VAIError("بوت التليجرام غير مُعدّ بعد.")
+        targets: list[str] = []
+        if self.admin_chat_id():
+            targets.append(self.admin_chat_id())
+        with self.db.session() as s:
+            for cid in s.scalars(select(TelegramLink.chat_id).where(TelegramLink.user_id == p.user_id)):
+                if cid not in targets:
+                    targets.append(cid)
+        if not targets:
+            raise VAIError("لا يوجد حساب تليجرام مرتبط بعد. افتح البوت في تليجرام وأرسل /start ثم سجل الدخول.")
+        sent = 0
+        last_err = ""
+        for cid in targets:
+            res = self._send(
+                cid,
+                f"✅ <b>تم ربط بوت VAI بنجاح!</b>\n"
+                f"👤 الحساب: {_esc(p.name)} (<code>{_esc(p.username)}</code>)\n"
+                f"🕒 جاهز لإرسال تقارير Excel والتحكم بالنظام.",
+            )
+            if res.get("ok"):
+                sent += 1
+            else:
+                last_err = str(res.get("description") or "")
+        if not sent:
+            raise VAIError(f"تعذر إرسال رسالة الاختبار: {last_err}")
+        return {"ok": True, "sent_to": sent}
+
+    def unlink_chat(self, chat_id: str) -> None:
+        self.authorize(P.MANAGE_SETTINGS)
+        with self.db.session() as s:
+            link = s.get(TelegramLink, str(chat_id))
+            if link is not None:
+                link.user_id = None
+                link.state = ""
+                link.state_data = "{}"
+
+    # ---- Automatic Excel Dispatch when Lecture Closes ------------------
+    def notify_lecture_closed(self, lecture_id: int, *, closed_by_user_id: int | None = None) -> dict[str, Any]:
+        """Generate lecture Excel and send it to the Primary Admin and the Doctor who ended the lecture."""
+        if not self.is_configured() or not bool(self.ctx.settings.value("telegram_auto_send_excel")):
+            return {"sent": 0, "skipped": True}
+        try:
+            with self.db.session() as s:
+                lec = s.get(Lecture, lecture_id)
+                if lec is None:
+                    return {"sent": 0, "error": "lecture_not_found"}
+                primary_admin_id = s.scalar(
+                    select(User.id).join(Role)
+                    .where(Role.name == ADMIN_ROLE, User.is_active.is_(True))
+                    .order_by(User.id.asc()).limit(1)
+                )
+                target_user_ids: list[int] = []
+                for uid in (primary_admin_id, lec.instructor_user_id, closed_by_user_id):
+                    if uid and uid not in target_user_ids:
+                        target_user_ids.append(uid)
+
+                chat_ids: list[str] = []
+                fallback_admin_cid = self.admin_chat_id()
+                if fallback_admin_cid:
+                    chat_ids.append(fallback_admin_cid)
+                if target_user_ids:
+                    for cid in s.scalars(
+                        select(TelegramLink.chat_id).where(TelegramLink.user_id.in_(target_user_ids))
+                    ):
+                        if cid and cid not in chat_ids:
+                            chat_ids.append(cid)
+
+                exec_uid = closed_by_user_id or primary_admin_id or lec.instructor_user_id
+
+            if not chat_ids or not exec_uid:
+                return {"sent": 0, "reason": "no_recipients"}
+
+            with self.ctx.auth.run_as_user(exec_uid):
+                rep = self._app.reports.lecture_report(lecture_id)
+                lec_info = self._app.lectures.get(lecture_id)
+                uni = str(self.ctx.settings.value("university_name") or "VAI")
+                col = str(self.ctx.settings.value("college_name") or "")
+                banner = f"{uni} — {col}" if col else uni
+
+            with tempfile.TemporaryDirectory() as td:
+                fname = f"VAI_Lecture_{lecture_id}_{lec_info['date']}.xlsx"
+                out = export_report_to_excel(rep, Path(td) / fname, university_name=banner)
+                xlsx_bytes = out.read_bytes()
+
+            counts = {"present": 0, "late": 0, "absent": 0, "excused": 0}
+            for row in rep.rows:
+                st = str(row[-1]).lower() if row else ""
+                if st in counts:
+                    counts[st] += 1
+            total = sum(counts.values())
+            attended = counts["present"] + counts["late"]
+            rate = f"{(attended * 100 / total):.1f}%" if total else "0%"
+
+            caption = (
+                f"📊 <b>تقرير حضور المحاضرة (تلقائي)</b>\n"
+                f"📚 <b>المادة:</b> {_esc(lec_info['subject_code'])} — {_esc(lec_info['subject'])}\n"
+                f"🏫 <b>الشعبة:</b> {_esc(lec_info['section'])}\n"
+                f"👨‍🏫 <b>الأستاذ:</b> {_esc(lec_info['instructor'] or '—')}\n"
+                f"📅 <b>التاريخ:</b> {fmt_date(lec_info['date'])} ({fmt_time(lec_info['start_time'])})\n\n"
+                f"✅ حاضر: <b>{counts['present']}</b> | ⏰ متأخر: <b>{counts['late']}</b>\n"
+                f"❌ غائب: <b>{counts['absent']}</b> | 📝 مجاز: <b>{counts['excused']}</b>\n"
+                f"📈 نسبة الحضور: <b>{rate}</b> ({attended}/{total})"
+            )
+
+            sent = 0
+            for cid in chat_ids:
+                res = self._send_document(cid, fname, xlsx_bytes, caption)
+                if res.get("ok"):
+                    sent += 1
+                else:
+                    _log.warning("Telegram sendDocument failed for %s: %s", cid, res.get("description"))
+            return {"sent": sent, "recipients": len(chat_ids)}
+        except Exception as exc:
+            _log.warning("notify_lecture_closed(%s) failed: %s", lecture_id, exc)
+            return {"sent": 0, "error": str(exc)}
+
+    # ---- Webhook Entry Point -------------------------------------------
+    def handle_update(self, update: dict[str, Any]) -> dict[str, Any]:
+        """Process one Telegram Update (message or callback_query)."""
+        if not isinstance(update, dict):
+            return {"ok": True}
+        if "callback_query" in update:
+            cb = update["callback_query"] or {}
+            msg = cb.get("message") or {}
+            chat_id = str((msg.get("chat") or {}).get("id") or "")
+            msg_id = int(msg.get("message_id") or 0)
+            cb_id = str(cb.get("id") or "")
+            data = str(cb.get("data") or "")
+            from_user = cb.get("from") or {}
+            if chat_id:
+                self._dispatch_interaction(
+                    chat_id=chat_id, msg_id=msg_id, cb_id=cb_id, data=data, text="",
+                    from_user=from_user, user_msg_id=0,
+                )
+            return {"ok": True}
+
+        if "message" in update:
+            msg = update["message"] or {}
+            chat_id = str((msg.get("chat") or {}).get("id") or "")
+            text = clean(msg.get("text"))
+            user_msg_id = int(msg.get("message_id") or 0)
+            from_user = msg.get("from") or {}
+            if chat_id and text:
+                self._dispatch_interaction(
+                    chat_id=chat_id, msg_id=0, cb_id="", data="", text=text,
+                    from_user=from_user, user_msg_id=user_msg_id,
+                )
+        return {"ok": True}
+
+    # ---- Link & State helpers ------------------------------------------
+    def _ensure_link(self, chat_id: str, from_user: dict[str, Any]) -> TelegramLink:
+        tg_uname = clean(from_user.get("username"))[:120]
+        tg_name = clean(f"{from_user.get('first_name', '')} {from_user.get('last_name', '')}")[:160]
+        with self.db.session() as s:
+            link = s.get(TelegramLink, chat_id)
+            if link is None:
+                link = TelegramLink(chat_id=chat_id, telegram_username=tg_uname, telegram_name=tg_name)
+                s.add(link)
+            else:
+                if tg_uname:
+                    link.telegram_username = tg_uname
+                if tg_name:
+                    link.telegram_name = tg_name
+                link.last_interaction_at = datetime.now()
+            s.flush()
+            s.expunge(link)
+            return link
+
+    def _set_state(self, chat_id: str, state: str = "", data: dict[str, Any] | None = None,
+                   *, user_id: int | None | object = ...) -> None:
+        with self.db.session() as s:
+            link = s.get(TelegramLink, chat_id)
+            if link is None:
+                link = TelegramLink(chat_id=chat_id)
+                s.add(link)
+            link.state = state
+            link.state_data = json.dumps(data or {}, ensure_ascii=False)
+            if user_id is not ...:
+                link.user_id = user_id  # type: ignore[assignment]
+            link.last_interaction_at = datetime.now()
+
+    def _reply(self, chat_id: str, msg_id: int, text: str,
+               buttons: list[list[dict[str, str]]] | None = None) -> None:
+        if msg_id:
+            self._edit(chat_id, msg_id, text, buttons)
+        else:
+            self._send(chat_id, text, buttons)
+
+    # ---- Main Router ---------------------------------------------------
+    def _dispatch_interaction(self, *, chat_id: str, msg_id: int, cb_id: str, data: str,
+                              text: str, from_user: dict[str, Any], user_msg_id: int) -> None:
+        link = self._ensure_link(chat_id, from_user)
+        try:
+            state_data = json.loads(link.state_data or "{}")
+        except Exception:
+            state_data = {}
+
+        # Commands always reset conversational state
+        if text.startswith("/"):
+            cmd_parts = text.split(maxsplit=2)
+            cmd = cmd_parts[0].lower().split("@")[0]
+            arg1 = cmd_parts[1] if len(cmd_parts) > 1 else ""
+            arg2 = cmd_parts[2] if len(cmd_parts) > 2 else ""
+
+            if cmd == "/logout":
+                self._set_state(chat_id, "", {}, user_id=None)
+                self._send(chat_id, "👋 تم تسجيل الخروج من البوت بنجاح.",
+                           [[{"text": "🔐 تسجيل الدخول", "callback_data": "auth:login"}]])
+                return
+
+            if cmd == "/login":
+                if arg1 and arg2:
+                    self._try_delete(chat_id, user_msg_id)
+                    self._perform_login(chat_id, 0, arg1, arg2)
+                else:
+                    self._set_state(chat_id, "login_user", {})
+                    self._send(chat_id, "🔐 أرسل <b>اسم المستخدم (Username)</b> الخاص بحسابك في VAI:")
+                return
+
+            if cmd in ("/start", "/menu"):
+                self._set_state(chat_id, "", {})
+                if not link.user_id:
+                    self._send_welcome_unlinked(chat_id, 0)
+                    return
+                self._show_main_menu(chat_id, 0, link.user_id)
+                return
+
+            if not link.user_id:
+                self._send_welcome_unlinked(chat_id, 0)
+                return
+
+            self._set_state(chat_id, "", {})
+            cmd_map = {
+                "/dashboard": "nav:dashboard",
+                "/quick": "quick:start",
+                "/lectures": "lec:list:0",
+                "/departments": "dept:list",
+                "/students": "stu:menu",
+                "/reports": "rep:menu",
+                "/master": "nav:master",
+            }
+            if cmd == "/student" and arg1:
+                self._run_authed(chat_id, 0, link.user_id,
+                                 lambda p: self._render_student_search(chat_id, 0, p, text.split(maxsplit=1)[1]))
+                return
+            if cmd in cmd_map:
+                data = cmd_map[cmd]
+            else:
+                self._show_main_menu(chat_id, 0, link.user_id)
+                return
+
+        # Callback login trigger
+        if data == "auth:login":
+            self._answer_cb(cb_id)
+            self._set_state(chat_id, "login_user", {})
+            self._reply(chat_id, msg_id, "🔐 أرسل <b>اسم المستخدم (Username)</b> الخاص بحسابك في VAI:")
+            return
+
+        if data == "auth:logout":
+            self._answer_cb(cb_id, "تم تسجيل الخروج")
+            self._set_state(chat_id, "", {}, user_id=None)
+            self._reply(chat_id, msg_id, "👋 تم تسجيل الخروج من البوت.",
+                        [[{"text": "🔐 تسجيل الدخول", "callback_data": "auth:login"}]])
+            return
+
+        # Stateful text input flows (login + forms)
+        if text and not data:
+            if link.state == "login_user":
+                self._set_state(chat_id, "login_pass", {"username": text})
+                self._send(chat_id, "🔑 الآن أرسل <b>كلمة المرور</b> (سيتم حذف رسالتك تلقائياً للأمان):")
+                return
+            if link.state == "login_pass":
+                self._try_delete(chat_id, user_msg_id)
+                uname = str(state_data.get("username") or "")
+                self._perform_login(chat_id, 0, uname, text)
+                return
+
+        if not link.user_id:
+            if cb_id:
+                self._answer_cb(cb_id, "يرجى تسجيل الدخول أولاً", alert=True)
+            self._send_welcome_unlinked(chat_id, msg_id)
+            return
+
+        if text and not data and link.state:
+            self._run_authed(chat_id, 0, link.user_id,
+                             lambda p: self._handle_text_state(chat_id, p, link.state, state_data, text))
+            return
+
+        if data:
+            self._answer_cb(cb_id)
+            self._run_authed(chat_id, msg_id, link.user_id,
+                             lambda p: self._handle_callback(chat_id, msg_id, p, data))
+            return
+
+        self._show_main_menu(chat_id, msg_id, link.user_id)
+
+    def _try_delete(self, chat_id: str, message_id: int) -> None:
+        if message_id:
+            self._api("deleteMessage", {"chat_id": str(chat_id), "message_id": message_id})
+
+    def _send_welcome_unlinked(self, chat_id: str, msg_id: int) -> None:
+        self._reply(
+            chat_id, msg_id,
+            "👋 <b>أهلاً بك في بوت VAI الذكي لإدارة الحضور</b>\n\n"
+            "اربط حسابك لتتمكن من التحكم بالنظام بالكامل واستلام تقارير Excel تلقائياً عند انتهاء المحاضرات.",
+            [[{"text": "🔐 تسجيل الدخول بحساب VAI", "callback_data": "auth:login"}]],
+        )
+
+    def _perform_login(self, chat_id: str, msg_id: int, username: str, password: str) -> None:
+        uname = clean(username).lower()
+        try:
+            with self.db.session() as s:
+                user = s.scalar(select(User).where(User.username == uname))
+                if user is None or not user.is_active or not security.verify_password(user.password_hash, password):
+                    raise AuthenticationError("اسم المستخدم أو كلمة المرور غير صحيحة.")
+                uid = user.id
+                self.audit(s, "telegram.login", actor=user.username, entity_type="user", entity_id=user.id,
+                           details={"chat_id": chat_id})
+            self._set_state(chat_id, "", {}, user_id=uid)
+            self._show_main_menu(chat_id, msg_id, uid, banner="✅ <b>تم تسجيل الدخول بنجاح!</b>\n\n")
+        except VAIError as exc:
+            self._set_state(chat_id, "", {})
+            self._reply(chat_id, msg_id, f"❌ {_esc(exc.message)}",
+                        [[{"text": "🔄 إعادة المحاولة", "callback_data": "auth:login"}]])
+
+    def _run_authed(self, chat_id: str, msg_id: int, user_id: int, fn) -> None:
+        try:
+            with self.ctx.auth.run_as_user(user_id) as principal:
+                fn(principal)
+        except AuthenticationError:
+            self._set_state(chat_id, "", {}, user_id=None)
+            self._reply(chat_id, msg_id, "⚠️ تم تعطيل الحساب أو حذفه. يرجى تسجيل الدخول مجدداً.",
+                        [[{"text": "🔐 تسجيل الدخول", "callback_data": "auth:login"}]])
+        except VAIError as exc:
+            self._reply(chat_id, msg_id, f"⚠️ {_esc(exc.message)}",
+                        [[{"text": "🏠 القائمة الرئيسية", "callback_data": "nav:menu"}]])
+        except Exception as exc:
+            _log.exception("Telegram handler error")
+            self._reply(chat_id, msg_id, f"❌ حدث خطأ غير متوقع: {_esc(exc)}",
+                        [[{"text": "🏠 القائمة الرئيسية", "callback_data": "nav:menu"}]])
+
+    # ---- Main Menu -----------------------------------------------------
+    def _show_main_menu(self, chat_id: str, msg_id: int, user_id: int, *, banner: str = "") -> None:
+        self._run_authed(chat_id, msg_id, user_id, lambda p: self._render_main_menu(chat_id, msg_id, p, banner=banner))
+
+    def _render_main_menu(self, chat_id: str, msg_id: int, p, *, banner: str = "") -> None:
+        if p.role == "Student":
+            prof = self._app.students.profile()
+            st = prof["student"]
+            ov = prof["overall"]
+            text = (
+                f"{banner}🎓 <b>بوابة الطالب — VAI</b>\n"
+                f"👤 {_esc(st['full_name'])} (<code>{_esc(st['student_number'])}</code>)\n"
+                f"🏫 الشعبة: {_esc(st['section'])} | المرحلة: {_esc(st.get('stage') or '—')}\n"
+                f"📊 نسبة الحضور: <b>{ov['rate']:.1f}%</b> ({ov['attended']}/{ov['total']})"
+            )
+            btns = [[{"text": "🔄 تحديث", "callback_data": "nav:menu"},
+                     {"text": "🚪 خروج", "callback_data": "auth:logout"}]]
+            self._reply(chat_id, msg_id, text, btns)
+            return
+
+        role_label = "المشرف الرئيسي" if p.is_primary else _esc(p.role)
+        text = (
+            f"{banner}🛡️ <b>لوحة تحكم VAI — {role_label}</b>\n"
+            f"👤 مرحباً <b>{_esc(p.name)}</b> (<code>{_esc(p.username)}</code>)\n"
+            f"اختر العملية المطلوبة من الأزرار أدناه:"
+        )
+        rows: list[list[dict[str, str]]] = [
+            [{"text": "📊 لوحة التحكم", "callback_data": "nav:dashboard"},
+             {"text": "⚡ محاضرة سريعة", "callback_data": "quick:start"}],
+            [{"text": "📅 المحاضرات والحضور", "callback_data": "lec:list:0"},
+             {"text": "🏛️ الأقسام والشعب", "callback_data": "dept:list"}],
+            [{"text": "🎓 الطلاب", "callback_data": "stu:menu"},
+             {"text": "📚 المواد الدراسية", "callback_data": "subj:list"}],
+            [{"text": "📈 التقارير و Excel", "callback_data": "rep:menu"}],
+        ]
+        admin_row: list[dict[str, str]] = []
+        if p.is_primary:
+            admin_row.append({"text": "👁️ متابعة المشرف", "callback_data": "nav:master"})
+        if p.has(P.MANAGE_USERS):
+            admin_row.append({"text": "👥 الحسابات", "callback_data": "acc:list"})
+        if p.has(P.MANAGE_SETTINGS):
+            admin_row.append({"text": "⚙️ الإعدادات", "callback_data": "set:menu"})
+        if admin_row:
+            rows.append(admin_row)
+        rows.append([{"text": "🚪 تسجيل الخروج", "callback_data": "auth:logout"}])
+        self._reply(chat_id, msg_id, text, rows)
+
+    # ---- Callback Dispatcher -------------------------------------------
+    def _handle_callback(self, chat_id: str, msg_id: int, p, data: str) -> None:
+        self._set_state(chat_id, "", {})
+        parts = data.split(":")
+        ns = parts[0]
+
+        if data == "nav:menu":
+            self._render_main_menu(chat_id, msg_id, p)
+        elif data == "nav:dashboard":
+            self._render_dashboard(chat_id, msg_id, p)
+        elif data == "nav:master":
+            self._render_master(chat_id, msg_id, p)
+        elif ns == "quick":
+            self._handle_quick(chat_id, msg_id, p, parts[1:])
+        elif ns == "lec":
+            self._handle_lectures(chat_id, msg_id, p, parts[1:])
+        elif ns == "att":
+            self._handle_attendance(chat_id, msg_id, p, parts[1:])
+        elif ns == "dept":
+            self._handle_departments(chat_id, msg_id, p, parts[1:])
+        elif ns == "sec":
+            self._handle_sections(chat_id, msg_id, p, parts[1:])
+        elif ns == "stu":
+            self._handle_students(chat_id, msg_id, p, parts[1:])
+        elif ns == "subj":
+            self._handle_subjects(chat_id, msg_id, p, parts[1:])
+        elif ns == "rep":
+            self._handle_reports(chat_id, msg_id, p, parts[1:])
+        elif ns == "acc":
+            self._handle_accounts(chat_id, msg_id, p, parts[1:])
+        elif ns == "set":
+            self._handle_settings(chat_id, msg_id, p, parts[1:])
+
+    # ---- Dashboard & Master --------------------------------------------
+    def _render_dashboard(self, chat_id: str, msg_id: int, p) -> None:
+        ov = self._app.dashboard.overview()
+        k = ov["kpis"]
+        rate = ov.get("overall_rate", 0.0)
+        lines = [
+            "📊 <b>لوحة التحكم — VAI</b>\n",
+            f"🎓 إجمالي الطلاب: <b>{k['total_students']}</b>",
+            f"📅 محاضرات اليوم: <b>{k['lectures_today']}</b> (جارية الآن: <b>{k['active_sessions']}</b>)",
+            f"📈 نسبة الحضور العامة: <b>{rate:.1f}%</b>",
+        ]
+        today_lecs = ov.get("today_lectures") or []
+        if today_lecs:
+            lines.append("\n<b>محاضرات اليوم:</b>")
+            for l in today_lecs[:6]:
+                st_ico = "🟢" if l["status"] == "active" else ("⚪" if l["status"] == "scheduled" else "🔴")
+                lines.append(f"{st_ico} {_esc(l['subject'])} — {_esc(l['section'])} ({l['attended']}/{l['enrolled']})")
+        self._reply(chat_id, msg_id, "\n".join(lines), [
+            [{"text": "⚡ محاضرة سريعة", "callback_data": "quick:start"},
+             {"text": "📅 المحاضرات", "callback_data": "lec:list:0"}],
+            [{"text": "🔄 تحديث", "callback_data": "nav:dashboard"},
+             {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
+        ])
+
+    def _render_master(self, chat_id: str, msg_id: int, p) -> None:
+        m = self._app.dashboard.master_overview()
+        k = m["kpis"]
+        lines = [
+            "👁️ <b>متابعة المشرف الرئيسي الشاملة</b>\n",
+            f"🏛️ الأقسام: <b>{k['departments']}</b> | 🏫 الشعب: <b>{k['sections']}</b>",
+            f"👨‍🏫 الأساتذة: <b>{k['instructors']}</b> | 🎓 الطلاب: <b>{k['students']}</b>",
+            f"📅 محاضرات اليوم: <b>{k['lectures_today']}</b> | 🟢 جارية الآن: <b>{k['active_now']}</b>",
+        ]
+        depts = m.get("departments") or []
+        if depts:
+            lines.append("\n<b>ملخص الأقسام:</b>")
+            for d in depts[:8]:
+                lines.append(f"• {_esc(d['name'])}: {d['sections_count']} شعب، {d['students_count']} طالب، حضور {d['rate']:.1f}%")
+        self._reply(chat_id, msg_id, "\n".join(lines), [
+            [{"text": "🔄 تحديث", "callback_data": "nav:master"},
+             {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
+        ])
+
+    # ---- Quick Start Lecture -------------------------------------------
+    def _handle_quick(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
+        if not args or args[0] == "start":
+            subjects = self._app.subjects.list_subjects()
+            if not subjects:
+                self._reply(chat_id, msg_id, "⚠️ لا توجد مواد دراسية مضافة بعد.",
+                            [[{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}]])
+                return
+            btns = [[{"text": f"📚 {s['code']} — {s['name']}", "callback_data": f"quick:subj:{s['id']}"}]
+                    for s in subjects[:12]]
+            btns.append([{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+            self._reply(chat_id, msg_id, "⚡ <b>بدء محاضرة سريعة</b>\n\n1️⃣ اختر المادة الدراسية:", btns)
+            return
+
+        if args[0] == "subj" and len(args) >= 2:
+            subj_id = int(args[1])
+            sections = self._app.sections.list_sections()
+            if not sections:
+                self._reply(chat_id, msg_id, "⚠️ لا توجد شعب دراسية مضافة بعد.",
+                            [[{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}]])
+                return
+            btns = [[{"text": f"🏫 {sec['name']} ({sec['department'] or 'عام'}) — {sec['students']} طالب",
+                      "callback_data": f"quick:sec:{subj_id}:{sec['id']}"}]
+                    for sec in sections[:12]]
+            btns.append([{"text": "🔙 رجوع", "callback_data": "quick:start"}])
+            self._reply(chat_id, msg_id, "2️⃣ اختر الشعبة:", btns)
+            return
+
+        if args[0] == "sec" and len(args) >= 3:
+            subj_id, sec_id = int(args[1]), int(args[2])
+            self._reply(chat_id, msg_id, "3️⃣ اختر توقيت تسجيل الحضور:", [
+                [{"text": "🟢 بداية المحاضرة", "callback_data": f"quick:go:{subj_id}:{sec_id}:start"},
+                 {"text": "🔵 نهاية المحاضرة", "callback_data": f"quick:go:{subj_id}:{sec_id}:end"}],
+                [{"text": "🔙 رجوع", "callback_data": f"quick:subj:{subj_id}"}],
+            ])
+            return
+
+        if args[0] == "go" and len(args) >= 4:
+            subj_id, sec_id, timing = int(args[1]), int(args[2]), args[3]
+            lec = self._app.lectures.quick_start({
+                "subject_id": subj_id,
+                "section_id": sec_id,
+                "attendance_timing": timing,
+            })
+            self._render_lecture_detail(chat_id, msg_id, p, lec["id"], banner="⚡ <b>تم بدء المحاضرة مباشرة!</b>\n\n")
+
+    # ---- Lectures & Attendance -----------------------------------------
+    def _handle_lectures(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
+        action = args[0] if args else "list"
+        if action == "list":
+            page = int(args[1]) if len(args) > 1 else 0
+            lecs = self._app.lectures.list_lectures()
+            per_page = 8
+            chunk = lecs[page * per_page:(page + 1) * per_page]
+            btns: list[list[dict[str, str]]] = []
+            for l in chunk:
+                ico = "🟢" if l["status"] == "active" else ("⚪" if l["status"] == "scheduled" else "🔴")
+                btns.append([{
+                    "text": f"{ico} {l['subject']} | {l['section']} ({l['attended']}/{l['enrolled']})",
+                    "callback_data": f"lec:view:{l['id']}",
+                }])
+            nav_row: list[dict[str, str]] = []
+            if page > 0:
+                nav_row.append({"text": "◀️ السابق", "callback_data": f"lec:list:{page - 1}"})
+            if (page + 1) * per_page < len(lecs):
+                nav_row.append({"text": "التالي ▶️", "callback_data": f"lec:list:{page + 1}"})
+            if nav_row:
+                btns.append(nav_row)
+            btns.append([{"text": "⚡ محاضرة سريعة", "callback_data": "quick:start"},
+                         {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+            self._reply(chat_id, msg_id, f"📅 <b>المحاضرات ({len(lecs)})</b>\nاختر محاضرة للتحكم بها:", btns)
+            return
+
+        if len(args) < 2:
+            return
+        lid = int(args[1])
+
+        if action == "view":
+            self._render_lecture_detail(chat_id, msg_id, p, lid)
+        elif action == "start":
+            self._app.lectures.start_session(lid)
+            self._render_lecture_detail(chat_id, msg_id, p, lid, banner="▶️ <b>تم بدء المحاضرة!</b>\n\n")
+        elif action == "close":
+            self._app.lectures.close_session(lid)
+            self._render_lecture_detail(
+                chat_id, msg_id, p, lid,
+                banner="⏹️ <b>تم إنهاء المحاضرة وإرسال ملف Excel تلقائياً!</b>\n\n",
+            )
+        elif action == "excel":
+            rep = self._app.reports.lecture_report(lid)
+            lec = self._app.lectures.get(lid)
+            uni = str(self.ctx.settings.value("university_name") or "VAI")
+            with tempfile.TemporaryDirectory() as td:
+                fname = f"VAI_Lecture_{lid}_{lec['date']}.xlsx"
+                out = export_report_to_excel(rep, Path(td) / fname, university_name=uni)
+                self._send_document(chat_id, fname, out.read_bytes(),
+                                    f"📥 ملف حضور محاضرة <b>{_esc(lec['subject'])}</b> — {_esc(lec['section'])}")
+        elif action == "del":
+            self._app.lectures.delete_lecture(lid)
+            self._handle_lectures(chat_id, msg_id, p, ["list", "0"])
+
+    def _render_lecture_detail(self, chat_id: str, msg_id: int, p, lid: int, *, banner: str = "") -> None:
+        l = self._app.lectures.get(lid)
+        status_ar = {"active": "🟢 جارية الآن", "scheduled": "⚪ مجدولة", "closed": "🔴 مغلقة"}.get(l["status"], l["status"])
+        text = (
+            f"{banner}📅 <b>تفاصيل المحاضرة #{lid}</b>\n"
+            f"📚 المادة: <b>{_esc(l['subject_code'])} — {_esc(l['subject'])}</b>\n"
+            f"🏫 الشعبة: <b>{_esc(l['section'])}</b>\n"
+            f"👨‍🏫 الأستاذ: {_esc(l['instructor'] or '—')}\n"
+            f"📆 التاريخ: {fmt_date(l['date'])} | 🕒 {fmt_time(l['start_time'])} - {fmt_time(l['end_time'])}\n"
+            f"📌 الحالة: {status_ar}\n"
+            f"👥 الحضور: <b>{l['attended']} / {l['enrolled']}</b>"
+        )
+        btns: list[list[dict[str, str]]] = []
+        if l["status"] == "scheduled" and p.has(P.RECORD_ATTENDANCE):
+            btns.append([{"text": "▶️ بدء المحاضرة", "callback_data": f"lec:start:{lid}"}])
+        if l["status"] == "active" and p.has(P.RECORD_ATTENDANCE):
+            btns.append([{"text": "✅ تسجيل الحضور (قائمة الطلاب)", "callback_data": f"att:roster:{lid}:0"}])
+            btns.append([{"text": "⏹️ إنهاء المحاضرة وإرسال Excel", "callback_data": f"lec:close:{lid}"}])
+        elif l["status"] == "closed" and p.has(P.RECORD_ATTENDANCE):
+            btns.append([{"text": "✅ تعديل / عرض الحضور", "callback_data": f"att:roster:{lid}:0"}])
+        btns.append([{"text": "📥 إرسال ملف Excel", "callback_data": f"lec:excel:{lid}"}])
+        if p.has_any(P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES):
+            btns.append([{"text": "🗑️ حذف المحاضرة", "callback_data": f"lec:del:{lid}"}])
+        btns.append([{"text": "🔙 المحاضرات", "callback_data": "lec:list:0"},
+                     {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+        self._reply(chat_id, msg_id, text, btns)
+
+    def _handle_attendance(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
+        if not args:
+            return
+        act = args[0]
+        if act == "roster" and len(args) >= 2:
+            lid = int(args[1])
+            page = int(args[2]) if len(args) > 2 else 0
+            self._render_roster(chat_id, msg_id, lid, page)
+        elif act == "mark" and len(args) >= 5:
+            lid, sid, status, page = int(args[1]), int(args[2]), args[3], int(args[4])
+            self._app.attendance.mark_student(lid, sid, status)
+            self._render_roster(chat_id, msg_id, lid, page)
+        elif act == "scan" and len(args) >= 2:
+            lid = int(args[1])
+            self._set_state(chat_id, "att_scan", {"lecture_id": lid})
+            self._reply(chat_id, msg_id,
+                        f"📷 أرسل الآن <b>كود الطالب</b> أو نص <b>QR</b> لتسجيل حضوره في المحاضرة #{lid}:",
+                        [[{"text": "🔙 رجوع للقائمة", "callback_data": f"att:roster:{lid}:0"}]])
+
+    def _render_roster(self, chat_id: str, msg_id: int, lid: int, page: int) -> None:
+        roster = self._app.attendance.roster(lid)
+        rows = roster["students"]
+        per_page = 8
+        chunk = rows[page * per_page:(page + 1) * per_page]
+        next_map = {"unmarked": "present", "present": "late", "late": "absent", "absent": "excused", "excused": "present"}
+        ico_map = {"present": "✅", "late": "⏰", "absent": "❌", "excused": "📝", "unmarked": "⬜"}
+
+        btns: list[list[dict[str, str]]] = []
+        for st in chunk:
+            cur = st["status"] or "unmarked"
+            nxt = next_map.get(cur, "present")
+            btns.append([{
+                "text": f"{ico_map.get(cur, '⬜')} {st['full_name']} ({st['student_number']})",
+                "callback_data": f"att:mark:{lid}:{st['student_id']}:{nxt}:{page}",
+            }])
+        nav: list[dict[str, str]] = []
+        if page > 0:
+            nav.append({"text": "◀️ السابق", "callback_data": f"att:roster:{lid}:{page - 1}"})
+        if (page + 1) * per_page < len(rows):
+            nav.append({"text": "التالي ▶️", "callback_data": f"att:roster:{lid}:{page + 1}"})
+        if nav:
+            btns.append(nav)
+        btns.append([{"text": "🔎 تسجيل بالكود / QR", "callback_data": f"att:scan:{lid}"}])
+        btns.append([{"text": "⏹️ إنهاء وإرسال Excel", "callback_data": f"lec:close:{lid}"},
+                     {"text": "🔙 المحاضرة", "callback_data": f"lec:view:{lid}"}])
+
+        c = roster["counts"]
+        text = (
+            f"✅ <b>تسجيل حضور المحاضرة #{lid}</b>\n"
+            f"اضغط على اسم الطالب لتبديل حالته (✅ حاضر → ⏰ متأخر → ❌ غائب → 📝 مجاز):\n\n"
+            f"✅ {c['present']} | ⏰ {c['late']} | ❌ {c['absent']} | 📝 {c['excused']} | ⬜ {c['unmarked']}"
+        )
+        self._reply(chat_id, msg_id, text, btns)
+
+    # ---- Departments & Sections ----------------------------------------
+    def _handle_departments(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
+        act = args[0] if args else "list"
+        if act == "list":
+            depts = self._app.sections.list_departments()
+            btns = [[{"text": f"🏛️ {d['name']} ({d['sections']} شعب، {d['students']} طالب)",
+                      "callback_data": f"dept:view:{d['id']}"}] for d in depts[:15]]
+            if p.has(P.MANAGE_SECTIONS):
+                btns.append([{"text": "➕ إضافة قسم جديد", "callback_data": "dept:add"}])
+            btns.append([{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+            self._reply(chat_id, msg_id, f"🏛️ <b>الأقسام العلمية ({len(depts)})</b>:", btns)
+        elif act == "view" and len(args) >= 2:
+            did = int(args[1])
+            secs = self._app.sections.list_sections(department_id=did)
+            btns = [[{"text": f"🏫 {s['name']} ({s.get('stage') or '—'}) — {s['students']} طالب",
+                      "callback_data": f"sec:view:{s['id']}"}] for s in secs[:15]]
+            if p.has(P.MANAGE_SECTIONS):
+                btns.append([{"text": "➕ إضافة شعبة", "callback_data": f"sec:add:{did}"}])
+            btns.append([{"text": "🔙 الأقسام", "callback_data": "dept:list"},
+                         {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+            self._reply(chat_id, msg_id, f"🏫 <b>شعب القسم ({len(secs)})</b>:", btns)
+        elif act == "add":
+            self._set_state(chat_id, "add_dept", {})
+            self._reply(chat_id, msg_id, "🏛️ أرسل اسم <b>القسم الجديد</b>:",
+                        [[{"text": "إلغاء", "callback_data": "dept:list"}]])
+
+    def _handle_sections(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
+        act = args[0] if args else ""
+        if act == "view" and len(args) >= 2:
+            sid = int(args[1])
+            students = self._app.students.list_students(section_id=sid)
+            lines = [f"🏫 <b>طلاب الشعبة ({len(students)})</b>\n"]
+            for st in students[:20]:
+                lines.append(f"• {_esc(st['full_name'])} — <code>{_esc(st['student_number'])}</code>")
+            if len(students) > 20:
+                lines.append(f"... و {len(students) - 20} طالب آخر.")
+            btns = []
+            if p.has_any(P.MANAGE_STUDENTS, P.MANAGE_OWN_STUDENTS):
+                btns.append([{"text": "➕ إضافة طالب لهذه الشعبة", "callback_data": f"stu:add_sec:{sid}"}])
+            btns.append([{"text": "🔙 الأقسام", "callback_data": "dept:list"},
+                         {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+            self._reply(chat_id, msg_id, "\n".join(lines), btns)
+        elif act == "add" and len(args) >= 2:
+            did = int(args[1])
+            self._set_state(chat_id, "add_sec_name", {"department_id": did})
+            self._reply(chat_id, msg_id, "🏫 أرسل اسم <b>الشعبة الجديدة</b>:",
+                        [[{"text": "إلغاء", "callback_data": f"dept:view:{did}"}]])
+
+    # ---- Students ------------------------------------------------------
+    def _handle_students(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
+        act = args[0] if args else "menu"
+        if act == "menu":
+            btns = [
+                [{"text": "🔎 بحث عن طالب", "callback_data": "stu:search"}],
+            ]
+            if p.has_any(P.MANAGE_STUDENTS, P.MANAGE_OWN_STUDENTS):
+                btns.append([{"text": "➕ إضافة طالب جديد", "callback_data": "stu:add"}])
+            btns.append([{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+            self._reply(chat_id, msg_id, "🎓 <b>إدارة الطلاب</b>\nاختر إجراءً:", btns)
+        elif act == "search":
+            self._set_state(chat_id, "stu_search", {})
+            self._reply(chat_id, msg_id, "🔎 أرسل <b>اسم الطالب</b> أو <b>كود الطالب</b> للبحث:",
+                        [[{"text": "إلغاء", "callback_data": "stu:menu"}]])
+        elif act == "add":
+            secs = self._app.sections.list_sections()
+            btns = [[{"text": f"🏫 {s['name']} ({s['department'] or 'عام'})",
+                      "callback_data": f"stu:add_sec:{s['id']}"}] for s in secs[:12]]
+            btns.append([{"text": "🔙 رجوع", "callback_data": "stu:menu"}])
+            self._reply(chat_id, msg_id, "1️⃣ اختر شعبة الطالب الجديد:", btns)
+        elif act == "add_sec" and len(args) >= 2:
+            sid = int(args[1])
+            self._set_state(chat_id, "add_stu_name", {"section_id": sid})
+            self._reply(chat_id, msg_id, "2️⃣ أرسل <b>الاسم الكامل للطالب</b>:",
+                        [[{"text": "إلغاء", "callback_data": "stu:menu"}]])
+        elif act == "view" and len(args) >= 2:
+            st_id = int(args[1])
+            prof = self._app.students.profile(st_id)
+            st = prof["student"]
+            ov = prof["overall"]
+            text = (
+                f"🎓 <b>ملف الطالب</b>\n"
+                f"👤 الاسم: <b>{_esc(st['full_name'])}</b>\n"
+                f"🆔 الكود: <code>{_esc(st['student_number'])}</code>\n"
+                f"🏫 الشعبة: {_esc(st['section'])} | المرحلة: {_esc(st.get('stage') or '—')}\n"
+                f"📊 نسبة الحضور: <b>{ov['rate']:.1f}%</b> ({ov['attended']}/{ov['total']})"
+            )
+            btns = []
+            if p.has(P.MANAGE_SECTIONS) or p.has(P.MANAGE_STUDENTS):
+                btns.append([{"text": "🔄 نقل لشعبة أخرى", "callback_data": f"stu:xfer:{st_id}"}])
+            btns.append([{"text": "🔙 الطلاب", "callback_data": "stu:menu"},
+                         {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+            self._reply(chat_id, msg_id, text, btns)
+        elif act == "xfer" and len(args) >= 2:
+            st_id = int(args[1])
+            secs = self._app.sections.list_sections()
+            btns = [[{"text": f"➡️ {s['name']} ({s['department'] or 'عام'})",
+                      "callback_data": f"stu:xfer_go:{st_id}:{s['id']}"}] for s in secs[:12]]
+            btns.append([{"text": "🔙 رجوع", "callback_data": f"stu:view:{st_id}"}])
+            self._reply(chat_id, msg_id, "🔄 اختر الشعبة الجديدة لنقل الطالب إليها:", btns)
+        elif act == "xfer_go" and len(args) >= 3:
+            st_id, sec_id = int(args[1]), int(args[2])
+            self._app.sections.transfer_students(sec_id, student_ids=[st_id])
+            self._handle_students(chat_id, msg_id, p, ["view", str(st_id)])
+
+    def _render_student_search(self, chat_id: str, msg_id: int, p, query: str) -> None:
+        rows = self._app.students.list_students(search=query)
+        if not rows:
+            self._reply(chat_id, msg_id, f"❌ لم يتم العثور على طلاب مطابقين لـ: <code>{_esc(query)}</code>",
+                        [[{"text": "🔎 بحث جديد", "callback_data": "stu:search"},
+                          {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}]])
+            return
+        btns = [[{"text": f"🎓 {r['full_name']} ({r['student_number']}) — {r['section']}",
+                  "callback_data": f"stu:view:{r['id']}"}] for r in rows[:10]]
+        btns.append([{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+        self._reply(chat_id, msg_id, f"🔎 <b>نتائج البحث ({len(rows)}):</b>", btns)
+
+    # ---- Subjects ------------------------------------------------------
+    def _handle_subjects(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
+        act = args[0] if args else "list"
+        if act == "list":
+            subjs = self._app.subjects.list_subjects()
+            lines = [f"📚 <b>المواد الدراسية ({len(subjs)})</b>\n"]
+            for s in subjs[:20]:
+                lines.append(f"• <code>{_esc(s['code'])}</code> — <b>{_esc(s['name'])}</b> ({_esc(s['instructor'] or '—')})")
+            btns = []
+            if p.has_any(P.MANAGE_SUBJECTS, P.MANAGE_OWN_SUBJECTS):
+                btns.append([{"text": "➕ إضافة مادة جديدة", "callback_data": "subj:add"}])
+            btns.append([{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+            self._reply(chat_id, msg_id, "\n".join(lines), btns)
+        elif act == "add":
+            self._set_state(chat_id, "add_subj_code", {})
+            self._reply(chat_id, msg_id, "📚 أرسل <b>رمز المادة</b> (مثال: <code>CS101</code>):",
+                        [[{"text": "إلغاء", "callback_data": "subj:list"}]])
+
+    # ---- Reports & Excel -----------------------------------------------
+    def _handle_reports(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
+        act = args[0] if args else "menu"
+        if act == "menu":
+            btns = [
+                [{"text": "📅 التقرير اليومي", "callback_data": "rep:gen:daily"},
+                 {"text": "📆 التقرير الأسبوعي", "callback_data": "rep:gen:weekly"}],
+                [{"text": "🗓️ التقرير الشهري", "callback_data": "rep:gen:monthly"},
+                 {"text": "⚠️ المتدني حضورهم", "callback_data": "rep:gen:low_attendance"}],
+                [{"text": "📥 تصدير ملف Excel الشامل", "callback_data": "rep:workbook"}],
+                [{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
+            ]
+            self._reply(chat_id, msg_id, "📈 <b>التقارير وتصدير Excel</b>\nاختر التقرير المطلوب:", btns)
+            return
+
+        if act == "gen" and len(args) >= 2:
+            key = args[1]
+            today = date.today()
+            d_from = today if key == "daily" else (today - timedelta(days=7 if key == "weekly" else 30))
+            rep = self._app.reports.generate(key, date_from=d_from, date_to=today)
+            lines = [f"📊 <b>{_esc(rep.title)}</b>\n"]
+            for k_sum, v_sum in (rep.summary or {}).items():
+                lines.append(f"• {_esc(k_sum)}: <b>{_esc(v_sum)}</b>")
+            lines.append(f"\nعدد السجلات: <b>{len(rep.rows)}</b>")
+            uni = str(self.ctx.settings.value("university_name") or "VAI")
+            with tempfile.TemporaryDirectory() as td:
+                fname = f"VAI_{key}_{today.isoformat()}.xlsx"
+                out = export_report_to_excel(rep, Path(td) / fname, university_name=uni)
+                self._send_document(chat_id, fname, out.read_bytes(), "\n".join(lines))
+            return
+
+        if act == "workbook":
+            self._app.auth.current_principal().require(P.EXPORT_EXCEL)
+            students = self._app.students.list_students()
+            subjects = self._app.subjects.list_subjects()
+            lectures = self._app.lectures.list_lectures()
+            uni = str(self.ctx.settings.value("university_name") or "VAI")
+            with tempfile.TemporaryDirectory() as td:
+                fname = f"VAI_Full_Report_{date.today().isoformat()}.xlsx"
+                out = export_full_workbook(Path(td) / fname, [
+                    ("Students", ["ID", "Name", "Section", "Stage", "Status"],
+                     [[s["student_number"], s["full_name"], s["section"], s.get("stage", ""), s["status"]] for s in students]),
+                    ("Subjects", ["Code", "Subject", "Instructor", "Sections", "Lectures"],
+                     [[s["code"], s["name"], s["instructor"], s["sections"], s["lectures"]] for s in subjects]),
+                    ("Lectures", ["Date", "Start", "End", "Subject", "Section", "Instructor", "Attended", "Enrolled", "Status"],
+                     [[fmt_date(l["date"]), fmt_time(l["start_time"]), fmt_time(l["end_time"]),
+                       l["subject"], l["section"], l["instructor"], l["attended"], l["enrolled"], l["status"]]
+                      for l in lectures]),
+                ], university_name=uni)
+                self._send_document(chat_id, fname, out.read_bytes(), "📥 <b>ملف Excel الشامل لنظام VAI</b>")
+
+    # ---- Accounts & Settings -------------------------------------------
+    def _handle_accounts(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
+        act = args[0] if args else "list"
+        if act == "toggle" and len(args) >= 3:
+            uid, active = int(args[1]), args[2] == "1"
+            self._app.users.set_active(uid, active)
+        users = [u for u in self._app.users.list_users() if u.get("role") != "Student"]
+        btns: list[list[dict[str, str]]] = []
+        for u in users[:12]:
+            ico = "🟢" if u["is_active"] else "🔴"
+            nxt = "0" if u["is_active"] else "1"
+            btns.append([{
+                "text": f"{ico} {u['name']} (@{u['username']}) — {u['role']}",
+                "callback_data": f"acc:toggle:{u['id']}:{nxt}",
+            }])
+        btns.append([{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+        self._reply(chat_id, msg_id, f"👥 <b>حسابات النظام ({len(users)})</b>\nاضغط على الحساب لتفعيله أو تعطيله:", btns)
+
+    def _handle_settings(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
+        act = args[0] if args else "menu"
+        if act == "toggle" and len(args) >= 2:
+            key = args[1]
+            if key in ("auto_mark_absent", "telegram_auto_send_excel"):
+                cur = bool(self.ctx.settings.value(key))
+                self.ctx.settings.update({key: not cur})
+        s = self.ctx.settings.get_all()
+        abs_ico = "✅" if s.get("auto_mark_absent") else "❌"
+        tg_ico = "✅" if s.get("telegram_auto_send_excel") else "❌"
+        text = (
+            f"⚙️ <b>إعدادات النظام</b>\n"
+            f"🏛️ الجامعة: {_esc(s.get('university_name'))}\n"
+            f"⏱️ حد التأخير: <b>{s.get('late_threshold_minutes')} دقيقة</b>\n"
+            f"📌 الغياب التلقائي عند الإغلاق: {abs_ico}\n"
+            f"📤 إرسال Excel تلقائياً عبر تليجرام: {tg_ico}"
+        )
+        btns = [
+            [{"text": f"{abs_ico} تبديل الغياب التلقائي", "callback_data": "set:toggle:auto_mark_absent"}],
+            [{"text": f"{tg_ico} تبديل الإرسال التلقائي لـ Excel", "callback_data": "set:toggle:telegram_auto_send_excel"}],
+            [{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
+        ]
+        self._reply(chat_id, msg_id, text, btns)
+
+    # ---- Text State Flows ----------------------------------------------
+    def _handle_text_state(self, chat_id: str, p, state: str, state_data: dict[str, Any], text: str) -> None:
+        if state == "stu_search":
+            self._set_state(chat_id, "", {})
+            self._render_student_search(chat_id, 0, p, text)
+            return
+
+        if state == "att_scan":
+            lid = int(state_data["lecture_id"])
+            res = self._app.attendance.record_by_qr(lid, text)
+            icon = "✅" if res.ok else "⚠️"
+            self._send(
+                chat_id,
+                f"{icon} {_esc(res.message)}\nأرسل كوداً آخر أو اضغط للعودة:",
+                [[{"text": "🔙 قائمة الحضور", "callback_data": f"att:roster:{lid}:0"}]],
+            )
+            return
+
+        if state == "add_dept":
+            self._set_state(chat_id, "", {})
+            d = self._app.sections.create_department(text)
+            self._send(chat_id, f"✅ تم إضافة القسم <b>{_esc(d['name'])}</b>.",
+                       [[{"text": "🏛️ الأقسام", "callback_data": "dept:list"}]])
+            return
+
+        if state == "add_sec_name":
+            did = int(state_data["department_id"])
+            depts = {d["id"]: d["name"] for d in self._app.sections.list_departments()}
+            self._set_state(chat_id, "", {})
+            self._app.sections.save_section(None, text, depts.get(did, ""), [])
+            self._send(chat_id, f"✅ تم إضافة الشعبة <b>{_esc(text)}</b>.",
+                       [[{"text": "🏫 عرض القسم", "callback_data": f"dept:view:{did}"}]])
+            return
+
+        if state == "add_stu_name":
+            self._set_state(chat_id, "add_stu_code", {"section_id": state_data["section_id"], "name": text})
+            self._send(chat_id, "3️⃣ أرسل <b>كود الطالب (Student Code)</b>:")
+            return
+
+        if state == "add_stu_code":
+            self._set_state(chat_id, "", {})
+            sid = self._app.students.save_student(None, {
+                "full_name": state_data["name"],
+                "student_number": text,
+                "section_id": state_data["section_id"],
+                "status": "active",
+            })
+            self._send(chat_id, f"✅ تم إضافة الطالب <b>{_esc(state_data['name'])}</b> بنجاح!",
+                       [[{"text": "🎓 عرض ملف الطالب", "callback_data": f"stu:view:{sid}"}]])
+            return
+
+        if state == "add_subj_code":
+            self._set_state(chat_id, "add_subj_name", {"code": text})
+            self._send(chat_id, "📚 الآن أرسل <b>اسم المادة</b>:")
+            return
+
+        if state == "add_subj_name":
+            self._set_state(chat_id, "", {})
+            self._app.subjects.save_subject(None, state_data["code"], text, p.name)
+            self._send(chat_id, f"✅ تم إضافة المادة <b>{_esc(state_data['code'])} — {_esc(text)}</b>.",
+                       [[{"text": "📚 المواد الدراسية", "callback_data": "subj:list"}]])
+            return

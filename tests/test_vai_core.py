@@ -625,6 +625,70 @@ class TestVAICore(unittest.TestCase):
         self.assertFalse(r_unk.ok)
         self.assertEqual(r_unk.outcome, ScanOutcome.NOT_FOUND)
 
+    def test_telegram_bot_and_auto_excel_on_lecture_close(self) -> None:
+        self._setup_admin()
+        self.svc.auth.login("admin", "AdminPass123")
+        roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
+        inst = self.svc.users.create_user("Dr. Tariq", "drtariq", "TariqPass123", roles["Doctor"])
+
+        sec = self.svc.sections.save_section(None, "T1", "Software", [], stage="المرحلة الأولى")
+        sub = self.svc.subjects.save_subject(None, "TG101", "Telegram Ops", "Dr. Tariq", inst["id"], [sec])
+        st = self.svc.students.save_student(None, {
+            "student_number": "2026401", "full_name": "Zaid Student", "section_id": sec,
+        })
+
+        # Configure fake bot token & capture outgoing Telegram calls
+        self.svc.settings.update({"telegram_bot_token": "123456:FAKE_TOKEN", "telegram_auto_send_excel": True})
+        sent_messages: list[tuple[str, str]] = []
+        sent_docs: list[tuple[str, str, bytes, str]] = []
+        self.svc.telegram._api = lambda method, payload=None, **kw: (  # type: ignore[method-assign]
+            sent_messages.append((str((payload or {}).get("chat_id", "")), str((payload or {}).get("text", ""))))
+            if method in ("sendMessage", "editMessageText") else None
+        ) or {"ok": True, "result": {}}
+        self.svc.telegram._send_document = lambda cid, fname, data, caption="", **kw: (  # type: ignore[method-assign]
+            sent_docs.append((str(cid), fname, data, caption)) or {"ok": True}
+        )
+
+        # 1. Link Primary Admin (chat 1001) & Instructor (chat 2002) via /login
+        self.svc.telegram.handle_update({
+            "message": {"message_id": 1, "chat": {"id": 1001}, "from": {"username": "admin_tg"},
+                        "text": "/login admin AdminPass123"}
+        })
+        self.svc.telegram.handle_update({
+            "message": {"message_id": 2, "chat": {"id": 2002}, "from": {"username": "tariq_tg"},
+                        "text": "/login drtariq TariqPass123"}
+        })
+        self.assertTrue(any("تم تسجيل الدخول" in m[1] for m in sent_messages if m[0] == "1001"))
+        self.assertTrue(any("تم تسجيل الدخول" in m[1] for m in sent_messages if m[0] == "2002"))
+
+        # 2. Instructor quick-starts a lecture via Telegram callback, marks attendance, and closes it
+        self.svc.telegram.handle_update({
+            "callback_query": {"id": "cb1", "from": {"id": 2002},
+                               "message": {"message_id": 10, "chat": {"id": 2002}},
+                               "data": f"quick:go:{sub}:{sec}:start"}
+        })
+        lecs = self.svc.lectures.list_lectures()
+        self.assertEqual(len(lecs), 1)
+        lid = lecs[0]["id"]
+
+        self.svc.telegram.handle_update({
+            "callback_query": {"id": "cb2", "from": {"id": 2002},
+                               "message": {"message_id": 10, "chat": {"id": 2002}},
+                               "data": f"att:mark:{lid}:{st}:present:0"}
+        })
+        self.svc.telegram.handle_update({
+            "callback_query": {"id": "cb3", "from": {"id": 2002},
+                               "message": {"message_id": 10, "chat": {"id": 2002}},
+                               "data": f"lec:close:{lid}"}
+        })
+
+        # 3. Both Primary Admin (1001) and Instructor (2002) received the .xlsx Excel report!
+        self.assertFalse(any("حدث خطأ" in m[1] for m in sent_messages))
+        doc_cids = [d[0] for d in sent_docs]
+        self.assertIn("1001", doc_cids)
+        self.assertIn("2002", doc_cids)
+        self.assertTrue(all(d[1].endswith(".xlsx") and len(d[2]) > 500 for d in sent_docs))
+
 
 if __name__ == "__main__":
     unittest.main()

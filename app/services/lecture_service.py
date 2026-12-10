@@ -242,6 +242,9 @@ class LectureService(BaseService):
                         marked += 1
             self.audit(s, "lecture.session_closed", principal=p, entity_type="lecture", entity_id=lec.id,
                        details={"absent_marked": marked})
+        tg = getattr(self.ctx, "telegram", None)
+        if tg is not None:
+            tg.notify_lecture_closed(lecture_id, closed_by_user_id=p.user_id)
         return self.get(lecture_id)
 
     # ---- helpers ------------------------------------------------------------

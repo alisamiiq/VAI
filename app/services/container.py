@@ -19,6 +19,7 @@ from app.services.settings_service import SettingsService
 from app.services.student_service import StudentService
 from app.services.subject_service import SubjectService
 from app.services.sync_service import SyncService
+from app.services.telegram_service import TelegramService
 from app.services.user_service import UserService
 
 
@@ -46,6 +47,8 @@ class ServiceContainer:
         self.audit = AuditService(self.ctx)
         self.backup = BackupService(self.ctx)
         self.sync = SyncService(self.ctx)
+        self.telegram = TelegramService(self.ctx, self)
+        self.ctx.telegram = self.telegram  # type: ignore[attr-defined]
 
         self.biometric: IBiometricService = (
             WindowsFingerprintService() if self.config.biometric_provider == "windows" else MockBiometricService()
