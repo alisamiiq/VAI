@@ -52,7 +52,7 @@ class MaterialService(BaseService):
     def list_materials(self, department_id: int | None = None, search: str = "") -> list[dict]:
         p = self.principal()
         with self.db.session() as s:
-            q = select(DepartmentMaterial).order_by(DepartmentMaterial.created_at.desc())
+            q = select(DepartmentMaterial).order_by(DepartmentMaterial.created_at.desc(), DepartmentMaterial.id.desc())
             stu_dept_id = self._student_department_id(s, p)
             if stu_dept_id is not None:
                 q = q.where(DepartmentMaterial.department_id == stu_dept_id)

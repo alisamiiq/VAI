@@ -757,11 +757,19 @@ class TestVAICore(unittest.TestCase):
         })
         self.svc.telegram.handle_update({
             "message": {"message_id": 6, "chat": {"id": 5001}, "from": {"username": "admin"},
-                        "caption": "AI Lecture 2",
+                        "text": "AI Lecture 2"}
+        })
+        self.svc.telegram.handle_update({
+            "message": {"message_id": 7, "chat": {"id": 5001}, "from": {"username": "admin"},
+                        "text": "ملزمة الفصل الثاني مع الأمثلة"}
+        })
+        self.svc.telegram.handle_update({
+            "message": {"message_id": 8, "chat": {"id": 5001}, "from": {"username": "admin"},
                         "document": {"file_id": "tg_doc_1", "file_name": "ai_lec2.pdf", "mime_type": "application/pdf"}}
         })
         sw_mats = self.svc.materials.list_materials(department_id=d_sw["id"])
         self.assertEqual(len(sw_mats), 2)
+        self.assertEqual(sw_mats[0]["description"], "ملزمة الفصل الثاني مع الأمثلة")
         self.svc.telegram.handle_update({
             "callback_query": {"id": "cb_dl", "from": {"id": 5001},
                                "message": {"message_id": 7, "chat": {"id": 5001}},

@@ -570,7 +570,7 @@ class TelegramService(BaseService):
         if data:
             self._answer_cb(cb_id)
             self._run_authed(chat_id, msg_id, link.user_id,
-                             lambda p: self._handle_callback(chat_id, msg_id, p, data))
+                             lambda p: self._handle_callback(chat_id, msg_id, p, data, state_data))
             return
 
         self._show_main_menu(chat_id, msg_id, link.user_id)
@@ -673,7 +673,8 @@ class TelegramService(BaseService):
         self._reply(chat_id, msg_id, text, rows)
 
     # ---- Callback Dispatcher -------------------------------------------
-    def _handle_callback(self, chat_id: str, msg_id: int, p, data: str) -> None:
+    def _handle_callback(self, chat_id: str, msg_id: int, p, data: str,
+                         prev_state_data: dict[str, Any] | None = None) -> None:
         self._set_state(chat_id, "", {})
         parts = data.split(":")
         ns = parts[0]
@@ -693,7 +694,7 @@ class TelegramService(BaseService):
         elif ns == "dept":
             self._handle_departments(chat_id, msg_id, p, parts[1:])
         elif ns == "mat":
-            self._handle_materials(chat_id, msg_id, p, parts[1:])
+            self._handle_materials(chat_id, msg_id, p, parts[1:], prev_state_data or {})
         elif ns == "sec":
             self._handle_sections(chat_id, msg_id, p, parts[1:])
         elif ns == "stu":
@@ -962,7 +963,8 @@ class TelegramService(BaseService):
                         [[{"text": "إلغاء", "callback_data": "dept:list"}]])
 
     # ---- Materials & PDF Handouts --------------------------------------
-    def _handle_materials(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
+    def _handle_materials(self, chat_id: str, msg_id: int, p, args: list[str],
+                          prev_state_data: dict[str, Any] | None = None) -> None:
         act = args[0] if args else "menu"
         can_upload = p.role != "Student" and p.has_any(
             P.MANAGE_SECTIONS, P.MANAGE_SUBJECTS, P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES, P.RECORD_ATTENDANCE
@@ -986,12 +988,34 @@ class TelegramService(BaseService):
 
         if act == "up" and len(args) >= 2:
             did = int(args[1])
-            self._set_state(chat_id, "mat_upload", {"department_id": did})
+            self._set_state(chat_id, "mat_title", {"department_id": did})
             self._reply(
                 chat_id, msg_id,
                 "📤 <b>رفع ملف PDF / ملزمة للقسم</b>\n\n"
-                "أرسل الآن ملف الـ PDF هنا في المحادثة.\n"
-                "💡 يمكنك كتابة <b>عنوان الملف</b> في وصف الرسالة (Caption)، أو سيُستخدم اسم الملف تلقائياً.",
+                "1️⃣ أرسل <b>عنوان الملف</b> (مثال: محاضرة 1 - مقدمة):",
+                [[{"text": "⏭️ تخطي العنوان", "callback_data": f"mat:skip_title:{did}"}],
+                 [{"text": "إلغاء", "callback_data": f"mat:dept:{did}"}]],
+            )
+            return
+
+        if act == "skip_title" and len(args) >= 2:
+            did = int(args[1])
+            self._set_state(chat_id, "mat_desc", {"department_id": did, "title": ""})
+            self._reply(
+                chat_id, msg_id,
+                "2️⃣ أرسل <b>وصف الملف</b> (ملاحظات للطلبة حول الملزمة):",
+                [[{"text": "⏭️ تخطي الوصف", "callback_data": f"mat:skip_desc:{did}"}],
+                 [{"text": "إلغاء", "callback_data": f"mat:dept:{did}"}]],
+            )
+            return
+
+        if act == "skip_desc" and len(args) >= 2:
+            did = int(args[1])
+            title = str((prev_state_data or {}).get("title") or "")
+            self._set_state(chat_id, "mat_upload", {"department_id": did, "title": title, "description": ""})
+            self._reply(
+                chat_id, msg_id,
+                "3️⃣ أرسل الآن <b>ملف الـ PDF</b> هنا في المحادثة:",
                 [[{"text": "إلغاء", "callback_data": f"mat:dept:{did}"}]],
             )
             return
@@ -999,7 +1023,11 @@ class TelegramService(BaseService):
         if act == "dl" and len(args) >= 2:
             mid = int(args[1])
             fname, mime, raw = self._app.materials.download_material(mid)
-            self._send_document(chat_id, fname, raw, f"📄 <b>{_esc(fname)}</b>", mime_type=mime)
+            mats = [m for m in self._app.materials.list_materials() if m["id"] == mid]
+            cap = f"📄 <b>{_esc(mats[0]['title'] if mats else fname)}</b>"
+            if mats and mats[0].get("description"):
+                cap += f"\n📝 {_esc(mats[0]['description'])}"
+            self._send_document(chat_id, fname, raw, cap, mime_type=mime)
             return
 
         if act == "del" and len(args) >= 2:
@@ -1015,12 +1043,15 @@ class TelegramService(BaseService):
     def _render_materials_list(self, chat_id: str, msg_id: int, p, mats: list[dict],
                                *, dept_id: int | None, can_upload: bool) -> None:
         btns: list[list[dict[str, str]]] = []
+        lines = [f"📄 <b>الملفات والملازم ({len(mats)})</b>"]
         for m in mats[:15]:
             sz = f"{m['file_size'] / 1024:.0f} KB" if m["file_size"] < 1024 * 1024 else f"{m['file_size'] / (1024*1024):.1f} MB"
             row = [{"text": f"📥 {m['title']} ({sz})", "callback_data": f"mat:dl:{m['id']}"}]
             if dept_id and (p.has_any(P.MANAGE_SECTIONS, P.MANAGE_LECTURES) or m.get("uploaded_by") == p.user_id):
                 row.append({"text": "🗑️", "callback_data": f"mat:del:{m['id']}:{dept_id}"})
             btns.append(row)
+            if m.get("description"):
+                lines.append(f"• <b>{_esc(m['title'])}</b>: {_esc(m['description'])}")
         if can_upload and dept_id:
             btns.append([{"text": "➕ رفع ملف PDF جديد", "callback_data": f"mat:up:{dept_id}"}])
         if p.role != "Student":
@@ -1028,13 +1059,12 @@ class TelegramService(BaseService):
                          {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
         else:
             btns.append([{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
-        title = f"📄 <b>الملفات والملازم ({len(mats)})</b>"
-        hint = "\nاضغط على أي ملف لتحميله مباشرة:" if mats else "\nلا توجد ملفات مرفوعة في هذا القسم بعد."
-        self._reply(chat_id, msg_id, title + hint, btns)
+        lines.append("\nاضغط على أي ملف لتحميله مباشرة:" if mats else "\nلا توجد ملفات مرفوعة في هذا القسم بعد.")
+        self._reply(chat_id, msg_id, "\n".join(lines), btns)
 
     def _handle_document_upload(self, chat_id: str, p, state: str, state_data: dict[str, Any],
                                 document: dict[str, Any], caption: str) -> None:
-        if state != "mat_upload" or not state_data.get("department_id"):
+        if state not in ("mat_upload", "mat_title", "mat_desc") or not state_data.get("department_id"):
             self._send(
                 chat_id,
                 "💡 لرفع ملف PDF لقسم محدد، افتح <b>📄 الملفات والملازم</b> ثم اختر القسم واضغط <b>➕ رفع ملف PDF جديد</b>.",
@@ -1045,14 +1075,16 @@ class TelegramService(BaseService):
         file_id = str(document.get("file_id") or "")
         fname = clean(document.get("file_name")) or "material.pdf"
         mime = clean(document.get("mime_type")) or "application/pdf"
-        title = caption or Path(fname).stem
+        title = clean(state_data.get("title")) or caption or Path(fname).stem
+        desc = clean(state_data.get("description")) or (caption if state_data.get("title") else "")
         raw = self._download_tg_file(file_id)
-        mat = self._app.materials.upload_material(did, title, fname, raw, mime_type=mime)
+        mat = self._app.materials.upload_material(did, title, fname, raw, mime_type=mime, description=desc)
         self._set_state(chat_id, "", {})
+        desc_line = f"\n📝 الوصف: {_esc(mat['description'])}" if mat.get("description") else ""
         self._send(
             chat_id,
             f"✅ <b>تم رفع الملف بنجاح!</b>\n"
-            f"📄 العنوان: <b>{_esc(mat['title'])}</b>\n"
+            f"📄 العنوان: <b>{_esc(mat['title'])}</b>{desc_line}\n"
             f"🏛️ القسم: {_esc(mat['department'])}",
             [[{"text": "📄 عرض ملفات القسم", "callback_data": f"mat:dept:{did}"}],
              [{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}]],
@@ -1322,4 +1354,29 @@ class TelegramService(BaseService):
             self._app.subjects.save_subject(None, state_data["code"], text, p.name)
             self._send(chat_id, f"✅ تم إضافة المادة <b>{_esc(state_data['code'])} — {_esc(text)}</b>.",
                        [[{"text": "📚 المواد الدراسية", "callback_data": "subj:list"}]])
+            return
+
+        if state == "mat_title":
+            did = int(state_data["department_id"])
+            self._set_state(chat_id, "mat_desc", {"department_id": did, "title": text})
+            self._send(
+                chat_id,
+                "2️⃣ أرسل <b>وصف الملف</b> (ملاحظات للطلبة حول الملزمة):",
+                [[{"text": "⏭️ تخطي الوصف", "callback_data": f"mat:skip_desc:{did}"}],
+                 [{"text": "إلغاء", "callback_data": f"mat:dept:{did}"}]],
+            )
+            return
+
+        if state == "mat_desc":
+            did = int(state_data["department_id"])
+            self._set_state(chat_id, "mat_upload", {
+                "department_id": did,
+                "title": state_data.get("title", ""),
+                "description": text,
+            })
+            self._send(
+                chat_id,
+                "3️⃣ أرسل الآن <b>ملف الـ PDF</b> هنا في المحادثة:",
+                [[{"text": "إلغاء", "callback_data": f"mat:dept:{did}"}]],
+            )
             return

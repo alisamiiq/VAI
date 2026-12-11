@@ -1603,8 +1603,8 @@ async function openUploadMaterialModal(defaultDeptId = null) {
     <div class="field"><label class="field-lbl">${ar ? 'عنوان الملف / المحاضرة *' : 'Title *'}</label>
       <input name="title" required placeholder="${ar ? 'مثال: محاضرة 1 - مقدمة في الذكاء الاصطناعي' : 'e.g. Lecture 1 - Intro to AI'}"/>
     </div>
-    <div class="field"><label class="field-lbl">${ar ? 'وصف مختصر (اختياري)' : 'Description (optional)'}</label>
-      <input name="description" placeholder="${ar ? 'ملاحظات للطلبة حول الملف' : 'Optional notes'}"/>
+    <div class="field"><label class="field-lbl">${ar ? 'وصف الملف (اختياري)' : 'Description (optional)'}</label>
+      <textarea name="description" rows="2" placeholder="${ar ? 'اكتب وصفاً أو ملاحظات للطلبة حول الملف...' : 'Write a description or notes for students...'}"></textarea>
     </div>
     <div class="field"><label class="field-lbl">${ar ? 'اختر ملف PDF (حتى 4 MB على السحابة) *' : 'Select PDF File *'}</label>
       <input name="file" type="file" accept=".pdf,.pptx,.docx,.zip" required/>
