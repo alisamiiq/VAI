@@ -6,6 +6,7 @@ Every endpoint enforces backend RBAC via the service layer.
 """
 from __future__ import annotations
 
+import base64
 import io
 import json
 import logging
@@ -140,15 +141,15 @@ def make_handler(services: ServiceContainer):
         def _is_https(self) -> bool:
             return self.headers.get("X-Forwarded-Proto", "").lower() == "https"
 
-        def _read_json(self) -> dict:
+        def _read_json(self, max_bytes: int = MAX_JSON_BYTES) -> dict:
             try:
                 length = int(self.headers.get("Content-Length", "0") or "0")
             except ValueError:
                 raise ValidationError("Invalid Content-Length header.") from None
             if length <= 0:
                 return {}
-            if length > MAX_JSON_BYTES:
-                raise ValidationError("Request payload exceeds maximum allowed size (2 MB).")
+            if length > max_bytes:
+                raise ValidationError("Request payload exceeds maximum allowed size.")
             raw = self.rfile.read(length)
             try:
                 payload = json.loads(raw.decode("utf-8"))
@@ -768,6 +769,44 @@ def make_handler(services: ServiceContainer):
                 if method == "POST" and sub == "now":
                     self._send_json(services.sync.sync_now())
                     return
+
+            # ---- Materials & Handouts (PDF) ----
+            if res == "materials":
+                if method == "GET" and len(parts) == 2:
+                    self._send_json(services.materials.list_materials(
+                        department_id=_parse_int(qs.get("department_id")),
+                        search=qs.get("search", ""),
+                    ))
+                    return
+                if method == "POST" and len(parts) == 2:
+                    b = self._read_json(max_bytes=14 * 1024 * 1024)
+                    raw_b64 = str(b.get("file_b64") or "")
+                    if "," in raw_b64 and raw_b64.startswith("data:"):
+                        raw_b64 = raw_b64.split(",", 1)[1]
+                    try:
+                        content = base64.b64decode(raw_b64)
+                    except Exception:
+                        raise ValidationError("بيانات الملف غير صالحة.", field="file") from None
+                    mat = services.materials.upload_material(
+                        department_id=b.get("department_id"),
+                        title=b.get("title") or "",
+                        filename=b.get("filename") or "document.pdf",
+                        content_bytes=content,
+                        mime_type=b.get("mime_type") or "application/pdf",
+                        description=b.get("description") or "",
+                        subject_id=_parse_int(str(b.get("subject_id"))) if b.get("subject_id") else None,
+                    )
+                    self._send_json(mat, status=201)
+                    return
+                if len(parts) >= 3 and (mid := _parse_int(parts[2])) is not None:
+                    if method == "GET" and len(parts) == 4 and parts[3] == "download":
+                        fname, mime, raw = services.materials.download_material(mid)
+                        self._send_bytes(raw, mime or "application/pdf", filename=fname)
+                        return
+                    if method == "DELETE" and len(parts) == 3:
+                        services.materials.delete_material(mid)
+                        self._send_json({"ok": True})
+                        return
 
             if res == "telegram":
                 sub = parts[2] if len(parts) > 2 else ""

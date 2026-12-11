@@ -479,6 +479,7 @@
       <section class="page" id="page-dashboard"></section>
       <section class="page" id="page-master"></section>
       <section class="page" id="page-departments"></section>
+      <section class="page" id="page-materials"></section>
       <section class="page" id="page-subjects"></section>
       <section class="page" id="page-lectures"></section>
       <section class="page" id="page-attendance"></section>
@@ -512,6 +513,7 @@ const ICONS = {
   dashboard: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/>',
   students: '<circle cx="10" cy="7" r="3.5"/><path d="M3 20c0-3.8 3.2-6 7-6s7 2.2 7 6"/><circle cx="18" cy="8.5" r="2.5"/><path d="M18 14c2.1.4 3.5 1.8 3.5 5"/>',
   subjects: '<rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 3v18M11 8.5h6M11 13h6"/>',
+  materials: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
   sections: '<rect x="3.5" y="4" width="7" height="7" rx="1.8"/><rect x="13.5" y="4" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
   lectures: '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4M16 3v4M8 15h5"/>',
   attendance: '<path d="M12 12v8"/><path d="M7.5 11.5a4.5 4.5 0 0 1 9 0v3"/><path d="M4.5 11.5a7.5 7.5 0 0 1 15 0v2"/><circle cx="12" cy="11.5" r="1.5"/>',
@@ -774,6 +776,7 @@ function animateCounter(el, target, suffix = '', dec = 0) {
 const NAV_SPECS = [
   ['dashboard', 'Dashboard', 'dashboard', () => true],
   ['departments', 'Departments', 'sections', () => hasAny('manage_sections','manage_students','view_students','view_department_data','view_assigned_subjects','record_attendance')],
+  ['materials', 'Materials', 'materials', () => true],
   ['subjects', 'Subjects', 'subjects', () => hasAny('manage_subjects','view_assigned_subjects','view_department_data')],
   ['lectures', 'Lectures', 'lectures', () => hasAny('manage_lectures','manage_assigned_lectures','record_attendance','view_department_data')],
   ['attendance', 'Attendance', 'attendance', () => hasAny('record_attendance','view_attendance','manage_attendance','view_own_attendance','view_own_records')],
@@ -940,7 +943,7 @@ function navigate(key, opts = {}) {
   }
 
   const loaders = {
-    dashboard: loadDashboard, master: loadMaster, departments: loadDepartments, subjects: loadSubjects,
+    dashboard: loadDashboard, master: loadMaster, departments: loadDepartments, materials: loadMaterials, subjects: loadSubjects,
     lectures: loadLectures, attendance: loadAttendance, reports: loadReports, accounts: loadAccounts, settings: loadSettings,
   };
   loaders[key]?.();
@@ -1405,9 +1408,14 @@ async function loadDepartments() {
   }
 
   if (!state.selSecId) {
-    const [secs, subs] = await Promise.all([api(`/sections?department_id=${state.selDeptId}`), api('/subjects').catch(() => [])]);
+    const [secs, subs, mats] = await Promise.all([
+      api(`/sections?department_id=${state.selDeptId}`),
+      api('/subjects').catch(() => []),
+      api(`/materials?department_id=${state.selDeptId}`).catch(() => []),
+    ]);
     window._sectionsCache = secs; window._subjectsCache = subs;
     const deptName = state.selDeptName || (secs[0]?.department) || '';
+    const canUploadMat = hasAny('manage_sections','manage_subjects','manage_lectures','manage_assigned_lectures','record_attendance');
     el.innerHTML = `
       <div style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:-6px;flex-wrap:wrap">
         <button class="btn btn-ghost btn-sm" onclick="navigate('departments',{selDeptId:null,selDeptName:'',selSecId:null,selSecName:''})">${ar ? '← كل الأقسام' : '← All Departments'}</button>
@@ -1419,7 +1427,10 @@ async function loadDepartments() {
           <div class="page-title">${esc(deptName)} — ${ar ? 'الشعب' : 'Sections'}</div>
           <div class="page-sub">${ar ? 'اختر شعبة لعرض طلابها وبطاقات الحضور (QR)' : 'Select a section to view its students and QR cards'}</div>
         </div>
-        ${canSec ? `<button class="btn btn-primary" onclick="editSection(null,'${esc(deptName)}')">${ar ? 'إضافة شعبة' : 'Add Section'}</button>` : ''}
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${canUploadMat ? `<button class="btn btn-emerald" onclick="openUploadMaterialModal(${state.selDeptId})">${ar ? 'رفع ملف PDF / ملزمة' : 'Upload PDF'}</button>` : ''}
+          ${canSec ? `<button class="btn btn-primary" onclick="editSection(null,'${esc(deptName)}')">${ar ? 'إضافة شعبة' : 'Add Section'}</button>` : ''}
+        </div>
       </div>
       ${secs.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(275px,1fr));gap:12px">
         ${secs.map(s => `<div class="glass glass-hover" style="padding:16px 18px;display:flex;flex-direction:column;gap:10px;cursor:pointer" onclick="navigate('departments',{selDeptId:${state.selDeptId},selDeptName:'${esc(deptName)}',selSecId:${s.id},selSecName:'${esc(s.name)}'})">
@@ -1440,7 +1451,17 @@ async function loadDepartments() {
             </div>
           </div>
         </div>`).join('')}
-      </div>` : `<div class="glass empty-state">${icon('sections', 38)}<div class="section-title">${ar ? 'لا توجد شعب في هذا القسم بعد' : 'No Sections in This Department'}</div><div class="muted">${ar ? 'أضف أول شعبة داخل هذا القسم لإضافة الطلاب إليها.' : 'Add a section to enroll students.'}</div>${canSec ? `<button class="btn btn-primary" onclick="editSection(null,'${esc(deptName)}')">${ar ? 'إضافة شعبة' : 'Add Section'}</button>` : ''}</div>`}`;
+      </div>` : `<div class="glass empty-state">${icon('sections', 38)}<div class="section-title">${ar ? 'لا توجد شعب في هذا القسم بعد' : 'No Sections in This Department'}</div><div class="muted">${ar ? 'أضف أول شعبة داخل هذا القسم لإضافة الطلاب إليها.' : 'Add a section to enroll students.'}</div>${canSec ? `<button class="btn btn-primary" onclick="editSection(null,'${esc(deptName)}')">${ar ? 'إضافة شعبة' : 'Add Section'}</button>` : ''}</div>`}
+      <div class="glass" style="padding:18px;margin-top:16px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+          <div>
+            <div class="section-title">${ar ? 'الملفات والملازم الدراسية للقسم' : 'Department Files & Handouts'}</div>
+            <div class="muted" style="font-size:12px">${ar ? 'ملفات PDF والمحاضرات المرفوعة لطلبة هذا القسم' : 'PDF lectures and study materials for students in this department'}</div>
+          </div>
+          ${canUploadMat ? `<button class="btn btn-primary btn-sm" onclick="openUploadMaterialModal(${state.selDeptId})">${ar ? '+ رفع ملف' : '+ Upload File'}</button>` : ''}
+        </div>
+        ${renderMaterialsCards(mats)}
+      </div>`;
     return;
   }
 
@@ -1501,6 +1522,142 @@ async function delDepartment(id) {
   if (!(await vaiConfirm(state.lang === 'ar' ? 'هل أنت متأكد من حذف هذا القسم؟' : 'Delete this department?'))) return;
   try { await api(`/departments/${id}`, { method: 'DELETE' }); toast(state.lang === 'ar' ? 'تم حذف القسم.' : 'Department deleted.', 'warning'); refreshNavDeptTree(); loadDepartments(); }
   catch (e) { toast(e.message, 'error'); }
+}
+
+/* ---------- Department Materials & PDF Handouts ---------- */
+function fmtFileSize(bytes) {
+  if (!bytes) return '0 KB';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+}
+
+function renderMaterialsCards(mats) {
+  const ar = state.lang === 'ar';
+  const canDelAny = hasAny('manage_sections', 'manage_lectures');
+  const uid = state.user?.user_id;
+  if (!mats || !mats.length) {
+    return `<div class="muted" style="padding:18px;text-align:center">${ar ? 'لا توجد ملفات أو ملازم مرفوعة لهذا القسم بعد.' : 'No PDF files or handouts uploaded yet.'}</div>`;
+  }
+  return `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px">
+    ${mats.map(m => {
+      const canDel = canDelAny || (uid && m.uploaded_by === uid);
+      return `<div class="glass glass-hover" style="padding:15px 17px;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
+          <div style="font-weight:800;font-size:14.5px;line-height:1.4">${esc(m.title)}</div>
+          <span class="badge b-active">${esc(m.department)}</span>
+        </div>
+        ${m.description ? `<div class="muted" style="font-size:12px">${esc(m.description)}</div>` : ''}
+        <div class="muted" style="font-size:11.5px;display:flex;gap:8px;flex-wrap:wrap">
+          <span>📄 ${esc(m.filename)}</span>
+          <span>• ${fmtFileSize(m.file_size)}</span>
+          <span>• ⬇️ ${m.downloads_count || 0}</span>
+        </div>
+        <div class="muted" style="font-size:11px">${ar ? 'بواسطة:' : 'By:'} ${esc(m.uploader_name)} • ${esc(String(m.created_at || '').slice(0, 10))}</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:auto;padding-top:8px;border-top:1px solid var(--border)">
+          <a class="btn btn-primary btn-sm" href="/api/materials/${m.id}/download" download="${esc(m.filename)}">${ar ? 'تحميل PDF' : 'Download'}</a>
+          ${canDel ? `<button class="btn btn-danger btn-sm" onclick="delMaterial(${m.id})">${ar ? 'حذف' : 'Delete'}</button>` : ''}
+        </div>
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
+async function loadMaterials() {
+  const el = document.getElementById('page-materials');
+  const ar = state.lang === 'ar';
+  const isStu = state.user?.role === 'Student';
+  const canUpload = !isStu && hasAny('manage_sections','manage_subjects','manage_lectures','manage_assigned_lectures','record_attendance');
+  const selDept = window._matDeptId || '';
+  const search = window._matSearch || '';
+  const [depts, mats] = await Promise.all([
+    isStu ? Promise.resolve([]) : api('/departments').catch(() => []),
+    api(`/materials?${selDept ? `department_id=${selDept}&` : ''}${search ? `search=${encodeURIComponent(search)}` : ''}`),
+  ]);
+  window._deptsCache = depts.length ? depts : (window._deptsCache || []);
+  el.innerHTML = `
+    <div class="page-header">
+      <div>
+        <div class="page-title">${ar ? 'الملفات والملازم الدراسية' : 'Files & Handouts'}</div>
+        <div class="page-sub">${isStu ? (ar ? 'ملفات وملازم قسمك الدراسي جاهزة للتحميل' : 'Lecture PDFs and handouts for your department') : (ar ? 'رفع ومشاركة ملفات PDF والمحاضرات لكل قسم' : 'Upload and share PDF handouts for each department')}</div>
+      </div>
+      ${canUpload ? `<button class="btn btn-primary" onclick="openUploadMaterialModal(${selDept || 'null'})">${ar ? '+ رفع ملف PDF' : '+ Upload PDF'}</button>` : ''}
+    </div>
+    <div class="glass" style="padding:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <input class="search-inp" style="flex:1;min-width:200px" value="${esc(search)}" placeholder="${ar ? 'ابحث بعنوان الملف أو اسمه...' : 'Search by title or filename...'}" oninput="window._matSearch=this.value;clearTimeout(window._matT);window._matT=setTimeout(loadMaterials,260)"/>
+      ${!isStu ? `<select style="min-width:190px" onchange="window._matDeptId=this.value;loadMaterials()">
+        <option value="">${ar ? 'كل الأقسام' : 'All Departments'}</option>
+        ${depts.map(d => `<option value="${d.id}" ${String(selDept)===String(d.id)?'selected':''}>${esc(d.name)}</option>`).join('')}
+      </select>` : ''}
+    </div>
+    <div class="glass" style="padding:18px">${renderMaterialsCards(mats)}</div>`;
+}
+
+async function openUploadMaterialModal(defaultDeptId = null) {
+  const ar = state.lang === 'ar';
+  const depts = window._deptsCache?.length ? window._deptsCache : await api('/departments').catch(() => []);
+  if (!depts.length) { toast(ar ? 'أضف قسماً أولاً قبل رفع الملفات.' : 'Create a department first.', 'warning'); return; }
+  openModal(ar ? 'رفع ملف PDF / ملزمة للقسم' : 'Upload Department Material', `<form id="mat-form">
+    <div class="field"><label class="field-lbl">${ar ? 'القسم *' : 'Department *'}</label>
+      <select name="department_id" required>${depts.map(d => `<option value="${d.id}" ${String(defaultDeptId)===String(d.id)?'selected':''}>${esc(d.name)}</option>`).join('')}</select>
+    </div>
+    <div class="field"><label class="field-lbl">${ar ? 'عنوان الملف / المحاضرة *' : 'Title *'}</label>
+      <input name="title" required placeholder="${ar ? 'مثال: محاضرة 1 - مقدمة في الذكاء الاصطناعي' : 'e.g. Lecture 1 - Intro to AI'}"/>
+    </div>
+    <div class="field"><label class="field-lbl">${ar ? 'وصف مختصر (اختياري)' : 'Description (optional)'}</label>
+      <input name="description" placeholder="${ar ? 'ملاحظات للطلبة حول الملف' : 'Optional notes'}"/>
+    </div>
+    <div class="field"><label class="field-lbl">${ar ? 'اختر ملف PDF (حتى 4 MB على السحابة) *' : 'Select PDF File *'}</label>
+      <input name="file" type="file" accept=".pdf,.pptx,.docx,.zip" required/>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+      <button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button>
+      <button class="btn btn-primary" type="submit" id="mat-sub-btn">${ar ? 'رفع الملف' : 'Upload'}</button>
+    </div>
+  </form>`);
+  document.getElementById('mat-form').onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target;
+    const file = f.file.files?.[0];
+    if (!file) { modalError(ar ? 'اختر ملفاً للرفع.' : 'Choose a file.'); return; }
+    const btn = document.getElementById('mat-sub-btn');
+    if (btn) { btn.disabled = true; btn.textContent = ar ? 'جارٍ الرفع...' : 'Uploading...'; }
+    try {
+      const b64 = await new Promise((resolve, reject) => {
+        const rd = new FileReader();
+        rd.onload = () => resolve(String(rd.result || ''));
+        rd.onerror = () => reject(new Error('Failed to read file'));
+        rd.readAsDataURL(file);
+      });
+      await api('/materials', {
+        method: 'POST',
+        body: {
+          department_id: Number(f.department_id.value),
+          title: f.title.value.trim(),
+          description: f.description.value.trim(),
+          filename: file.name,
+          mime_type: file.type || 'application/pdf',
+          file_b64: b64,
+        },
+      });
+      closeModal();
+      toast(ar ? 'تم رفع الملف بنجاح!' : 'Material uploaded.', 'success');
+      if (state.page === 'departments') loadDepartments();
+      else loadMaterials();
+    } catch (err) {
+      modalError(err.message);
+      if (btn) { btn.disabled = false; btn.textContent = ar ? 'رفع الملف' : 'Upload'; }
+    }
+  };
+}
+
+async function delMaterial(id) {
+  if (!(await vaiConfirm(state.lang === 'ar' ? 'هل تريد حذف هذا الملف؟' : 'Delete this file?'))) return;
+  try {
+    await api(`/materials/${id}`, { method: 'DELETE' });
+    toast(state.lang === 'ar' ? 'تم حذف الملف.' : 'File deleted.', 'warning');
+    if (state.page === 'departments') loadDepartments();
+    else loadMaterials();
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 const STAGES_AR = ['المرحلة الأولى', 'المرحلة الثانية', 'المرحلة الثالثة', 'المرحلة الرابعة', 'المرحلة الخامسة', 'المرحلة السادسة'];
@@ -3095,7 +3252,7 @@ const AR_DICT = {
   "Account Security — Change Password": "أمان الحساب — تغيير كلمة المرور",
   "Sign In": "تسجيل الدخول", "Verifying...": "جارٍ التحقق...", "Show": "إظهار", "Sign Out": "تسجيل الخروج",
   "Light Glass": "الزجاج الفاتح", "Dark Glass": "الزجاج الداكن",
-  "Dashboard": "لوحة التحكم", "Departments": "الأقسام", "Students": "الطلاب", "Subjects": "المواد الدراسية", "Sections": "الشعب",
+  "Dashboard": "لوحة التحكم", "Departments": "الأقسام", "Materials": "الملفات والملازم", "Students": "الطلاب", "Subjects": "المواد الدراسية", "Sections": "الشعب",
   "Lectures": "المحاضرات", "Attendance": "الحضور", "Reports": "التقارير", "Master Oversight": "الرقابة الشاملة", "Accounts": "الحسابات", "Settings": "الإعدادات",
   "Welcome to VAI — Verified Attendance Intelligence": "مرحبًا بك في VAI — نظام الذكاء الموثّق للحضور الجامعي",
   "Refresh": "تحديث", "Total Students": "إجمالي الطلاب", "Present Today": "الحضور اليوم", "Absent Today": "الغياب اليوم",

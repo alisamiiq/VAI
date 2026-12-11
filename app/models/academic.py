@@ -4,7 +4,8 @@ from __future__ import annotations
 import datetime as dt
 
 from sqlalchemy import (
-    CheckConstraint, Column, Date, DateTime, ForeignKey, Index, String, Table, Time, UniqueConstraint,
+    CheckConstraint, Column, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Table, Text, Time,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -165,3 +166,26 @@ class Attendance(Base):
 
     student: Mapped[Student] = relationship(lazy="joined")
     lecture: Mapped[Lecture] = relationship(lazy="joined")
+
+
+class DepartmentMaterial(TimestampMixin, Base):
+    """PDF handouts and lecture materials uploaded per department."""
+
+    __tablename__ = "department_materials"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="CASCADE"), nullable=False,
+                                               index=True)
+    subject_id: Mapped[int | None] = mapped_column(ForeignKey("subjects.id", ondelete="SET NULL"), index=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(120), default="application/pdf", nullable=False)
+    file_size: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    uploader_name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    downloads_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    department: Mapped[Department] = relationship(lazy="joined")
+    subject: Mapped[Subject | None] = relationship(lazy="joined")

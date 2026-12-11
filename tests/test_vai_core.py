@@ -707,6 +707,68 @@ class TestVAICore(unittest.TestCase):
         self.assertIn("2002", doc_cids)
         self.assertTrue(all(d[1].endswith(".xlsx") and len(d[2]) > 500 for d in sent_docs))
 
+    def test_department_materials_upload_download_and_telegram(self) -> None:
+        self._setup_admin()
+        self.svc.auth.login("admin", "AdminPass123")
+        d_sw = self.svc.sections.create_department("Software & AI")
+        d_net = self.svc.sections.create_department("Networks")
+        sec_sw = self.svc.sections.save_section(None, "S1", "Software & AI", [], stage="المرحلة الأولى")
+        st_sw = self.svc.students.save_student(None, {
+            "student_number": "2026501", "full_name": "Ali SW", "section_id": sec_sw,
+        })
+
+        pdf_bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF"
+        m_sw = self.svc.materials.upload_material(d_sw["id"], "AI Lecture 1", "ai_lec1.pdf", pdf_bytes)
+        m_net = self.svc.materials.upload_material(d_net["id"], "Net Lecture 1", "net_lec1.pdf", pdf_bytes)
+        self.assertEqual(len(self.svc.materials.list_materials(department_id=d_sw["id"])), 1)
+
+        # Student in Software & AI sees ONLY Software & AI files and cannot upload/delete
+        stu_qr = self.svc.students.id_card(st_sw)["qr_payload"]
+        self.svc.auth.logout()
+        self.svc.auth.login_by_qr(stu_qr)
+        stu_mats = self.svc.materials.list_materials()
+        self.assertEqual([m["id"] for m in stu_mats], [m_sw["id"]])
+        fname, mime, raw = self.svc.materials.download_material(m_sw["id"])
+        self.assertEqual(fname, "ai_lec1.pdf")
+        self.assertEqual(raw, pdf_bytes)
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.materials.download_material(m_net["id"])
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.materials.upload_material(d_sw["id"], "Hack", "hack.pdf", pdf_bytes)
+
+        # Telegram Bot: admin uploads PDF via document message and downloads it
+        self.svc.auth.login("admin", "AdminPass123")
+        self.svc.settings.update({"telegram_bot_token": "123456:FAKE_TOKEN"})
+        sent_docs: list[tuple[str, str, bytes]] = []
+        self.svc.telegram._api = lambda *a, **kw: {"ok": True, "result": {}}  # type: ignore[method-assign]
+        self.svc.telegram._send_document = lambda cid, fn, data, *a, **kw: (  # type: ignore[method-assign]
+            sent_docs.append((str(cid), fn, data)) or {"ok": True}
+        )
+        self.svc.telegram._download_tg_file = lambda fid: pdf_bytes  # type: ignore[method-assign]
+
+        self.svc.telegram.handle_update({
+            "message": {"message_id": 1, "chat": {"id": 5001}, "from": {"username": "admin"},
+                        "text": "/login admin AdminPass123"}
+        })
+        self.svc.telegram.handle_update({
+            "callback_query": {"id": "cb_up", "from": {"id": 5001},
+                               "message": {"message_id": 5, "chat": {"id": 5001}},
+                               "data": f"mat:up:{d_sw['id']}"}
+        })
+        self.svc.telegram.handle_update({
+            "message": {"message_id": 6, "chat": {"id": 5001}, "from": {"username": "admin"},
+                        "caption": "AI Lecture 2",
+                        "document": {"file_id": "tg_doc_1", "file_name": "ai_lec2.pdf", "mime_type": "application/pdf"}}
+        })
+        sw_mats = self.svc.materials.list_materials(department_id=d_sw["id"])
+        self.assertEqual(len(sw_mats), 2)
+        self.svc.telegram.handle_update({
+            "callback_query": {"id": "cb_dl", "from": {"id": 5001},
+                               "message": {"message_id": 7, "chat": {"id": 5001}},
+                               "data": f"mat:dl:{sw_mats[0]['id']}"}
+        })
+        self.assertTrue(any(d[2] == pdf_bytes for d in sent_docs))
+
 
 if __name__ == "__main__":
     unittest.main()
