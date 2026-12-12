@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from app.core import security
 from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.permissions import ADMIN_ROLE
-from app.models import College, Department, Role, Student, University, User
+from app.models import College, Department, DepartmentMaterial, Lecture, Role, Section, Student, Subject, University, User
 from app.services.auth_service import normalise_username, validate_name
 from app.services.base import BaseService, clean
 from app.utils import validators as v
@@ -28,6 +28,36 @@ class PlatformService(BaseService):
         if not p.is_platform_developer:
             raise PermissionDeniedError("platform_developer_only")
         return p
+
+    def developer_overview(self) -> dict:
+        self._require_developer()
+        with self.db.session() as s:
+            from app.models import Attendance
+            totals = {
+                "universities": int(s.scalar(select(func.count(University.id))) or 0),
+                "active_universities": int(s.scalar(select(func.count(University.id)).where(University.is_active.is_(True))) or 0),
+                "colleges": int(s.scalar(select(func.count(College.id))) or 0),
+                "departments": int(s.scalar(select(func.count(Department.id))) or 0),
+                "sections": int(s.scalar(select(func.count(Section.id))) or 0),
+                "subjects": int(s.scalar(select(func.count(Subject.id))) or 0),
+                "students": int(s.scalar(select(func.count(Student.id))) or 0),
+                "users": int(s.scalar(select(func.count(User.id))) or 0),
+                "lectures": int(s.scalar(select(func.count(Lecture.id))) or 0),
+                "attendance": int(s.scalar(select(func.count(Attendance.id))) or 0),
+                "materials": int(s.scalar(select(func.count(DepartmentMaterial.id))) or 0),
+            }
+            unis = self.list_universities()
+            cols = list(s.scalars(select(College).order_by(College.id.desc())))
+            colleges_out = [{
+                "id": c.id,
+                "name": c.name,
+                "university_id": c.university_id,
+                "university_name": c.university.name if c.university else "",
+                "is_active": c.is_active,
+                "invite_code": c.invite_code,
+                "activated_at": c.activated_at,
+            } for c in cols]
+            return {"totals": totals, "universities": unis, "colleges": colleges_out}
 
     def list_universities(self) -> list[dict]:
         self._require_developer()

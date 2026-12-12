@@ -950,8 +950,12 @@ class TestVAICore(unittest.TestCase):
         self.assertEqual(self.svc.platform.list_colleges(), [])
         self.svc.auth.logout()
 
-        # 6. Developer suspends University A -> College 1 Admin is blocked from logging in
+        # 6. Developer overview shows global counts & suspends University A -> College 1 Admin blocked
         self.svc.auth.login("admin", "AdminPass123")
+        ov = self.svc.platform.developer_overview()
+        self.assertEqual(ov["totals"]["universities"], 2)
+        self.assertEqual(ov["totals"]["colleges"], 2)
+        self.assertEqual(ov["totals"]["students"], 1)
         self.svc.platform.set_university_active(uni_a["id"], False)
         self.svc.auth.logout()
         with self.assertRaises(AuthenticationError):

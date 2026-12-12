@@ -589,10 +589,6 @@
       <div class="brand-box">
         <div id="sidebar-logo-slot"></div>
         <div class="brand-sub">Verified Attendance · V1.24</div>
-        <div id="study-mode-pill" style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 9px;border-radius:9px;background:rgba(56,189,248,0.10);border:1px solid rgba(56,189,248,0.22);font-size:11.5px;font-weight:700">
-          <span id="study-mode-label">☀️ الدراسة الصباحية</span>
-          <button type="button" id="study-switch-btn" class="btn btn-ghost btn-sm" style="padding:2px 7px;min-height:24px;font-size:11px" onclick="switchStudyMode(state.studyMode==='evening'?'morning':'evening',true)">تبديل</button>
-        </div>
       </div>
       <nav class="nav-list" id="nav-list">
         <div class="nav-indicator" id="nav-indicator"></div>
@@ -921,13 +917,13 @@ const NAV_SPECS = [
   ['dashboard', 'Dashboard', 'dashboard', () => true],
   ['universities', 'Universities', 'shield', () => !!state.user?.is_platform_developer],
   ['colleges', 'Colleges', 'sections', () => !!state.user?.is_university_admin],
-  ['departments', 'Departments', 'sections', () => hasAny('manage_sections','manage_students','view_students','view_department_data','view_assigned_subjects','record_attendance')],
-  ['materials', 'Materials', 'materials', () => true],
-  ['subjects', 'Subjects', 'subjects', () => hasAny('manage_subjects','view_assigned_subjects','view_department_data')],
-  ['lectures', 'Lectures', 'lectures', () => hasAny('manage_lectures','manage_assigned_lectures','record_attendance','view_department_data')],
-  ['attendance', 'Attendance', 'attendance', () => hasAny('record_attendance','view_attendance','manage_attendance','view_own_attendance','view_own_records')],
-  ['reports', 'Reports', 'reports', () => hasPerm('view_reports')],
-  ['master', 'Master Oversight', 'shield', () => !!state.user?.is_primary],
+  ['departments', 'Departments', 'sections', () => !state.user?.is_platform_developer && !state.user?.is_university_admin && hasAny('manage_sections','manage_students','view_students','view_department_data','view_assigned_subjects','record_attendance')],
+  ['materials', 'Materials', 'materials', () => !state.user?.is_platform_developer && !state.user?.is_university_admin],
+  ['subjects', 'Subjects', 'subjects', () => !state.user?.is_platform_developer && !state.user?.is_university_admin && hasAny('manage_subjects','view_assigned_subjects','view_department_data')],
+  ['lectures', 'Lectures', 'lectures', () => !state.user?.is_platform_developer && !state.user?.is_university_admin && hasAny('manage_lectures','manage_assigned_lectures','record_attendance','view_department_data')],
+  ['attendance', 'Attendance', 'attendance', () => !state.user?.is_platform_developer && !state.user?.is_university_admin && hasAny('record_attendance','view_attendance','manage_attendance','view_own_attendance','view_own_records')],
+  ['reports', 'Reports', 'reports', () => !state.user?.is_platform_developer && !state.user?.is_university_admin && hasPerm('view_reports')],
+  ['master', 'Master Oversight', 'shield', () => !state.user?.is_platform_developer && !state.user?.is_university_admin && !!state.user?.is_primary],
   ['accounts', 'Accounts', 'accounts', () => hasAny('manage_users','manage_roles','view_audit_logs')],
   ['settings', 'Settings', 'settings', () => true],
 ];
@@ -1114,55 +1110,41 @@ window.addEventListener('popstate', e => {
 });
 
 /* ---------- Auth & First-Run Setup ---------- */
-function renderStudySwitcherHTML(ar) {
-  const m = state.studyMode || 'morning';
-  return `<div class="tabs" style="justify-content:center;margin-bottom:14px;background:rgba(148,163,184,0.06);padding:4px;border-radius:12px;border:1px solid var(--border)">
-    <button type="button" class="tab-btn ${m==='morning'?'active':''}" style="flex:1" onclick="switchStudyMode('morning',false)">${ar ? '☀️ الدراسة الصباحية' : '☀️ Morning Study'}</button>
-    <button type="button" class="tab-btn ${m==='evening'?'active':''}" style="flex:1" onclick="switchStudyMode('evening',false)">${ar ? '🌙 الدراسة المسائية' : '🌙 Evening Study'}</button>
-  </div>`;
-}
-function updateStudyBadge() {
-  const ar = state.lang === 'ar';
-  const m = state.studyMode || 'morning';
-  const lbl = document.getElementById('study-mode-label');
-  const swBtn = document.getElementById('study-switch-btn');
-  if (lbl) lbl.textContent = m === 'evening' ? (ar ? '🌙 الدراسة المسائية' : '🌙 Evening Study') : (ar ? '☀️ الدراسة الصباحية' : '☀️ Morning Study');
-  if (swBtn) {
-    swBtn.style.display = state.user?.role === 'Student' ? 'none' : '';
-    swBtn.textContent = ar ? 'تبديل' : 'Switch';
+window._devTapCount = 0;
+window.tapDevLogo = () => {
+  window._devTapCount = (window._devTapCount || 0) + 1;
+  clearTimeout(window._devTapT);
+  window._devTapT = setTimeout(() => { window._devTapCount = 0; }, 1600);
+  if (window._devTapCount >= 5) {
+    window._devTapCount = 0;
+    state.authTab = 'dev';
+    showAuth();
   }
-}
-window.switchStudyMode = async (mode, fromApp = false) => {
-  try {
-    await api('/auth/study-mode', { method: 'POST', body: { study_mode: mode } });
-    state.studyMode = mode;
-    state.selDeptId = null; state.selSecId = null; state.navExpandedDeptId = null;
-    if (fromApp) state.user = null;
-    updateStudyBadge();
-    await showAuth();
-  } catch (err) { toast(err.message, 'error'); }
 };
+window.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'd' && !state.user) {
+    e.preventDefault();
+    state.authTab = state.authTab === 'dev' ? 'staff' : 'dev';
+    showAuth();
+  }
+});
 async function showAuth() {
   document.getElementById('app-shell').classList.remove('active');
   const screen = document.getElementById('auth-screen');
   const card = document.getElementById('auth-card');
   const status = await api('/auth/status');
-  if (status.study_mode) state.studyMode = status.study_mode;
-  updateStudyBadge();
   state.biometricDevice = status.biometric_device || 'VAI Virtual Biometric Sensor';
   if (status.user) { enterApp(status.user); return; }
 
   const ar = state.lang === 'ar';
-  const studyName = state.studyMode === 'evening' ? (ar ? 'الدراسة المسائية' : 'Evening Study') : (ar ? 'الدراسة الصباحية' : 'Morning Study');
   screen.classList.add('active');
   if (!status.has_administrator) {
     card.innerHTML = `
       <div style="text-align:center;margin-bottom:16px">${vaiLogoSVG(44)}
         <div class="brand-sub" style="margin-top:6px">Verified Attendance Intelligence</div>
-        <h2 style="margin-top:14px;font-size:20px">${ar ? `إعداد مشرف ${studyName}` : `Create ${studyName} Administrator`}</h2>
-        <p class="muted" style="margin-top:4px">${ar ? `قاعدة بيانات ${studyName} منفصلة كلياً. أنشئ حساب المشرف الأول لها.` : `Isolated ${studyName} database. Create its primary administrator account.`}</p>
+        <h2 style="margin-top:14px;font-size:20px">${ar ? 'إعداد حساب المطور الرئيسي' : 'Create Platform Developer'}</h2>
+        <p class="muted" style="margin-top:4px">${ar ? 'الإعداد الأولي للمنصة. أنشئ حساب المطور الرئيسي للتحكم بالجامعات.' : 'First-time setup. Create the primary developer account.'}</p>
       </div>
-      ${renderStudySwitcherHTML(ar)}
       <div class="err-banner" id="auth-err"></div>
       <form id="setup-form">
         <div class="field"><label class="field-lbl">Name</label><input name="name" required placeholder="Full Name"/></div>
@@ -1174,10 +1156,9 @@ async function showAuth() {
     document.getElementById('setup-form').onsubmit = async e => {
       e.preventDefault();
       const fd = Object.fromEntries(new FormData(e.target));
-      fd.study_mode = state.studyMode || 'morning';
       try {
         await api('/auth/setup', { method: 'POST', body: fd });
-        toast(ar ? 'تم إنشاء حساب المشرف. يمكنك تسجيل الدخول الآن.' : 'Administrator created. Please sign in.', 'success');
+        toast(ar ? 'تم إنشاء حساب المطور. يمكنك تسجيل الدخول الآن.' : 'Developer created. Please sign in.', 'success');
         showAuth();
       } catch (err) {
         const el = document.getElementById('auth-err'); el.textContent = err.message; el.classList.add('show');
@@ -1191,28 +1172,32 @@ async function showAuth() {
       state.authTab = 'activate';
       state.inviteCode = inviteParam;
     }
+    if ((window.location.hash === '#dev' || new URLSearchParams(window.location.search).get('dev') === '1') && !state._devHashHandled) {
+      state._devHashHandled = true;
+      state.authTab = 'dev';
+    }
     const mode = state.authTab || 'staff';
     if (typeof stopAuthQrCam === 'function') stopAuthQrCam();
     card.innerHTML = `
-      <div style="text-align:center;margin-bottom:14px">${vaiLogoSVG(44)}
+      <div style="text-align:center;margin-bottom:14px">
+        <div style="display:inline-block;cursor:default" onclick="tapDevLogo()">${vaiLogoSVG(44)}</div>
         <div class="brand-sub" style="margin-top:6px">Verified Attendance Intelligence</div>
-        <h2 style="margin-top:12px;font-size:20px">${mode === 'activate' ? (ar ? 'تفعيل حساب جامعة / كلية' : 'Activate University / College') : (ar ? `تسجيل الدخول — ${studyName}` : `VAI Login — ${studyName}`)}</h2>
-        <p class="muted" style="margin-top:4px">${mode === 'activate' ? (ar ? 'أدخل كود التفعيل وأنشئ حساب الإدارة' : 'Enter your activation code and set up admin credentials') : mode === 'qr' ? (ar ? 'امسح بطاقة حضور المحاضرات (QR) للدخول مباشرةً' : 'Scan your VAI Lecture Attendance Card (QR) to sign in') : (ar ? `الدخول إلى قاعدة بيانات ${studyName}` : `Sign in to ${studyName} database`)}</p>
+        <h2 style="margin-top:12px;font-size:20px">${mode === 'dev' ? (ar ? 'بوابة المطور الخاصة' : 'Developer Console Login') : mode === 'activate' ? (ar ? 'تفعيل حساب جامعة / كلية' : 'Activate University / College') : (ar ? 'تسجيل الدخول' : 'VAI Login')}</h2>
+        <p class="muted" style="margin-top:4px">${mode === 'dev' ? (ar ? 'دخول حصري لمطور المنصة لإدارة الجامعات والتحكم الشامل' : 'Exclusive developer access') : mode === 'activate' ? (ar ? 'أدخل كود التفعيل وأنشئ حساب الإدارة' : 'Enter your activation code and set up admin credentials') : mode === 'qr' ? (ar ? 'امسح بطاقة حضور المحاضرات (QR) للدخول مباشرةً' : 'Scan your VAI Lecture Attendance Card (QR) to sign in') : (ar ? 'سجّل الدخول بحساب الجامعة أو الكلية أو الأستاذ' : 'Sign in with your university or college account')}</p>
       </div>
-      ${mode !== 'activate' ? renderStudySwitcherHTML(ar) : ''}
-      <div class="tabs" style="justify-content:center;margin-bottom:14px">
-        <button type="button" class="tab-btn ${mode==='staff'?'active':''}" onclick="state.authTab='staff';showAuth()">${ar ? 'أستاذ / مشرف' : 'Staff Login'}</button>
+      ${mode === 'dev' ? `<div style="text-align:center;margin-bottom:12px"><button type="button" class="btn btn-ghost btn-sm" onclick="state.authTab='staff';showAuth()">${ar ? '← العودة لتسجيل الدخول العادي' : '← Back to Standard Login'}</button></div>` : `<div class="tabs" style="justify-content:center;margin-bottom:14px">
+        <button type="button" class="tab-btn ${mode==='staff'?'active':''}" onclick="state.authTab='staff';showAuth()">${ar ? 'إدارة / أستاذ' : 'Staff Login'}</button>
         <button type="button" class="tab-btn ${mode==='qr'?'active':''}" onclick="state.authTab='qr';showAuth()">${ar ? 'دخول الطالب (QR)' : 'Student QR'}</button>
         <button type="button" class="tab-btn ${mode==='activate'?'active':''}" onclick="state.authTab='activate';showAuth()">${ar ? 'تفعيل بكود' : 'Activate'}</button>
-      </div>
+      </div>`}
       <div class="err-banner" id="auth-err"></div>
-      ${mode === 'staff' ? `<form id="login-form">
+      ${(mode === 'staff' || mode === 'dev') ? `<form id="login-form">
         <div class="field"><label class="field-lbl">Username</label><input name="username" required autocomplete="username" placeholder="Enter username"/></div>
         <div class="field"><label class="field-lbl">Password</label>
           <div style="display:flex;gap:6px"><input id="login-pw" name="password" type="password" required autocomplete="current-password" placeholder="Enter password"/>
           <button type="button" class="btn btn-ghost btn-sm" onclick="const p=document.getElementById('login-pw');p.type=p.type==='password'?'text':'password'">Show</button></div>
         </div>
-        <button class="btn btn-primary" id="login-btn" style="width:100%;height:42px;margin-top:8px" type="submit">Sign In</button>
+        <button class="btn btn-primary" id="login-btn" style="width:100%;height:42px;margin-top:8px" type="submit">${mode === 'dev' ? (ar ? 'دخول المطور' : 'Developer Sign In') : (ar ? 'تسجيل الدخول' : 'Sign In')}</button>
       </form>` : mode === 'activate' ? `<form id="activate-form">
         <div class="field"><label class="field-lbl">${ar ? 'كود التفعيل *' : 'Activation Code *'}</label>
           <input id="act-code-in" name="invite_code" required value="${esc(state.inviteCode || '')}" placeholder="VAI-UNI-... or VAI-COL-..." oninput="previewInviteCode(this.value)"/>
@@ -1238,15 +1223,20 @@ async function showAuth() {
           <button class="btn btn-primary" id="qr-login-btn" style="width:100%;height:42px" type="submit">${ar ? 'دخول الطالب' : 'Sign In as Student'}</button>
         </form>
       </div>`}`;
-    if (mode === 'staff') {
+    if (mode === 'staff' || mode === 'dev') {
       document.getElementById('login-form').onsubmit = async e => {
         e.preventDefault();
         const btn = document.getElementById('login-btn'); btn.disabled = true; btn.textContent = ar ? 'جارٍ التحقق...' : 'Verifying...';
         const fd = Object.fromEntries(new FormData(e.target));
-        fd.study_mode = state.studyMode || 'morning';
         try {
           const res = await api('/auth/login', { method: 'POST', body: fd });
-          if (res.study_mode) state.studyMode = res.study_mode;
+          if (mode === 'dev' && !res.user?.is_platform_developer) {
+            await api('/auth/logout', { method: 'POST', body: {} }).catch(() => {});
+            throw new Error(ar ? 'هذا الحساب ليس حساب المطور الرئيسي.' : 'This account is not the Platform Developer.');
+          }
+          if (mode === 'dev') {
+            try { history.replaceState({}, '', location.pathname); } catch (_) {}
+          }
           enterApp(res.user);
         } catch (err) {
           const el = document.getElementById('auth-err'); el.textContent = err.message; el.classList.add('show');
@@ -1392,7 +1382,6 @@ function enterApp(user) {
   state.user = user;
   document.getElementById('auth-screen').classList.remove('active');
   document.getElementById('u-name').textContent = user.name;
-  updateStudyBadge();
   const avEl = document.getElementById('u-avatar');
   if (avEl) avEl.textContent = (user.name || 'V').trim().charAt(0).toUpperCase();
   document.getElementById('u-role').textContent = `${user.role} · @${user.username}`;
@@ -1416,6 +1405,80 @@ document.getElementById('logout-btn').onclick = async () => {
 async function loadDashboard() {
   const el = document.getElementById('page-dashboard');
   const h = new Date().getHours(), greet = h < 12 ? 'Good Morning' : h < 18 ? 'Good Afternoon' : 'Good Evening';
+  if (state.user?.is_platform_developer) {
+    const ar = state.lang === 'ar';
+    const ov = await api('/platform/overview');
+    const t = ov.totals || {};
+    const kpis = [
+      [ar ? 'إجمالي الجامعات' : 'Universities', t.universities || 0, 'var(--cyan)', 'shield'],
+      [ar ? 'إجمالي الكليات' : 'Colleges', t.colleges || 0, 'var(--violet)', 'sections'],
+      [ar ? 'إجمالي الطلبة المسجلين' : 'Total Students', t.students || 0, 'var(--emerald)', 'attendance'],
+      [ar ? 'الأقسام والشعب' : 'Depts & Sections', `${t.departments || 0} / ${t.sections || 0}`, 'var(--cyan)', 'sections'],
+      [ar ? 'المحاضرات والحضور' : 'Lectures / Records', `${t.lectures || 0} / ${t.attendance || 0}`, 'var(--amber)', 'lectures'],
+      [ar ? 'الحسابات والملفات (PDF)' : 'Users / PDFs', `${t.users || 0} / ${t.materials || 0}`, 'var(--emerald)', 'materials'],
+    ];
+    el.innerHTML = `
+      <div class="hero-banner">
+        <div>
+          <div class="hero-pill"><span class="pulse-dot"></span><span>${ar ? 'وضع المطور الرئيسي · تحكم شامل' : 'Platform Developer Console'}</span></div>
+          <div class="page-title">${ar ? 'لوحة تحكم المطور — VAI' : 'Developer Control Center'}</div>
+          <div class="page-sub">${ar ? 'إحصائيات المنصة بالكامل وإدارة الجامعات والكليات وروابط التفعيل' : 'Global platform metrics, universities, and activation links'}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary" onclick="openCreateUniversityModal()">${ar ? '+ إضافة جامعة جديدة' : '+ Add University'}</button>
+          <button class="btn" onclick="navigate('universities')">${ar ? 'إدارة الجامعات' : 'Manage Universities'}</button>
+        </div>
+      </div>
+      <div class="kpi-grid">${kpis.map((x, i) => `
+        <div class="glass glass-hover kpi-card" style="--kpi-c:${x[2]};animation-delay:${i * 45}ms">
+          <div class="kpi-label"><span>${x[0]}</span><span class="kpi-ico">${icon(x[3], 16)}</span></div>
+          <div class="kpi-val">${esc(x[1])}</div>
+        </div>`).join('')}</div>
+      <div class="split-2">
+        <div class="glass" style="padding:18px 20px">
+          <div class="section-title" style="margin-bottom:12px">${ar ? 'الجامعات المسجلة' : 'Registered Universities'} (${(ov.universities || []).length})</div>
+          ${(ov.universities || []).length ? ov.universities.map(u => `<div class="feed-row">
+            <div><b>${esc(u.name)}</b><div class="muted">${ar ? 'الكليات:' : 'Colleges:'} ${u.colleges} · ${ar ? 'الحسابات:' : 'Users:'} ${u.users} · <code class="mono">${esc(u.invite_code)}</code></div></div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <span class="badge ${u.is_active ? 'b-present' : 'b-disabled'}">${u.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
+              <button class="btn btn-sm btn-primary" onclick="copyInviteLink('${esc(u.invite_code)}')">${ar ? 'نسخ الرابط' : 'Copy'}</button>
+            </div>
+          </div>`).join('') : `<div class="muted">${ar ? 'لا توجد جامعات بعد.' : 'No universities yet.'}</div>`}
+        </div>
+        <div class="glass" style="padding:18px 20px">
+          <div class="section-title" style="margin-bottom:12px">${ar ? 'الكليات المسجلة عبر المنصة' : 'Platform Colleges'} (${(ov.colleges || []).length})</div>
+          ${(ov.colleges || []).length ? ov.colleges.slice(0, 12).map(c => `<div class="feed-row">
+            <div><b>${esc(c.name)}</b><div class="muted">${esc(c.university_name)} · <code class="mono">${esc(c.invite_code)}</code></div></div>
+            <span class="badge ${c.is_active ? 'b-present' : 'b-disabled'}">${c.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
+          </div>`).join('') : `<div class="muted">${ar ? 'لا توجد كليات مضافة بعد.' : 'No colleges yet.'}</div>`}
+        </div>
+      </div>`;
+    return;
+  }
+  if (state.user?.is_university_admin) {
+    const ar = state.lang === 'ar';
+    const cols = await api('/platform/colleges');
+    const totDepts = cols.reduce((a, c) => a + (c.departments || 0), 0);
+    const totStu = cols.reduce((a, c) => a + (c.students || 0), 0);
+    el.innerHTML = `
+      <div class="hero-banner">
+        <div>
+          <div class="hero-pill"><span class="pulse-dot"></span><span>${ar ? 'لوحة إدارة الجامعة' : 'University Admin Console'}</span></div>
+          <div class="page-title">${ar ? 'مرحباً' : greet}، ${esc(state.user.name)}</div>
+          <div class="page-sub">${ar ? 'أضف كليات الجامعة (الصباحية والمسائية) وأرسل لكل كلية رابط التفعيل الخاص بها' : 'Manage university colleges and activation links'}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary" onclick="openCreateCollegeModal()">${ar ? '+ إضافة كلية جديدة' : '+ Add College'}</button>
+          <button class="btn" onclick="navigate('colleges')">${ar ? 'إدارة الكليات' : 'Manage Colleges'}</button>
+        </div>
+      </div>
+      <div class="kpi-grid">
+        <div class="glass glass-hover kpi-card" style="--kpi-c:var(--cyan)"><div class="kpi-label"><span>${ar ? 'الكليات' : 'Colleges'}</span><span class="kpi-ico">${icon('sections', 16)}</span></div><div class="kpi-val">${cols.length}</div></div>
+        <div class="glass glass-hover kpi-card" style="--kpi-c:var(--violet)"><div class="kpi-label"><span>${ar ? 'الأقسام' : 'Departments'}</span><span class="kpi-ico">${icon('subjects', 16)}</span></div><div class="kpi-val">${totDepts}</div></div>
+        <div class="glass glass-hover kpi-card" style="--kpi-c:var(--emerald)"><div class="kpi-label"><span>${ar ? 'إجمالي الطلبة' : 'Students'}</span><span class="kpi-ico">${icon('attendance', 16)}</span></div><div class="kpi-val">${totStu}</div></div>
+      </div>`;
+    return;
+  }
   const d = await api('/dashboard');
   if (d.mode === 'student') {
     const ar = state.lang === 'ar';

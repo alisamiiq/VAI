@@ -922,6 +922,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     self._send_json({"study_mode": self._study_mode, "user": _principal_json(p)},
                                     status=201, set_cookie=token, set_study_mode=self._study_mode)
                     return
+                if method == "GET" and sub == "overview":
+                    self._send_json(services.platform.developer_overview())
+                    return
                 if sub == "universities":
                     if method == "GET" and len(parts) == 3:
                         self._send_json(services.platform.list_universities())
