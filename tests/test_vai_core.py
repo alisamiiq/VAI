@@ -777,6 +777,28 @@ class TestVAICore(unittest.TestCase):
         })
         self.assertTrue(any(d[2] == pdf_bytes for d in sent_docs))
 
+        # Student logs in to Telegram Bot using their signed QR code and downloads their department PDF
+        self.svc.telegram.handle_update({
+            "callback_query": {"id": "cb_stu_auth", "from": {"id": 6001},
+                               "message": {"message_id": 10, "chat": {"id": 6001}},
+                               "data": "auth:stu_login"}
+        })
+        self.svc.telegram.handle_update({
+            "message": {"message_id": 11, "chat": {"id": 6001}, "from": {"username": "ali_stu"},
+                        "text": stu_qr}
+        })
+        self.svc.telegram.handle_update({
+            "callback_query": {"id": "cb_stu_mats", "from": {"id": 6001},
+                               "message": {"message_id": 12, "chat": {"id": 6001}},
+                               "data": "mat:menu"}
+        })
+        self.svc.telegram.handle_update({
+            "callback_query": {"id": "cb_stu_dl", "from": {"id": 6001},
+                               "message": {"message_id": 13, "chat": {"id": 6001}},
+                               "data": f"mat:dl:{m_sw['id']}"}
+        })
+        self.assertIn("6001", [d[0] for d in sent_docs])
+
 
 if __name__ == "__main__":
     unittest.main()

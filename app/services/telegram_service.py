@@ -530,15 +530,36 @@ class TelegramService(BaseService):
             self._reply(chat_id, msg_id, "🔐 أرسل <b>اسم المستخدم (Username)</b> الخاص بحسابك في VAI:")
             return
 
+        if data == "auth:stu_login":
+            self._answer_cb(cb_id)
+            self._set_state(chat_id, "stu_qr_login", {})
+            self._reply(
+                chat_id, msg_id,
+                "🎓 <b>تسجيل دخول الطالب</b>\n\n"
+                "أرسل الآن <b>رمز الـ QR الخاص ببطاقتك</b> (يبدأ بـ <code>VAI:STU:...</code>).\n"
+                "💡 يمكنك نسخه من بطاقتك داخل الموقع بضغطة زر أو مسح رمز QR البطاقة ولصقه هنا.",
+                [[{"text": "🔙 رجوع", "callback_data": "auth:welcome"}]],
+            )
+            return
+
+        if data == "auth:welcome":
+            self._answer_cb(cb_id)
+            self._set_state(chat_id, "", {})
+            self._send_welcome_unlinked(chat_id, msg_id)
+            return
+
         if data == "auth:logout":
             self._answer_cb(cb_id, "تم تسجيل الخروج")
             self._set_state(chat_id, "", {}, user_id=None)
-            self._reply(chat_id, msg_id, "👋 تم تسجيل الخروج من البوت.",
-                        [[{"text": "🔐 تسجيل الدخول", "callback_data": "auth:login"}]])
+            self._send_welcome_unlinked(chat_id, msg_id)
             return
 
         # Stateful text input flows (login + forms)
         if text and not data:
+            if link.state == "stu_qr_login" or text.strip().upper().startswith("VAI:STU:"):
+                self._try_delete(chat_id, user_msg_id)
+                self._perform_student_qr_login(chat_id, 0, text)
+                return
             if link.state == "login_user":
                 self._set_state(chat_id, "login_pass", {"username": text})
                 self._send(chat_id, "🔑 الآن أرسل <b>كلمة المرور</b> (سيتم حذف رسالتك تلقائياً للأمان):")
@@ -583,9 +604,22 @@ class TelegramService(BaseService):
         self._reply(
             chat_id, msg_id,
             "👋 <b>أهلاً بك في بوت VAI الذكي لإدارة الحضور</b>\n\n"
-            "اربط حسابك لتتمكن من التحكم بالنظام بالكامل واستلام تقارير Excel تلقائياً عند انتهاء المحاضرات.",
-            [[{"text": "🔐 تسجيل الدخول بحساب VAI", "callback_data": "auth:login"}]],
+            "اختر طريقة تسجيل الدخول المناسبة لحسابك:",
+            [[{"text": "🎓 دخول الطالب (برمز QR البطاقة)", "callback_data": "auth:stu_login"}],
+             [{"text": "🔐 دخول الأستاذ / المشرف", "callback_data": "auth:login"}]],
         )
+
+    def _perform_student_qr_login(self, chat_id: str, msg_id: int, qr_payload: str) -> None:
+        try:
+            principal = self._app.auth.login_by_qr(qr_payload, client="telegram")
+            self.ctx.tokens.set(None)
+            self._set_state(chat_id, "", {}, user_id=principal.user_id)
+            self._show_main_menu(chat_id, msg_id, principal.user_id, banner="✅ <b>تم تسجيل دخول الطالب بنجاح!</b>\n\n")
+        except VAIError as exc:
+            self._set_state(chat_id, "", {})
+            self._reply(chat_id, msg_id, f"❌ {_esc(exc.message)}",
+                        [[{"text": "🔄 إعادة المحاولة", "callback_data": "auth:stu_login"}],
+                         [{"text": "🔙 الرئيسية", "callback_data": "auth:welcome"}]])
 
     def _perform_login(self, chat_id: str, msg_id: int, username: str, password: str) -> None:
         uname = clean(username).lower()
