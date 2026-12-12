@@ -40,6 +40,35 @@ class Role(TimestampMixin, Base):
         return frozenset(p.code for p in self.permissions)
 
 
+class University(TimestampMixin, Base):
+    """Top-level tenant created by the Platform Developer."""
+
+    __tablename__ = "universities"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    invite_code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    colleges: Mapped[list["College"]] = relationship(back_populates="university")
+
+
+class College(TimestampMixin, Base):
+    """College tenant created by a University Admin."""
+
+    __tablename__ = "colleges"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    university_id: Mapped[int] = mapped_column(ForeignKey("universities.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    invite_code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    university: Mapped[University] = relationship(back_populates="colleges", lazy="joined")
+
+
 class User(TimestampMixin, Base):
     """An account. Deliberately minimal: name, username, password hash, role."""
 
@@ -50,6 +79,8 @@ class User(TimestampMixin, Base):
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role_id: Mapped[int] = mapped_column(ForeignKey("roles.id", ondelete="RESTRICT"), nullable=False, index=True)
+    university_id: Mapped[int | None] = mapped_column(ForeignKey("universities.id", ondelete="CASCADE"), index=True)
+    college_id: Mapped[int | None] = mapped_column(ForeignKey("colleges.id", ondelete="CASCADE"), index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime)
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

@@ -22,25 +22,26 @@ class SectionService(BaseService):
 
     # ---- departments ----------------------------------------------------
     def list_departments(self) -> list[dict]:
-        self.authorize_any(*self.VIEW)
+        p = self.authorize_any(*self.VIEW)
         with self.db.session() as s:
             sec_counts = dict(s.execute(select(Section.department_id, func.count(Section.id))
                                         .group_by(Section.department_id)).all())
             st_counts = dict(s.execute(select(Student.department_id, func.count(Student.id))
                                        .group_by(Student.department_id)).all())
+            q = select(Department).where(scope.department_filter(s, p)).order_by(Department.name)
             return [{
                 "id": d.id, "name": d.name, "code": d.code,
                 "sections": int(sec_counts.get(d.id, 0)),
                 "students": int(st_counts.get(d.id, 0)),
-            } for d in s.scalars(select(Department).order_by(Department.name))]
+            } for d in s.scalars(q)]
 
     def create_department(self, name: str) -> dict:
         p = self.authorize(P.MANAGE_SECTIONS)
         name = v.required(name, "Department name", "name", 120)
         with self.db.session() as s:
-            if s.scalar(select(Department.id).where(func.lower(Department.name) == name.lower())) is not None:
+            if s.scalar(select(Department.id).where(scope.department_filter(s, p), func.lower(Department.name) == name.lower())) is not None:
                 raise ConflictError("This department already exists.", field="name")
-            dept = Department(name=name)
+            dept = Department(name=name, college_id=p.college_id)
             s.add(dept)
             s.flush()
             self.audit(s, "department.created", principal=p, entity_type="department", entity_id=dept.id,
@@ -50,7 +51,7 @@ class SectionService(BaseService):
     def delete_department(self, department_id: int) -> None:
         p = self.authorize(P.MANAGE_SECTIONS)
         with self.db.session() as s:
-            dept = s.get(Department, department_id)
+            dept = s.scalar(select(Department).where(Department.id == department_id, scope.department_filter(s, p)))
             if dept is None:
                 raise NotFoundError("Department not found.")
             if s.scalar(select(func.count(Section.id)).where(Section.department_id == department_id)):
@@ -61,14 +62,15 @@ class SectionService(BaseService):
                        details={"name": name})
 
     @staticmethod
-    def resolve_department(s, name: str | None) -> Department | None:
-        """Find a department by name (case-insensitive) or create it."""
+    def resolve_department(s, name: str | None, *, college_id: int | None = None) -> Department | None:
+        """Find a department by name (case-insensitive) within the college or create it."""
         name = clean(name)
         if not name:
             return None
-        dept = s.scalar(select(Department).where(func.lower(Department.name) == name.lower()))
+        col_pred = Department.college_id == college_id if college_id is not None else Department.college_id.is_(None)
+        dept = s.scalar(select(Department).where(col_pred, func.lower(Department.name) == name.lower()))
         if dept is None:
-            dept = Department(name=name[:120])
+            dept = Department(name=name[:120], college_id=college_id)
             s.add(dept)
             s.flush()
         return dept
@@ -102,7 +104,7 @@ class SectionService(BaseService):
         dept_name = v.required(department, "Department", "department", 120)
         stage_val = clean(stage)[:32]
         with self.db.session() as s:
-            dept = self.resolve_department(s, dept_name)
+            dept = self.resolve_department(s, dept_name, college_id=p.college_id)
             dup = select(Section.id).where(Section.department_id == dept.id, func.lower(Section.name) == name.lower())
             if section_id:
                 dup = dup.where(Section.id != section_id)

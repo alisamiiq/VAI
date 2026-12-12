@@ -81,6 +81,10 @@ def _ensure_excused_status_constraint(db: Database) -> None:
 def _ensure_stage_and_timing_columns(db: Database) -> None:
     """Idempotently add stage (sections/students) and attendance_timing (lectures) columns."""
     stmts = [
+        ("users", "university_id", "INTEGER"),
+        ("users", "college_id", "INTEGER"),
+        ("departments", "college_id", "INTEGER"),
+        ("subjects", "college_id", "INTEGER"),
         ("sections", "stage", "VARCHAR(32) NOT NULL DEFAULT ''"),
         ("students", "stage", "VARCHAR(32) NOT NULL DEFAULT ''"),
         ("students", "nfc_uid", "VARCHAR(64)"),
@@ -97,6 +101,9 @@ def _ensure_stage_and_timing_columns(db: Database) -> None:
                         conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN {col} {col_def}"))
                 else:
                     conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col} {col_def}"))
+            if not db.is_sqlite:
+                conn.execute(text("ALTER TABLE departments DROP CONSTRAINT IF EXISTS departments_name_key"))
+                conn.execute(text("ALTER TABLE subjects DROP CONSTRAINT IF EXISTS subjects_code_key"))
     except Exception:
         pass
 

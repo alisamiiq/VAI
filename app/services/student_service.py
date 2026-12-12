@@ -47,11 +47,21 @@ class StudentService(BaseService):
             if user.role_id == stu_role.id and user.name != st.full_name:
                 user.name = st.full_name
             return user
+        dept_obj = st.department
+        uni_id = None
+        col_id = dept_obj.college_id if dept_obj else None
+        if col_id is not None:
+            from app.models import College
+            col = s.get(College, col_id)
+            if col is not None:
+                uni_id = col.university_id
         user = User(
             name=st.full_name,
             username=uname,
             password_hash=security.hash_password(secrets.token_urlsafe(24)),
             role_id=stu_role.id,
+            university_id=uni_id,
+            college_id=col_id,
             is_active=(st.status == StudentStatus.ACTIVE),
         )
         s.add(user)
@@ -113,7 +123,7 @@ class StudentService(BaseService):
             if p.is_instructor_scoped and section is not None:
                 if section.id not in (scope.section_ids(s, p) or set()):
                     raise PermissionDeniedError("You can only assign students to your own sections.")
-            dept = section.department if section else SectionService.resolve_department(s, data.get("department"))
+            dept = section.department if section else SectionService.resolve_department(s, data.get("department"), college_id=p.college_id)
 
             if student_id:
                 st = s.get(Student, student_id)

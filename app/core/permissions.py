@@ -145,6 +145,16 @@ class Principal:
     permissions: frozenset[str] = field(default_factory=frozenset)
     session_id: int | None = None
     is_primary: bool = False
+    university_id: int | None = None
+    college_id: int | None = None
+
+    @property
+    def is_platform_developer(self) -> bool:
+        return self.is_primary and self.university_id is None and self.college_id is None
+
+    @property
+    def is_university_admin(self) -> bool:
+        return self.university_id is not None and self.college_id is None
 
     def has(self, *perms: str) -> bool:
         return all(p in self.permissions for p in perms)

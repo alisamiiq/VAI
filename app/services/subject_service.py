@@ -42,7 +42,7 @@ class SubjectService(BaseService):
         code = v.required(code, "Subject code", "code", 24).upper()
         name = v.required(name, "Subject name", "name", 160)
         with self.db.session() as s:
-            dup = select(Subject.id).where(func.upper(Subject.code) == code)
+            dup = select(Subject.id).where(scope.subject_tenant_filter(s, p), func.upper(Subject.code) == code)
             if subject_id:
                 dup = dup.where(Subject.id != subject_id)
             if s.scalar(dup) is not None:
@@ -53,13 +53,13 @@ class SubjectService(BaseService):
                 if instructor is None:
                     raise ValidationError("Selected instructor account does not exist.", field="instructor_user_id")
             if subject_id:
-                subj = s.get(Subject, subject_id)
+                subj = s.scalar(select(Subject).where(Subject.id == subject_id, scope.subject_tenant_filter(s, p)))
                 if subj is None:
                     raise NotFoundError("Subject not found.")
                 if p.is_instructor_scoped and subj.instructor_user_id != p.user_id:
                     raise PermissionDeniedError("You can only edit your own subjects.")
             else:
-                subj = Subject()
+                subj = Subject(college_id=p.college_id)
                 s.add(subj)
             subj.code, subj.name = code, name
             if p.is_instructor_scoped:
@@ -80,7 +80,7 @@ class SubjectService(BaseService):
     def delete_subject(self, subject_id: int) -> None:
         p = self.authorize(P.MANAGE_SUBJECTS)
         with self.db.session() as s:
-            subj = s.get(Subject, subject_id)
+            subj = s.scalar(select(Subject).where(Subject.id == subject_id, scope.subject_tenant_filter(s, p)))
             if subj is None:
                 raise NotFoundError("Subject not found.")
             if p.is_instructor_scoped and subj.instructor_user_id != p.user_id:

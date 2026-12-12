@@ -9,6 +9,7 @@ from app.core import security
 from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.permissions import ADMIN_ROLE, P
 from app.models import Role, User, UserSession, role_permissions, Permission
+from app.services import scope
 from app.services.auth_service import normalise_username, validate_name
 from app.services.base import BaseService, clean
 
@@ -39,10 +40,10 @@ class UserService(BaseService):
 
     def list_users(self, search: str = "", role_id: int | None = None, status: str | None = None,
                    *, include_students: bool = False) -> list[dict]:
-        self.authorize(P.MANAGE_USERS)
+        p = self.authorize(P.MANAGE_USERS)
         with self.db.session() as s:
             primary_id = self._primary_admin_id(s)
-            q = select(User).join(Role).order_by(User.id.asc())
+            q = select(User).join(Role).where(scope.user_tenant_filter(s, p)).order_by(User.id.asc())
             if not include_students:
                 q = q.where(Role.name != "Student")
             if search := clean(search):
@@ -58,11 +59,12 @@ class UserService(BaseService):
 
     def list_instructors(self) -> list[dict]:
         """Accounts that can teach (used to assign subjects/lectures)."""
-        self.authorize_any(P.MANAGE_SUBJECTS, P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES,
-                           P.RECORD_ATTENDANCE, P.MANAGE_USERS)
+        p = self.authorize_any(P.MANAGE_SUBJECTS, P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES,
+                               P.RECORD_ATTENDANCE, P.MANAGE_USERS)
         with self.db.session() as s:
             q = (select(User).join(Role).join(role_permissions).join(Permission)
-                 .where(User.is_active.is_(True), Permission.code == P.VIEW_ASSIGNED_SUBJECTS)
+                 .where(User.is_active.is_(True), Permission.code == P.VIEW_ASSIGNED_SUBJECTS,
+                        scope.user_tenant_filter(s, p))
                  .order_by(User.name))
             return [{"id": u.id, "name": u.name, "username": u.username, "role": u.role.name}
                     for u in s.scalars(q).unique()]
@@ -85,7 +87,10 @@ class UserService(BaseService):
             role = self._role(s, role_id)
             if s.scalar(select(User.id).where(User.username == uname)) is not None:
                 raise ConflictError(f"The username \"{uname}\" is already taken.", field="username")
-            user = User(name=name, username=uname, password_hash=security.hash_password(password), role_id=role.id)
+            user = User(
+                name=name, username=uname, password_hash=security.hash_password(password),
+                role_id=role.id, university_id=p.university_id, college_id=p.college_id,
+            )
             s.add(user)
             s.flush()
             s.refresh(user)

@@ -14,7 +14,7 @@ from sqlalchemy import func, select, update
 from app.core import security
 from app.core.exceptions import AuthenticationError, ConflictError, SessionExpiredError, ValidationError
 from app.core.permissions import ADMIN_ROLE, P, Principal
-from app.models import Role, Student, StudentStatus, User, UserSession
+from app.models import College, Role, Student, StudentStatus, University, User, UserSession
 from app.services.base import BaseService, clean
 from app.utils.qrcode_svg import parse_student_qr
 
@@ -135,6 +135,14 @@ class AuthService(BaseService):
             self.audit(s, "auth.login_failed", actor=uname, entity_type="user", entity_id=user.id,
                        result="failure", details={"reason": "disabled"})
             raise AuthenticationError("This account is disabled. Contact your administrator.")
+        if user.university_id is not None:
+            uni = s.get(University, user.university_id)
+            if uni is not None and not uni.is_active:
+                raise AuthenticationError("تم إيقاف حساب هذه الجامعة مؤقتاً من قبل المطور.")
+        if user.college_id is not None:
+            col = s.get(College, user.college_id)
+            if col is not None and not col.is_active:
+                raise AuthenticationError("تم إيقاف حساب هذه الكلية مؤقتاً من قبل إدارة الجامعة.")
 
         if security.needs_rehash(user.password_hash):
             user.password_hash = security.hash_password(password)
@@ -323,13 +331,18 @@ class AuthService(BaseService):
     # ---- helpers ------------------------------------------------------------
     @staticmethod
     def _principal_from(s, user: User, session_id: int | None) -> Principal:
+        uni_pred = User.university_id == user.university_id if user.university_id is not None else User.university_id.is_(None)
+        col_pred = User.college_id == user.college_id if user.college_id is not None else User.college_id.is_(None)
         primary_id = s.scalar(
-            select(User.id).join(Role).where(Role.name == ADMIN_ROLE).order_by(User.id.asc()).limit(1)
+            select(User.id).join(Role).where(Role.name == ADMIN_ROLE, uni_pred, col_pred)
+            .order_by(User.id.asc()).limit(1)
         )
         return Principal(
             user_id=user.id, username=user.username, name=user.name, role=user.role.name,
             permissions=user.role.permission_codes, session_id=session_id,
             is_primary=(primary_id is not None and user.id == primary_id),
+            university_id=user.university_id,
+            college_id=user.college_id,
         )
 
     def _record_failure(self, uname: str) -> None:

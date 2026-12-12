@@ -56,7 +56,8 @@ class Department(TimestampMixin, Base):
     __tablename__ = "departments"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    college_id: Mapped[int | None] = mapped_column(ForeignKey("colleges.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
     code: Mapped[str | None] = mapped_column(String(16))
 
     sections: Mapped[list["Section"]] = relationship(back_populates="department")
@@ -82,7 +83,8 @@ class Subject(TimestampMixin, Base):
     __tablename__ = "subjects"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    code: Mapped[str] = mapped_column(String(24), unique=True, nullable=False)
+    college_id: Mapped[int | None] = mapped_column(ForeignKey("colleges.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(24), nullable=False)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     instructor_name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     # Optional link to the account that teaches the subject (drives instructor scope).

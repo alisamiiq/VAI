@@ -56,8 +56,12 @@ class MaterialService(BaseService):
             stu_dept_id = self._student_department_id(s, p)
             if stu_dept_id is not None:
                 q = q.where(DepartmentMaterial.department_id == stu_dept_id)
-            elif department_id:
-                q = q.where(DepartmentMaterial.department_id == department_id)
+            else:
+                q = q.where(DepartmentMaterial.department_id.in_(
+                    select(Department.id).where(scope.department_filter(s, p))
+                ))
+                if department_id:
+                    q = q.where(DepartmentMaterial.department_id == department_id)
             if txt := clean(search):
                 like = f"%{txt}%"
                 q = q.where(or_(
@@ -94,7 +98,7 @@ class MaterialService(BaseService):
             raise ValidationError("الملف المرفوع ليس ملف PDF صالحاً.", field="file")
 
         with self.db.session() as s:
-            dept = s.get(Department, dept_id)
+            dept = s.scalar(select(Department).where(Department.id == dept_id, scope.department_filter(s, p)))
             if dept is None:
                 raise NotFoundError("Department not found.")
             subj = s.get(Subject, subject_id) if subject_id else None

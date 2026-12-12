@@ -69,6 +69,21 @@ def _json_default(obj):
     return str(obj)
 
 
+def _principal_json(p) -> dict:
+    return {
+        "user_id": p.user_id,
+        "username": p.username,
+        "name": p.name,
+        "role": p.role,
+        "is_primary": p.is_primary,
+        "is_platform_developer": p.is_platform_developer,
+        "is_university_admin": p.is_university_admin,
+        "university_id": p.university_id,
+        "college_id": p.college_id,
+        "permissions": sorted(p.permissions),
+    }
+
+
 def _status_for(exc: VAIError) -> int:
     if isinstance(exc, SessionExpiredError):
         return HTTPStatus.UNAUTHORIZED
@@ -321,8 +336,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     me = None
                     try:
                         p = services.auth.current_principal()
-                        me = {"user_id": p.user_id, "username": p.username, "name": p.name,
-                              "role": p.role, "is_primary": p.is_primary, "permissions": sorted(p.permissions)}
+                        me = _principal_json(p)
                     except SessionExpiredError:
                         pass
                     self._send_json({"has_administrator": has_admin, "user": me,
@@ -357,8 +371,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     )
                     self._send_json({
                         "study_mode": mode,
-                        "user": {"user_id": p.user_id, "username": p.username, "name": p.name,
-                                 "role": p.role, "is_primary": p.is_primary, "permissions": sorted(p.permissions)}
+                        "user": _principal_json(p),
                     }, set_cookie=token, set_study_mode=mode)
                     return
                 if method == "POST" and sub == "login-qr":
@@ -376,8 +389,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         mode = other
                     self._send_json({
                         "study_mode": mode,
-                        "user": {"user_id": p.user_id, "username": p.username, "name": p.name,
-                                 "role": p.role, "is_primary": p.is_primary, "permissions": sorted(p.permissions)}
+                        "user": _principal_json(p),
                     }, set_cookie=token, set_study_mode=mode)
                     return
                 if method == "POST" and sub == "logout":
@@ -894,6 +906,70 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         services.materials.delete_material(mid)
                         self._send_json({"ok": True})
                         return
+
+            # ---- Multi-University & College Platform ----
+            if res == "platform":
+                sub = parts[2] if len(parts) > 2 else ""
+                if method == "GET" and sub == "invite":
+                    self._send_json(services.platform.inspect_invite(qs.get("code", "")))
+                    return
+                if method == "POST" and sub == "activate":
+                    b = self._read_json()
+                    token, p = services.platform.activate_invite(
+                        b.get("invite_code", ""), b.get("name", ""), b.get("username", ""),
+                        b.get("password", ""), b.get("confirm", ""),
+                    )
+                    self._send_json({"study_mode": self._study_mode, "user": _principal_json(p)},
+                                    status=201, set_cookie=token, set_study_mode=self._study_mode)
+                    return
+                if sub == "universities":
+                    if method == "GET" and len(parts) == 3:
+                        self._send_json(services.platform.list_universities())
+                        return
+                    if method == "POST" and len(parts) == 3:
+                        b = self._read_json()
+                        self._send_json(services.platform.create_university(
+                            b.get("name", ""),
+                            admin_name=b.get("admin_name", ""),
+                            admin_username=b.get("admin_username", ""),
+                            admin_password=b.get("admin_password", ""),
+                        ), status=201)
+                        return
+                    if len(parts) >= 4 and (uid := _parse_int(parts[3])) is not None:
+                        if method == "POST" and len(parts) == 5 and parts[4] == "toggle":
+                            b = self._read_json()
+                            self._send_json(services.platform.set_university_active(uid, bool(b.get("active", True))))
+                            return
+                        if method == "POST" and len(parts) == 5 and parts[4] == "reset-code":
+                            self._send_json(services.platform.regenerate_university_code(uid))
+                            return
+                        if method == "DELETE" and len(parts) == 4:
+                            services.platform.delete_university(uid)
+                            self._send_json({"ok": True})
+                            return
+                if sub == "colleges":
+                    if method == "GET" and len(parts) == 3:
+                        self._send_json(services.platform.list_colleges(_parse_int(qs.get("university_id"))))
+                        return
+                    if method == "POST" and len(parts) == 3:
+                        b = self._read_json()
+                        self._send_json(services.platform.create_college(
+                            b.get("name", ""),
+                            university_id=_parse_int(str(b.get("university_id"))) if b.get("university_id") else None,
+                            admin_name=b.get("admin_name", ""),
+                            admin_username=b.get("admin_username", ""),
+                            admin_password=b.get("admin_password", ""),
+                        ), status=201)
+                        return
+                    if len(parts) >= 4 and (cid := _parse_int(parts[3])) is not None:
+                        if method == "POST" and len(parts) == 5 and parts[4] == "toggle":
+                            b = self._read_json()
+                            self._send_json(services.platform.set_college_active(cid, bool(b.get("active", True))))
+                            return
+                        if method == "DELETE" and len(parts) == 4:
+                            services.platform.delete_college(cid)
+                            self._send_json({"ok": True})
+                            return
 
             if res == "telegram":
                 sub = parts[2] if len(parts) > 2 else ""

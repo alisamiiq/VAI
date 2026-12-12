@@ -1,0 +1,324 @@
+"""Multi-University & Multi-College SaaS management (Developer -> University -> College)."""
+from __future__ import annotations
+
+import secrets
+from datetime import datetime
+
+from sqlalchemy import func, select
+
+from app.core import security
+from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
+from app.core.permissions import ADMIN_ROLE
+from app.models import College, Department, Role, Student, University, User
+from app.services.auth_service import normalise_username, validate_name
+from app.services.base import BaseService, clean
+from app.utils import validators as v
+
+
+def _gen_code(prefix: str) -> str:
+    return f"VAI-{prefix}-{secrets.token_hex(4).upper()}"
+
+
+class PlatformService(BaseService):
+    """Manages Universities (Developer) and Colleges (University Admin) + Invite Activation."""
+
+    # ---- Developer: Universities ---------------------------------------
+    def _require_developer(self):
+        p = self.principal()
+        if not p.is_platform_developer:
+            raise PermissionDeniedError("platform_developer_only")
+        return p
+
+    def list_universities(self) -> list[dict]:
+        self._require_developer()
+        with self.db.session() as s:
+            unis = list(s.scalars(select(University).order_by(University.id.desc())))
+            col_counts = dict(s.execute(select(College.university_id, func.count(College.id))
+                                        .group_by(College.university_id)).all())
+            usr_counts = dict(s.execute(select(User.university_id, func.count(User.id))
+                                        .where(User.university_id.is_not(None))
+                                        .group_by(User.university_id)).all())
+            admins: dict[int, str] = {}
+            for u in s.scalars(select(User).where(User.university_id.is_not(None), User.college_id.is_(None))
+                               .order_by(User.id.asc())):
+                if u.university_id and u.university_id not in admins:
+                    admins[u.university_id] = u.username
+            return [{
+                "id": uni.id,
+                "name": uni.name,
+                "invite_code": uni.invite_code,
+                "is_active": uni.is_active,
+                "activated_at": uni.activated_at,
+                "colleges": int(col_counts.get(uni.id, 0)),
+                "users": int(usr_counts.get(uni.id, 0)),
+                "admin_username": admins.get(uni.id, ""),
+                "created_at": uni.created_at,
+            } for uni in unis]
+
+    def create_university(self, name: str, *, admin_name: str = "", admin_username: str = "",
+                          admin_password: str = "") -> dict:
+        p = self._require_developer()
+        uni_name = v.required(name, "University name", "name", 160)
+        aname = clean(admin_name)
+        auser = clean(admin_username)
+        apass = clean(admin_password)
+        if any((aname, auser, apass)) and not all((aname, auser, apass)):
+            raise ValidationError("أكمل الاسم واسم المستخدم وكلمة المرور لمدير الجامعة، أو اتركها فارغة لتوليد رابط تفعيل.")
+
+        with self.db.session() as s:
+            code = _gen_code("UNI")
+            uni = University(name=uni_name, invite_code=code, is_active=True)
+            s.add(uni)
+            s.flush()
+            created_uname = ""
+            if aname and auser and apass:
+                uname = normalise_username(auser)
+                security.validate_password_strength(apass)
+                if s.scalar(select(User.id).where(User.username == uname)) is not None:
+                    raise ConflictError(f"اسم المستخدم ({uname}) مستخدم مسبقاً.", field="admin_username")
+                admin_role = s.scalar(select(Role).where(Role.name == ADMIN_ROLE))
+                if admin_role is None:
+                    raise ConflictError("Administrator role missing.")
+                u = User(
+                    name=validate_name(aname),
+                    username=uname,
+                    password_hash=security.hash_password(apass),
+                    role_id=admin_role.id,
+                    university_id=uni.id,
+                    college_id=None,
+                    is_active=True,
+                )
+                s.add(u)
+                uni.activated_at = datetime.now()
+                created_uname = uname
+            s.flush()
+            self.audit(s, "platform.university_created", principal=p, entity_type="university", entity_id=uni.id,
+                       details={"name": uni_name})
+            return {
+                "id": uni.id, "name": uni.name, "invite_code": uni.invite_code,
+                "is_active": uni.is_active, "activated_at": uni.activated_at,
+                "admin_username": created_uname,
+            }
+
+    def set_university_active(self, university_id: int, active: bool) -> dict:
+        p = self._require_developer()
+        with self.db.session() as s:
+            uni = s.get(University, university_id)
+            if uni is None:
+                raise NotFoundError("University not found.")
+            uni.is_active = bool(active)
+            self.audit(s, "platform.university_status", principal=p, entity_type="university", entity_id=uni.id,
+                       details={"is_active": uni.is_active})
+            return {"id": uni.id, "is_active": uni.is_active}
+
+    def regenerate_university_code(self, university_id: int) -> dict:
+        p = self._require_developer()
+        with self.db.session() as s:
+            uni = s.get(University, university_id)
+            if uni is None:
+                raise NotFoundError("University not found.")
+            uni.invite_code = _gen_code("UNI")
+            self.audit(s, "platform.university_code_reset", principal=p, entity_type="university", entity_id=uni.id)
+            return {"id": uni.id, "invite_code": uni.invite_code}
+
+    def delete_university(self, university_id: int) -> None:
+        p = self._require_developer()
+        with self.db.session() as s:
+            uni = s.get(University, university_id)
+            if uni is None:
+                raise NotFoundError("University not found.")
+            name = uni.name
+            s.delete(uni)
+            self.audit(s, "platform.university_deleted", principal=p, entity_type="university", entity_id=university_id,
+                       details={"name": name})
+
+    # ---- University Admin: Colleges ------------------------------------
+    def _resolve_university_id(self, p, university_id: int | None = None) -> int:
+        if p.is_university_admin and p.university_id is not None:
+            return p.university_id
+        if p.is_platform_developer and university_id:
+            return university_id
+        raise PermissionDeniedError("university_admin_only")
+
+    def list_colleges(self, university_id: int | None = None) -> list[dict]:
+        p = self.principal()
+        uid = self._resolve_university_id(p, university_id)
+        with self.db.session() as s:
+            cols = list(s.scalars(select(College).where(College.university_id == uid).order_by(College.id.desc())))
+            dept_counts = dict(s.execute(select(Department.college_id, func.count(Department.id))
+                                         .where(Department.college_id.is_not(None))
+                                         .group_by(Department.college_id)).all())
+            st_counts = dict(s.execute(
+                select(Department.college_id, func.count(Student.id))
+                .join(Student, Student.department_id == Department.id)
+                .where(Department.college_id.is_not(None))
+                .group_by(Department.college_id)
+            ).all())
+            admins: dict[int, str] = {}
+            for u in s.scalars(select(User).where(User.college_id.is_not(None)).order_by(User.id.asc())):
+                if u.college_id and u.college_id not in admins:
+                    admins[u.college_id] = u.username
+            return [{
+                "id": c.id,
+                "university_id": c.university_id,
+                "name": c.name,
+                "invite_code": c.invite_code,
+                "is_active": c.is_active,
+                "activated_at": c.activated_at,
+                "departments": int(dept_counts.get(c.id, 0)),
+                "students": int(st_counts.get(c.id, 0)),
+                "admin_username": admins.get(c.id, ""),
+                "created_at": c.created_at,
+            } for c in cols]
+
+    def create_college(self, name: str, *, university_id: int | None = None,
+                       admin_name: str = "", admin_username: str = "", admin_password: str = "") -> dict:
+        p = self.principal()
+        uid = self._resolve_university_id(p, university_id)
+        col_name = v.required(name, "College name", "name", 160)
+        aname = clean(admin_name)
+        auser = clean(admin_username)
+        apass = clean(admin_password)
+        if any((aname, auser, apass)) and not all((aname, auser, apass)):
+            raise ValidationError("أكمل الاسم واسم المستخدم وكلمة المرور لمشرف الكلية، أو اتركها فارغة لتوليد رابط تفعيل.")
+
+        with self.db.session() as s:
+            uni = s.get(University, uid)
+            if uni is None:
+                raise NotFoundError("University not found.")
+            col = College(university_id=uid, name=col_name, invite_code=_gen_code("COL"), is_active=True)
+            s.add(col)
+            s.flush()
+            created_uname = ""
+            if aname and auser and apass:
+                uname = normalise_username(auser)
+                security.validate_password_strength(apass)
+                if s.scalar(select(User.id).where(User.username == uname)) is not None:
+                    raise ConflictError(f"اسم المستخدم ({uname}) مستخدم مسبقاً.", field="admin_username")
+                admin_role = s.scalar(select(Role).where(Role.name == ADMIN_ROLE))
+                if admin_role is None:
+                    raise ConflictError("Administrator role missing.")
+                u = User(
+                    name=validate_name(aname),
+                    username=uname,
+                    password_hash=security.hash_password(apass),
+                    role_id=admin_role.id,
+                    university_id=uid,
+                    college_id=col.id,
+                    is_active=True,
+                )
+                s.add(u)
+                col.activated_at = datetime.now()
+                created_uname = uname
+            s.flush()
+            self.audit(s, "platform.college_created", principal=p, entity_type="college", entity_id=col.id,
+                       details={"name": col_name, "university_id": uid})
+            return {
+                "id": col.id, "university_id": uid, "name": col.name,
+                "invite_code": col.invite_code, "is_active": col.is_active,
+                "activated_at": col.activated_at, "admin_username": created_uname,
+            }
+
+    def set_college_active(self, college_id: int, active: bool) -> dict:
+        p = self.principal()
+        uid = self._resolve_university_id(p)
+        with self.db.session() as s:
+            col = s.scalar(select(College).where(College.id == college_id, College.university_id == uid))
+            if col is None:
+                raise NotFoundError("College not found.")
+            col.is_active = bool(active)
+            self.audit(s, "platform.college_status", principal=p, entity_type="college", entity_id=col.id,
+                       details={"is_active": col.is_active})
+            return {"id": col.id, "is_active": col.is_active}
+
+    def delete_college(self, college_id: int) -> None:
+        p = self.principal()
+        uid = self._resolve_university_id(p)
+        with self.db.session() as s:
+            col = s.scalar(select(College).where(College.id == college_id, College.university_id == uid))
+            if col is None:
+                raise NotFoundError("College not found.")
+            name = col.name
+            s.delete(col)
+            self.audit(s, "platform.college_deleted", principal=p, entity_type="college", entity_id=college_id,
+                       details={"name": name})
+
+    # ---- Public Activation Link / Code ---------------------------------
+    def inspect_invite(self, code: str) -> dict:
+        raw = clean(code).upper()
+        if not raw:
+            raise ValidationError("أدخل كود التفعيل.", field="invite_code")
+        with self.db.session() as s:
+            uni = s.scalar(select(University).where(University.invite_code == raw))
+            if uni is not None:
+                has_admin = s.scalar(
+                    select(func.count(User.id)).where(User.university_id == uni.id, User.college_id.is_(None))
+                ) > 0
+                return {
+                    "type": "university", "name": uni.name, "university_name": uni.name,
+                    "is_active": uni.is_active, "already_activated": has_admin,
+                }
+            col = s.scalar(select(College).where(College.invite_code == raw))
+            if col is not None:
+                has_admin = s.scalar(
+                    select(func.count(User.id)).where(User.college_id == col.id)
+                ) > 0
+                return {
+                    "type": "college", "name": col.name,
+                    "university_name": col.university.name if col.university else "",
+                    "is_active": col.is_active and (col.university.is_active if col.university else True),
+                    "already_activated": has_admin,
+                }
+            raise NotFoundError("كود التفعيل غير صحيح أو منتهي.")
+
+    def activate_invite(self, code: str, name: str, username: str, password: str, confirm: str) -> tuple[str, object]:
+        raw = clean(code).upper()
+        if not raw:
+            raise ValidationError("أدخل كود التفعيل.", field="invite_code")
+        full_name = validate_name(name)
+        uname = normalise_username(username)
+        if password != confirm:
+            raise ValidationError("كلمتا المرور غير متطابقتين.", field="confirm")
+        security.validate_password_strength(password)
+
+        with self.db.session() as s:
+            if s.scalar(select(User.id).where(User.username == uname)) is not None:
+                raise ConflictError(f"اسم المستخدم ({uname}) مستخدم مسبقاً.", field="username")
+            admin_role = s.scalar(select(Role).where(Role.name == ADMIN_ROLE))
+            if admin_role is None:
+                raise ConflictError("Administrator role missing.")
+
+            uni = s.scalar(select(University).where(University.invite_code == raw))
+            if uni is not None:
+                if not uni.is_active:
+                    raise PermissionDeniedError("تم إيقاف هذه الجامعة.")
+                exists = s.scalar(select(func.count(User.id)).where(User.university_id == uni.id, User.college_id.is_(None)))
+                if exists:
+                    raise ConflictError("تم تفعيل حساب هذه الجامعة مسبقاً. سجّل الدخول بحسابك.")
+                user = User(
+                    name=full_name, username=uname, password_hash=security.hash_password(password),
+                    role_id=admin_role.id, university_id=uni.id, college_id=None, is_active=True,
+                )
+                uni.activated_at = datetime.now()
+                s.add(user)
+                s.flush()
+                self.audit(s, "platform.university_activated", actor=uname, entity_type="university", entity_id=uni.id)
+            else:
+                col = s.scalar(select(College).where(College.invite_code == raw))
+                if col is None:
+                    raise NotFoundError("كود التفعيل غير صحيح.")
+                if not col.is_active or (col.university and not col.university.is_active):
+                    raise PermissionDeniedError("تم إيقاف هذه الكلية أو الجامعة.")
+                exists = s.scalar(select(func.count(User.id)).where(User.college_id == col.id))
+                if exists:
+                    raise ConflictError("تم تفعيل حساب هذه الكلية مسبقاً. سجّل الدخول بحسابك.")
+                user = User(
+                    name=full_name, username=uname, password_hash=security.hash_password(password),
+                    role_id=admin_role.id, university_id=col.university_id, college_id=col.id, is_active=True,
+                )
+                col.activated_at = datetime.now()
+                s.add(user)
+                s.flush()
+                self.audit(s, "platform.college_activated", actor=uname, entity_type="college", entity_id=col.id)
+
+        return self.ctx.auth.issue_token_login(uname, password, client="web")

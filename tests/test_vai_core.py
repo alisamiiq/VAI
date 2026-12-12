@@ -897,6 +897,66 @@ class TestVAICore(unittest.TestCase):
             httpd.server_close()
             registry.shutdown()
 
+    def test_multi_university_and_college_saas_isolation(self) -> None:
+        self._setup_admin()
+        p_dev = self.svc.auth.login("admin", "AdminPass123")
+        self.assertTrue(p_dev.is_platform_developer)
+
+        # 1. Developer creates University A (activation code) & University B (direct admin)
+        uni_a = self.svc.platform.create_university("University of Baghdad")
+        self.assertTrue(uni_a["invite_code"].startswith("VAI-UNI-"))
+        uni_b = self.svc.platform.create_university(
+            "Al-Nahrain University",
+            admin_name="Nahrain Admin", admin_username="nahrain_admin", admin_password="NahrainPass123",
+        )
+        self.assertEqual(len(self.svc.platform.list_universities()), 2)
+        self.svc.auth.logout()
+
+        # 2. University A activates via invite code and creates College 1 & College 2
+        info = self.svc.platform.inspect_invite(uni_a["invite_code"])
+        self.assertEqual(info["type"], "university")
+        self.assertFalse(info["already_activated"])
+        _, p_ua = self.svc.platform.activate_invite(
+            uni_a["invite_code"], "Baghdad Admin", "uob_admin", "BaghdadPass123", "BaghdadPass123"
+        )
+        self.assertTrue(p_ua.is_university_admin)
+        self.assertFalse(p_ua.is_platform_developer)
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.platform.list_universities()
+
+        col_1 = self.svc.platform.create_college("College of Engineering")
+        col_2 = self.svc.platform.create_college("College of Science")
+        self.assertEqual(len(self.svc.platform.list_colleges()), 2)
+        self.svc.auth.logout()
+
+        # 3. College 1 activates and creates CS dept + CS101 + student
+        self.svc.platform.activate_invite(col_1["invite_code"], "Eng Admin", "eng_admin", "EngPass123", "EngPass123")
+        sec1 = self.svc.sections.save_section(None, "A", "Computer Science", [])
+        self.svc.subjects.save_subject(None, "CS101", "Intro CS", "Dr. One", None, [sec1])
+        self.svc.students.save_student(None, {"student_number": "2026701", "full_name": "Eng Student", "section_id": sec1})
+        self.svc.auth.logout()
+
+        # 4. College 2 activates: can use SAME dept name & subject code, sees ZERO data from College 1
+        self.svc.platform.activate_invite(col_2["invite_code"], "Sci Admin", "sci_admin", "SciPass123", "SciPass123")
+        self.assertEqual(self.svc.sections.list_departments(), [])
+        self.assertEqual(self.svc.students.list_students(), [])
+        sec2 = self.svc.sections.save_section(None, "A", "Computer Science", [])
+        self.svc.subjects.save_subject(None, "CS101", "Science CS", "Dr. Two", None, [sec2])
+        self.assertEqual(len(self.svc.sections.list_departments()), 1)
+        self.svc.auth.logout()
+
+        # 5. University B cannot see University A's colleges
+        self.svc.auth.login("nahrain_admin", "NahrainPass123")
+        self.assertEqual(self.svc.platform.list_colleges(), [])
+        self.svc.auth.logout()
+
+        # 6. Developer suspends University A -> College 1 Admin is blocked from logging in
+        self.svc.auth.login("admin", "AdminPass123")
+        self.svc.platform.set_university_active(uni_a["id"], False)
+        self.svc.auth.logout()
+        with self.assertRaises(AuthenticationError):
+            self.svc.auth.login("eng_admin", "EngPass123")
+
 
 if __name__ == "__main__":
     unittest.main()
