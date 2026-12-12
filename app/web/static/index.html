@@ -174,13 +174,21 @@
     content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
     background: linear-gradient(90deg, var(--cyan), var(--violet), var(--emerald));
   }
-  .u-pill-head { display: flex; align-items: center; gap: 10px; }
+  .user-pill { padding: 10px 12px; border-radius: 13px; background: rgba(148,163,184,0.06); border: 1px solid var(--border); }
+  .u-pill-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .u-avatar {
-    width: 36px; height: 36px; border-radius: 11px; flex-shrink: 0;
-    display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; color: #fff;
+    width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13.5px; color: #fff;
     background: linear-gradient(135deg, var(--cyan), var(--violet));
-    box-shadow: 0 4px 12px rgba(56, 189, 248, 0.28);
+    box-shadow: 0 4px 12px rgba(56, 189, 248, 0.25);
   }
+  .u-name { font-weight: 700; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .u-role { font-size: 11px; color: var(--muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(295px, 1fr)); gap: 14px; align-items: stretch; }
+  .entity-card { padding: 18px; display: flex; flex-direction: column; gap: 10px; height: 100%; }
+  .entity-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .entity-card-title { font-size: 15.5px; font-weight: 800; line-height: 1.4; min-width: 0; word-break: break-word; }
+  .entity-card-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
   .auth-card.shake { animation: shake 0.36s ease; }
   @keyframes shake { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-9px)} 45%{transform:translateX(9px)} 70%{transform:translateX(-5px)} }
 
@@ -189,21 +197,21 @@
   #app-shell.active { display: flex; animation: pageIn 0.35s cubic-bezier(.22,1,.36,1); }
 
   /* Sidebar & Accordion Navigation Tree */
-  .sidebar { width: 256px; flex-shrink: 0; display: flex; flex-direction: column; padding: 18px 12px 14px; }
-  .brand-box { padding: 4px 8px 16px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
-  .brand-sub { font-size: 10px; letter-spacing: 1.6px; color: var(--muted); text-transform: uppercase; margin-top: 4px; }
-  .nav-list { position: relative; display: flex; flex-direction: column; gap: 3px; flex: 1; overflow-y: auto; padding-inline-end: 2px; }
+  .sidebar { width: 266px; flex-shrink: 0; display: flex; flex-direction: column; padding: 16px 13px 12px; gap: 6px; }
+  .brand-box { padding: 2px 6px 12px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+  .brand-sub { font-size: 10px; letter-spacing: 1.5px; color: var(--muted); text-transform: uppercase; margin-top: 3px; }
+  .nav-list { position: relative; display: flex; flex-direction: column; gap: 3px; flex: 1; min-height: 0; overflow-y: auto; padding-inline-end: 2px; }
   .nav-indicator {
-    position: absolute; left: 0; right: 0; height: 38px; border-radius: 10px;
-    background: rgba(56,189,248,0.11);
-    border: 1px solid rgba(56,189,248,0.24);
+    position: absolute; left: 0; right: 0; height: 40px; border-radius: 10px;
+    background: rgba(56,189,248,0.12);
+    border: 1px solid rgba(56,189,248,0.26);
     transition: transform 0.24s cubic-bezier(.22,1,.36,1), opacity 0.18s;
     pointer-events: none; opacity: 0;
   }
-  .nav-indicator::before { content: ""; position: absolute; left: 3px; top: 8px; bottom: 8px; width: 3px; border-radius: 3px; background: var(--cyan); }
+  .nav-indicator::before { content: ""; position: absolute; left: 3px; top: 9px; bottom: 9px; width: 3px; border-radius: 3px; background: var(--cyan); }
   .nav-item {
-    position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 38px; padding: 0 12px;
-    border-radius: 10px; border: none; background: transparent; color: var(--text-2); font-size: 13px; font-weight: 500;
+    position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 40px; padding: 0 12px;
+    border-radius: 10px; border: none; background: transparent; color: var(--text-2); font-size: 13.5px; font-weight: 500;
     cursor: pointer; text-align: left; transition: color 0.18s, background 0.18s; width: 100%; flex-shrink: 0;
   }
   .nav-item .nav-lbl { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -237,14 +245,11 @@
   .nav-sec-btn:hover { background: rgba(148,163,184,0.08); color: var(--text); }
   .nav-sec-btn.active { background: rgba(56,189,248,0.14); color: var(--cyan); font-weight: 700; }
 
-  .sidebar-footer { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); }
-  .user-pill { padding: 12px; border-radius: 14px; background: rgba(148,163,184,0.06); border: 1px solid var(--border); }
-  .user-pill .u-name { font-weight: 700; font-size: 13px; }
-  .user-pill .u-role { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .sidebar-footer { display: flex; flex-direction: column; gap: 7px; padding-top: 10px; border-top: 1px solid var(--border); flex-shrink: 0; }
 
   /* Content Stage */
-  .main-stage { flex: 1; min-width: 0; position: relative; overflow-y: auto; overflow-x: hidden; padding: 6px 10px 28px; contain: layout style; }
-  .page { display: none; flex-direction: column; gap: 14px; max-width: 1160px; width: 100%; margin: 0 auto; }
+  .main-stage { flex: 1; min-width: 0; position: relative; overflow-y: auto; overflow-x: hidden; padding: 6px 14px 32px; contain: layout style; }
+  .page { display: none; flex-direction: column; gap: 16px; max-width: 1180px; width: 100%; margin: 0 auto; }
   .page.active { display: flex; animation: pageIn 0.22s cubic-bezier(.22,1,.36,1); will-change: transform, opacity; }
   .page.leaving { display: none; }
   @keyframes pageIn { from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.99); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
@@ -290,7 +295,8 @@
   .toolbar select { width: auto; flex: 0 0 auto; min-width: 135px; max-width: 210px; }
 
   /* KPI Grid & Charts */
-  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 1120px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .kpi-card {
     padding: 15px 17px; position: relative; overflow: hidden; contain: layout style paint;
     opacity: 0; transform: translate3d(0, 10px, 0);
@@ -321,7 +327,7 @@
   tbody tr:hover { background: rgba(56,189,248,0.06); }
 
   /* Calm Soft Badges (No noisy neon borders) */
-  .badge { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 99px; font-size: 11px; font-weight: 700; text-transform: capitalize; border: none; }
+  .badge { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 99px; font-size: 11px; font-weight: 700; text-transform: capitalize; border: none; white-space: nowrap; flex-shrink: 0; }
   .b-present, .b-active, .b-success { color: var(--emerald); background: rgba(52,211,153,0.13); }
   .b-late, .b-suspended, .b-warning { color: var(--amber); background: rgba(251,191,36,0.13); }
   .b-absent, .b-disabled, .b-failure, .b-error { color: var(--danger); background: rgba(248,113,113,0.13); }
@@ -1514,15 +1520,15 @@ async function loadDepartments() {
           ${canSec ? `<button class="btn btn-primary" onclick="addDepartmentModal()">${ar ? 'إضافة قسم' : 'Add Department'}</button>` : ''}
         </div>
       </div>
-      ${depts.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:12px">
-        ${depts.map(d => `<div class="glass glass-hover" style="padding:16px 18px;display:flex;flex-direction:column;gap:10px;cursor:pointer" onclick="navigate('departments',{selDeptId:${d.id},selDeptName:'${esc(d.name)}',selSecId:null,selSecName:''})">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-            <div style="font-size:16px;font-weight:800">${esc(d.name)}</div>
+      ${depts.length ? `<div class="card-grid">
+        ${depts.map(d => `<div class="glass glass-hover entity-card" style="cursor:pointer" onclick="navigate('departments',{selDeptId:${d.id},selDeptName:'${esc(d.name)}',selSecId:null,selSecName:''})">
+          <div class="entity-card-head">
+            <div class="entity-card-title">${esc(d.name)}</div>
             <span class="badge b-scheduled">${d.sections} ${ar ? 'شعبة' : 'sec'}</span>
           </div>
           <div class="muted" style="font-size:12.5px">${ar ? `عدد الطلبة المسجلين: ${d.students}` : `Enrolled students: ${d.students}`}</div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:auto;padding-top:8px;border-top:1px solid var(--border)">
-            <span style="font-size:12px;font-weight:700;color:var(--cyan)">${ar ? 'فتح الشعب ←' : 'Open Sections →'}</span>
+          <div class="entity-card-foot">
+            <span style="font-size:12.5px;font-weight:700;color:var(--cyan)">${ar ? 'فتح الشعب ←' : 'Open Sections →'}</span>
             ${canSec && d.sections === 0 ? `<button class="btn btn-danger btn-sm" onclick="event.stopPropagation();delDepartment(${d.id})">${ar ? 'حذف' : 'Delete'}</button>` : ''}
           </div>
         </div>`).join('')}
@@ -1555,17 +1561,17 @@ async function loadDepartments() {
           ${canSec ? `<button class="btn btn-primary" onclick="editSection(null,'${esc(deptName)}')">${ar ? 'إضافة شعبة' : 'Add Section'}</button>` : ''}
         </div>
       </div>
-      ${secs.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(275px,1fr));gap:12px">
-        ${secs.map(s => `<div class="glass glass-hover" style="padding:16px 18px;display:flex;flex-direction:column;gap:10px;cursor:pointer" onclick="navigate('departments',{selDeptId:${state.selDeptId},selDeptName:'${esc(deptName)}',selSecId:${s.id},selSecName:'${esc(s.name)}'})">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-            <div>
-              <div style="font-size:16px;font-weight:800">${ar ? 'الشعبة:' : 'Section:'} ${esc(s.name)}</div>
+      ${secs.length ? `<div class="card-grid">
+        ${secs.map(s => `<div class="glass glass-hover entity-card" style="cursor:pointer" onclick="navigate('departments',{selDeptId:${state.selDeptId},selDeptName:'${esc(deptName)}',selSecId:${s.id},selSecName:'${esc(s.name)}'})">
+          <div class="entity-card-head">
+            <div style="min-width:0">
+              <div class="entity-card-title">${ar ? 'الشعبة:' : 'Section:'} ${esc(s.name)}</div>
               ${s.stage ? `<div style="font-size:12px;color:var(--cyan);font-weight:600;margin-top:2px">${esc(s.stage)}</div>` : ''}
             </div>
             <span class="badge b-present">${s.students} ${ar ? 'طالب' : 'students'}</span>
           </div>
           <div class="muted" style="font-size:12px">${ar ? 'المواد:' : 'Subjects:'} ${esc(s.subjects)}</div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:8px;border-top:1px solid var(--border)">
+          <div class="entity-card-foot">
             <span style="font-size:12.5px;font-weight:700;color:var(--cyan)">${ar ? 'عرض الطلاب ←' : 'View Students →'}</span>
             <div style="display:flex;gap:6px" onclick="event.stopPropagation()">
               <button class="btn btn-ghost btn-sm" onclick="printSectionCards(${s.id})">${ar ? 'بطاقات (A4)' : 'Cards (A4)'}</button>
@@ -1661,22 +1667,22 @@ function renderMaterialsCards(mats) {
   if (!mats || !mats.length) {
     return `<div class="muted" style="padding:18px;text-align:center">${ar ? 'لا توجد ملفات أو ملازم مرفوعة لهذا القسم بعد.' : 'No PDF files or handouts uploaded yet.'}</div>`;
   }
-  return `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px">
+  return `<div class="card-grid">
     ${mats.map(m => {
       const canDel = canDelAny || (uid && m.uploaded_by === uid);
-      return `<div class="glass glass-hover" style="padding:15px 17px;display:flex;flex-direction:column;gap:8px">
-        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
-          <div style="font-weight:800;font-size:14.5px;line-height:1.4">${esc(m.title)}</div>
+      return `<div class="glass glass-hover entity-card">
+        <div class="entity-card-head">
+          <div class="entity-card-title">${esc(m.title)}</div>
           <span class="badge b-active">${esc(m.department)}</span>
         </div>
-        ${m.description ? `<div class="muted" style="font-size:12px">${esc(m.description)}</div>` : ''}
+        ${m.description ? `<div class="muted" style="font-size:12.5px;line-height:1.5">${esc(m.description)}</div>` : ''}
         <div class="muted" style="font-size:11.5px;display:flex;gap:8px;flex-wrap:wrap">
           <span>📄 ${esc(m.filename)}</span>
           <span>• ${fmtFileSize(m.file_size)}</span>
           <span>• ⬇️ ${m.downloads_count || 0}</span>
         </div>
         <div class="muted" style="font-size:11px">${ar ? 'بواسطة:' : 'By:'} ${esc(m.uploader_name)} • ${esc(String(m.created_at || '').slice(0, 10))}</div>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:auto;padding-top:8px;border-top:1px solid var(--border)">
+        <div class="entity-card-foot">
           <a class="btn btn-primary btn-sm" href="/api/materials/${m.id}/download" download="${esc(m.filename)}">${ar ? 'تحميل PDF' : 'Download'}</a>
           ${canDel ? `<button class="btn btn-danger btn-sm" onclick="delMaterial(${m.id})">${ar ? 'حذف' : 'Delete'}</button>` : ''}
         </div>
