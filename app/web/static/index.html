@@ -118,7 +118,69 @@
   /* Auth Screen */
   #auth-screen { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center; padding: 24px; }
   #auth-screen.active { display: flex; animation: pageIn 0.38s cubic-bezier(.22,1,.36,1); }
-  .auth-card { width: 100%; max-width: 430px; padding: 36px 34px; }
+  /* Hero Banner & Bento Feed Rows */
+  .hero-banner {
+    position: relative; overflow: hidden; padding: 22px 24px; border-radius: 18px;
+    background:
+      radial-gradient(560px circle at 0% 0%, rgba(56, 189, 248, 0.16), transparent 60%),
+      radial-gradient(480px circle at 100% 100%, rgba(129, 140, 248, 0.14), transparent 60%),
+      var(--glass);
+    border: 1px solid rgba(56, 189, 248, 0.24);
+    box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  }
+  .hero-banner::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2.5px;
+    background: linear-gradient(90deg, var(--cyan), var(--violet), var(--emerald));
+    opacity: 0.85;
+  }
+  .hero-pill {
+    display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 99px;
+    background: rgba(34, 197, 94, 0.14); border: 1px solid rgba(34, 197, 94, 0.32);
+    color: var(--emerald); font-size: 11.5px; font-weight: 700; margin-bottom: 8px;
+  }
+  .hero-pill .pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 8px var(--emerald); }
+  .kpi-card {
+    padding: 16px 18px; position: relative; overflow: hidden; contain: layout style paint;
+    opacity: 0; transform: translate3d(0, 10px, 0);
+    animation: cardIn 0.32s var(--ease-out) forwards;
+  }
+  .kpi-card::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+    background: var(--kpi-c, var(--cyan)); opacity: 0.72;
+  }
+  .kpi-ico {
+    width: 32px; height: 32px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center;
+    background: color-mix(in srgb, var(--kpi-c, var(--cyan)) 16%, transparent);
+    color: var(--kpi-c, var(--cyan)); border: 1px solid color-mix(in srgb, var(--kpi-c, var(--cyan)) 28%, transparent);
+    flex-shrink: 0;
+  }
+  .feed-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 10px 12px; margin-bottom: 7px; border-radius: 11px;
+    background: rgba(148, 163, 184, 0.045); border: 1px solid var(--border);
+    transition: background 0.15s var(--ease-out), border-color 0.15s var(--ease-out), transform 0.15s var(--ease-out);
+  }
+  .feed-row:last-child { margin-bottom: 0; }
+  .feed-row:hover { background: rgba(56, 189, 248, 0.06); border-color: var(--border-strong); transform: translate3d(0, -1px, 0); }
+  .auth-card {
+    width: 100%; max-width: 440px; padding: 36px 34px; position: relative; overflow: hidden;
+    border-color: rgba(56, 189, 248, 0.24);
+    background:
+      radial-gradient(420px circle at 50% 0%, rgba(56, 189, 248, 0.12), transparent 65%),
+      var(--glass-strong);
+  }
+  .auth-card::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+    background: linear-gradient(90deg, var(--cyan), var(--violet), var(--emerald));
+  }
+  .u-pill-head { display: flex; align-items: center; gap: 10px; }
+  .u-avatar {
+    width: 36px; height: 36px; border-radius: 11px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; color: #fff;
+    background: linear-gradient(135deg, var(--cyan), var(--violet));
+    box-shadow: 0 4px 12px rgba(56, 189, 248, 0.28);
+  }
   .auth-card.shake { animation: shake 0.36s ease; }
   @keyframes shake { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-9px)} 45%{transform:translateX(9px)} 70%{transform:translateX(-5px)} }
 
@@ -511,9 +573,14 @@
         </div>
         <button class="btn btn-primary btn-sm" id="pwa-install-btn" style="display:none;width:100%" onclick="installPwaApp()">Install App</button>
         <div class="user-pill">
-          <div class="u-name" id="u-name">—</div>
-          <div class="u-role" id="u-role">—</div>
-          <button class="btn btn-ghost btn-sm" id="logout-btn" style="margin-top:8px;width:100%;justify-content:flex-start">Sign Out</button>
+          <div class="u-pill-head">
+            <div class="u-avatar" id="u-avatar">V</div>
+            <div style="min-width:0">
+              <div class="u-name" id="u-name">—</div>
+              <div class="u-role" id="u-role">—</div>
+            </div>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="logout-btn" style="margin-top:10px;width:100%;justify-content:flex-start">Sign Out</button>
         </div>
         <div style="font-size:11px;color:var(--muted);text-align:center;padding-top:2px">تطوير وهندسة النظام · علي سامي مهنا الحسيني</div>
       </div>
@@ -1218,6 +1285,8 @@ function enterApp(user) {
   state.user = user;
   document.getElementById('auth-screen').classList.remove('active');
   document.getElementById('u-name').textContent = user.name;
+  const avEl = document.getElementById('u-avatar');
+  if (avEl) avEl.textContent = (user.name || 'V').trim().charAt(0).toUpperCase();
   document.getElementById('u-role').textContent = `${user.role} · @${user.username}`;
   buildNav();
   refreshNavDeptTree();
@@ -1283,51 +1352,61 @@ async function loadDashboard() {
           </div>
         </div>`;
     } catch (_) {}
-    el.innerHTML = `<div class="page-header"><div><div class="page-title">${greet}, ${esc(state.user.name)}</div>
-      <div class="page-sub">Welcome to VAI — Verified Attendance Intelligence</div></div></div>${profHTML}`;
+    el.innerHTML = `<div class="hero-banner">
+      <div>
+        <div class="hero-pill"><span class="pulse-dot"></span><span>${ar ? 'بوابة الطالب — VAI' : 'Student Portal · VAI'}</span></div>
+        <div class="page-title">${ar ? 'مرحباً' : greet}, ${esc(state.user.name)}</div>
+        <div class="page-sub">${ar ? 'نظام إدارة الحضور والملفات الذكي — VAI' : 'Welcome to VAI — Verified Attendance Intelligence'}</div>
+      </div>
+    </div>${profHTML}`;
     return;
   }
+  const ar = state.lang === 'ar';
   const k = d.kpis;
   const kpis = [
-    ['Total Students', k.total_students, '', 0, 'var(--cyan)'],
-    ['Present Today', k.present_today, '', 0, 'var(--emerald)'],
-    ['Absent Today', k.absent_today, '', 0, 'var(--amber)'],
-    ['Attendance Rate', k.attendance_rate, '%', 1, 'var(--violet)'],
-    ['Active Lectures', k.active_lectures, '', 0, 'var(--cyan)'],
-    ['Subjects', k.subjects, '', 0, 'var(--muted)'],
+    [ar ? 'إجمالي الطلبة' : 'Total Students', k.total_students, '', 0, 'var(--cyan)', 'sections'],
+    [ar ? 'الحضور اليوم' : 'Present Today', k.present_today, '', 0, 'var(--emerald)', 'attendance'],
+    [ar ? 'الغياب اليوم' : 'Absent Today', k.absent_today, '', 0, 'var(--amber)', 'reports'],
+    [ar ? 'نسبة الحضور' : 'Attendance Rate', k.attendance_rate, '%', 1, 'var(--violet)', 'dashboard'],
+    [ar ? 'محاضرات جارية' : 'Active Lectures', k.active_lectures, '', 0, 'var(--cyan)', 'lectures'],
+    [ar ? 'المواد الدراسية' : 'Subjects', k.subjects, '', 0, 'var(--emerald)', 'subjects'],
   ];
   const instLine = [d.university_name, d.college_name].filter(Boolean).join(' · ');
+  const greetText = ar ? (h < 12 ? 'صباح الخير' : h < 18 ? 'طاب مساؤك' : 'مساء الخير') : greet;
   el.innerHTML = `
-    <div class="page-header">
-      <div><div class="page-title">${greet}, ${esc(state.user.name)}</div>
-      <div class="page-sub">${instLine ? esc(instLine) + ' — ' : ''}Welcome to VAI — Verified Attendance Intelligence</div></div>
+    <div class="hero-banner">
+      <div>
+        <div class="hero-pill"><span class="pulse-dot"></span><span>${ar ? 'النظام السحابي متصل · V1.24' : 'Cloud Live · V1.24'}</span></div>
+        <div class="page-title">${greetText}، ${esc(state.user.name)}</div>
+        <div class="page-sub">${instLine ? esc(instLine) + ' — ' : ''}${ar ? 'نظام إدارة الحضور والملفات الذكي' : 'Verified Attendance Intelligence'}</div>
+      </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        ${d.can_record ? `<button class="btn btn-primary" onclick="quickStartLectureModal()">${state.lang === 'ar' ? 'بدء محاضرة سريعة' : 'Quick Start Lecture'}</button>` : ''}
-        <button class="btn" onclick="loadDashboard()">Refresh</button>
+        ${d.can_record ? `<button class="btn btn-primary" onclick="quickStartLectureModal()">${ar ? '⚡ بدء محاضرة سريعة' : '⚡ Quick Start Lecture'}</button>` : ''}
+        <button class="btn" onclick="loadDashboard()">${ar ? 'تحديث' : 'Refresh'}</button>
       </div>
     </div>
     <div class="kpi-grid">${kpis.map((x, i) => `
-      <div class="glass glass-hover kpi-card" style="animation-delay:${i * 45}ms">
-        <div class="kpi-label"><span>${x[0]}</span><span class="dot" style="background:${x[4]}"></span></div>
+      <div class="glass glass-hover kpi-card" style="--kpi-c:${x[4]};animation-delay:${i * 45}ms">
+        <div class="kpi-label"><span>${x[0]}</span><span class="kpi-ico">${icon(x[5], 16)}</span></div>
         <div class="kpi-val" data-target="${x[1]}" data-suffix="${x[2]}" data-dec="${x[3]}">0</div>
       </div>`).join('')}</div>
     <div class="charts-grid">
-      <div class="glass chart-card"><div class="section-title">Daily Attendance</div><div class="muted">Last 14 days</div><div class="chart-wrap">${lineChartSVG(d.daily, 'var(--cyan)')}</div></div>
-      <div class="glass chart-card"><div class="section-title">Weekly Attendance</div><div class="muted">8-week trend</div><div class="chart-wrap">${lineChartSVG(d.weekly, 'var(--violet)')}</div></div>
-      <div class="glass chart-card"><div class="section-title">Attendance by Section</div><div class="muted">30-day breakdown</div><div class="chart-wrap">${barChartSVG(d.by_section, 'var(--cyan)', 'var(--emerald)')}</div></div>
-      <div class="glass chart-card"><div class="section-title">Attendance by Subject</div><div class="muted">30-day breakdown</div><div class="chart-wrap">${barChartSVG(d.by_subject, 'var(--violet)', 'var(--cyan)')}</div></div>
+      <div class="glass chart-card"><div class="section-title">${ar ? 'الحضور اليومي' : 'Daily Attendance'}</div><div class="muted">${ar ? 'آخر 14 يوماً' : 'Last 14 days'}</div><div class="chart-wrap">${lineChartSVG(d.daily, 'var(--cyan)')}</div></div>
+      <div class="glass chart-card"><div class="section-title">${ar ? 'الحضور الأسبوعي' : 'Weekly Attendance'}</div><div class="muted">${ar ? 'مؤشر 8 أسابيع' : '8-week trend'}</div><div class="chart-wrap">${lineChartSVG(d.weekly, 'var(--violet)')}</div></div>
+      <div class="glass chart-card"><div class="section-title">${ar ? 'الحضور حسب الشعبة' : 'Attendance by Section'}</div><div class="muted">${ar ? 'تحليل 30 يوماً' : '30-day breakdown'}</div><div class="chart-wrap">${barChartSVG(d.by_section, 'var(--cyan)', 'var(--emerald)')}</div></div>
+      <div class="glass chart-card"><div class="section-title">${ar ? 'الحضور حسب المادة' : 'Attendance by Subject'}</div><div class="muted">${ar ? 'تحليل 30 يوماً' : '30-day breakdown'}</div><div class="chart-wrap">${barChartSVG(d.by_subject, 'var(--violet)', 'var(--cyan)')}</div></div>
     </div>
     <div class="split-2">
-      <div class="glass" style="padding:18px 20px"><div class="section-title" style="margin-bottom:12px">Today's Lectures</div>
-        ${d.today_lectures.length ? d.today_lectures.map(l => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
-          <div><b>${esc(l.subject_code)}</b> · ${esc(l.section)} <span class="muted">${esc(l.start_time.slice(0,5))}-${esc(l.end_time.slice(0,5))} · ${esc(l.room)}</span></div>
+      <div class="glass" style="padding:18px 20px"><div class="section-title" style="margin-bottom:12px">${ar ? 'محاضرات اليوم' : "Today's Lectures"}</div>
+        ${d.today_lectures.length ? d.today_lectures.map(l => `<div class="feed-row">
+          <div><b>${esc(l.subject_code)}</b> · ${esc(l.section)} <div class="muted" style="margin-top:2px"><span class="mono">${esc(l.start_time.slice(0,5))}-${esc(l.end_time.slice(0,5))}</span> · ${esc(l.room)}</div></div>
           <div style="display:flex;gap:8px;align-items:center"><span class="badge b-${l.status}">${l.status}</span>
-          ${d.can_record && l.status !== 'closed' ? `<button class="btn btn-sm btn-emerald" onclick="openScannerFor(${l.id})">${l.status==='active'?'Scan':'Start'}</button>` : ''}</div>
-        </div>`).join('') : '<div class="muted">No lectures scheduled for today.</div>'}
+          ${d.can_record && l.status !== 'closed' ? `<button class="btn btn-sm btn-emerald" onclick="openScannerFor(${l.id})">${l.status==='active'?(ar?'مسح':'Scan'):(ar?'بدء':'Start')}</button>` : ''}</div>
+        </div>`).join('') : `<div class="muted">${ar ? 'لا توجد محاضرات مجدولة اليوم.' : 'No lectures scheduled for today.'}</div>`}
       </div>
-      <div class="glass" style="padding:18px 20px"><div class="section-title" style="margin-bottom:12px">Recent Check-Ins</div>
-        ${d.recent.length ? d.recent.map(r => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
-          <div><b>${esc(r.student)}</b> <span class="muted">${esc(r.subject_code)} · ${esc(String(r.time).slice(11,16))}</span></div>
+      <div class="glass" style="padding:18px 20px"><div class="section-title" style="margin-bottom:12px">${ar ? 'أحدث تسجيلات الحضور' : 'Recent Check-Ins'}</div>
+        ${d.recent.length ? d.recent.map(r => `<div class="feed-row">
+          <div><b>${esc(r.student)}</b> <span class="muted"><span class="mono">${esc(r.subject_code)}</span> · ${esc(String(r.time).slice(11,16))}</span></div>
           <span class="badge b-${r.status}">${r.status}</span>
         </div>`).join('') : '<div class="muted">No attendance records yet.</div>'}
       </div>
