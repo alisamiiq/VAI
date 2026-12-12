@@ -1186,9 +1186,8 @@ async function showAuth() {
         <p class="muted" style="margin-top:4px">${mode === 'dev' ? (ar ? 'دخول حصري لمطور المنصة لإدارة الجامعات والتحكم الشامل' : 'Exclusive developer access') : mode === 'activate' ? (ar ? 'أدخل كود التفعيل وأنشئ حساب الإدارة' : 'Enter your activation code and set up admin credentials') : mode === 'qr' ? (ar ? 'امسح بطاقة حضور المحاضرات (QR) للدخول مباشرةً' : 'Scan your VAI Lecture Attendance Card (QR) to sign in') : (ar ? 'سجّل الدخول بحساب الجامعة أو الكلية أو الأستاذ' : 'Sign in with your university or college account')}</p>
       </div>
       ${mode === 'dev' ? `<div style="text-align:center;margin-bottom:12px"><button type="button" class="btn btn-ghost btn-sm" onclick="state.authTab='staff';showAuth()">${ar ? '← العودة لتسجيل الدخول العادي' : '← Back to Standard Login'}</button></div>` : `<div class="tabs" style="justify-content:center;margin-bottom:14px">
-        <button type="button" class="tab-btn ${mode==='staff'?'active':''}" onclick="state.authTab='staff';showAuth()">${ar ? 'إدارة / أستاذ' : 'Staff Login'}</button>
+        <button type="button" class="tab-btn ${mode==='staff'?'active':''}" onclick="state.authTab='staff';showAuth()">${ar ? 'تسجيل الدخول' : 'Account Login'}</button>
         <button type="button" class="tab-btn ${mode==='qr'?'active':''}" onclick="state.authTab='qr';showAuth()">${ar ? 'دخول الطالب (QR)' : 'Student QR'}</button>
-        <button type="button" class="tab-btn ${mode==='activate'?'active':''}" onclick="state.authTab='activate';showAuth()">${ar ? 'تفعيل بكود' : 'Activate'}</button>
       </div>`}
       <div class="err-banner" id="auth-err"></div>
       ${(mode === 'staff' || mode === 'dev') ? `<form id="login-form">
@@ -3020,54 +3019,55 @@ async function loadUniversities() {
   const ar = state.lang === 'ar';
   const rows = await api('/platform/universities');
   el.innerHTML = `
-    <div class="page-header">
-      <div>
-        <div class="page-title">${ar ? 'إدارة الجامعات (لوحة المطور)' : 'Universities (Developer Console)'}</div>
-        <div class="page-sub">${ar ? 'أنشئ حساباً أو رابط تفعيل لكل جامعة لتدير كلياتها وأقسامها باستقلالية تامة' : 'Create accounts or activation links for universities'}</div>
+      <div class="page-header">
+        <div>
+          <div class="page-title">${ar ? 'إدارة الجامعات (لوحة المطور)' : 'Universities (Developer Console)'}</div>
+          <div class="page-sub">${ar ? 'أنشئ حساباً باسم مستخدم وكلمة مرور لكل جامعة لتدير كلياتها وأقسامها باستقلالية تامة' : 'Create username & password accounts for universities'}</div>
+        </div>
+        <button class="btn btn-primary" onclick="openCreateUniversityModal()">${ar ? '+ إضافة جامعة جديدة' : '+ Add University'}</button>
       </div>
-      <button class="btn btn-primary" onclick="openCreateUniversityModal()">${ar ? '+ إضافة جامعة جديدة' : '+ Add University'}</button>
-    </div>
-    ${rows.length ? `<div class="card-grid">
-      ${rows.map(u => `<div class="glass glass-hover entity-card">
-        <div class="entity-card-head">
-          <div class="entity-card-title">${esc(u.name)}</div>
-          <span class="badge ${u.is_active ? 'b-present' : 'b-disabled'}">${u.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
-        </div>
-        <div class="muted" style="font-size:12.5px">🏫 ${ar ? 'الكليات:' : 'Colleges:'} <b>${u.colleges}</b> · 👥 ${ar ? 'الحسابات:' : 'Users:'} <b>${u.users}</b></div>
-        <div class="muted" style="font-size:12px">${ar ? 'كود التفعيل:' : 'Invite Code:'} <code class="mono" style="color:var(--cyan)">${esc(u.invite_code)}</code></div>
-        <div class="muted" style="font-size:11.5px">${u.admin_username ? `${ar ? 'حساب الإدارة:' : 'Admin:'} <code>@${esc(u.admin_username)}</code>` : (ar ? 'بانتظار التفعيل من الجامعة عبر الرابط' : 'Pending activation via link')}</div>
-        <div class="entity-card-foot">
-          <button class="btn btn-primary btn-sm" onclick="copyInviteLink('${esc(u.invite_code)}')">${ar ? '📋 نسخ رابط التفعيل' : '📋 Copy Link'}</button>
-          <div style="display:flex;gap:6px">
-            <button class="btn btn-ghost btn-sm" onclick="toggleUniversity(${u.id},${!u.is_active})">${u.is_active ? (ar ? 'إيقاف' : 'Suspend') : (ar ? 'تفعيل' : 'Activate')}</button>
-            <button class="btn btn-danger btn-sm" onclick="delUniversity(${u.id})">${ar ? 'حذف' : 'Delete'}</button>
+      ${rows.length ? `<div class="card-grid">
+        ${rows.map(u => `<div class="glass glass-hover entity-card">
+          <div class="entity-card-head">
+            <div class="entity-card-title">${esc(u.name)}</div>
+            <span class="badge ${u.is_active ? 'b-present' : 'b-disabled'}">${u.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
           </div>
-        </div>
-      </div>`).join('')}
-    </div>` : `<div class="glass empty-state">${icon('shield', 38)}<div class="section-title">${ar ? 'لا توجد جامعات مضافة بعد' : 'No Universities Yet'}</div><div class="muted">${ar ? 'أضف أول جامعة وأرسل لها رابط التفعيل بضغطة زر.' : 'Add a university and share its activation link.'}</div><button class="btn btn-primary" onclick="openCreateUniversityModal()">${ar ? '+ إضافة جامعة جديدة' : '+ Add University'}</button></div>`}`;
+          <div class="muted" style="font-size:12.5px">🏫 ${ar ? 'الكليات:' : 'Colleges:'} <b>${u.colleges}</b> · 👥 ${ar ? 'الحسابات:' : 'Users:'} <b>${u.users}</b></div>
+          <div class="muted" style="font-size:12px">${u.admin_username ? `${ar ? 'اسم المستخدم:' : 'Username:'} <code class="mono" style="color:var(--cyan)">${esc(u.admin_username)}</code>` : `${ar ? 'كود التفعيل:' : 'Invite:'} <code class="mono">${esc(u.invite_code)}</code>`}</div>
+          <div class="entity-card-foot">
+            <span class="muted" style="font-size:11px">${esc(String(u.created_at || '').slice(0, 10))}</span>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-ghost btn-sm" onclick="toggleUniversity(${u.id},${!u.is_active})">${u.is_active ? (ar ? 'إيقاف' : 'Suspend') : (ar ? 'تفعيل' : 'Activate')}</button>
+              <button class="btn btn-danger btn-sm" onclick="delUniversity(${u.id})">${ar ? 'حذف' : 'Delete'}</button>
+            </div>
+          </div>
+        </div>`).join('')}
+      </div>` : `<div class="glass empty-state">${icon('shield', 38)}<div class="section-title">${ar ? 'لا توجد جامعات مضافة بعد' : 'No Universities Yet'}</div><div class="muted">${ar ? 'أضف أول جامعة وأنشئ لها اسم مستخدم وكلمة مرور مباشرة.' : 'Add a university with its login credentials.'}</div><button class="btn btn-primary" onclick="openCreateUniversityModal()">${ar ? '+ إضافة جامعة جديدة' : '+ Add University'}</button></div>`}`;
 }
 
 function openCreateUniversityModal() {
   const ar = state.lang === 'ar';
-  openModal(ar ? 'إضافة جامعة جديدة' : 'Add University', `<form id="uni-form">
+  openModal(ar ? 'إضافة جامعة وحساب إدارتها' : 'Add University & Admin Account', `<form id="uni-form">
     <div class="field"><label class="field-lbl">${ar ? 'اسم الجامعة *' : 'University Name *'}</label><input name="name" required placeholder="${ar ? 'مثال: جامعة بغداد' : 'e.g. University of Baghdad'}"/></div>
-    <div class="muted" style="margin:10px 0 8px">${ar ? 'اترك بيانات الحساب فارغة لتوليد رابط وكود تفعيل ترسله للجامعة، أو أنشئ حسابها مباشرة:' : 'Leave admin fields empty to generate an activation link, or fill them directly:'}</div>
-    <div class="field"><label class="field-lbl">${ar ? 'اسم مدير الجامعة (اختياري)' : 'Admin Name (optional)'}</label><input name="admin_name" placeholder="${ar ? 'الاسم الكامل' : 'Full Name'}"/></div>
-    <div class="field"><label class="field-lbl">${ar ? 'اسم المستخدم (اختياري)' : 'Username (optional)'}</label><input name="admin_username" placeholder="e.g. uob_admin"/></div>
-    <div class="field"><label class="field-lbl">${ar ? 'كلمة المرور (اختياري)' : 'Password (optional)'}</label><input name="admin_password" type="password" placeholder="Min 8 chars, mixed"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'اسم مسؤول الجامعة *' : 'Admin Full Name *'}</label><input name="admin_name" required placeholder="${ar ? 'الاسم الكامل' : 'Full Name'}"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'اسم المستخدم (Username) *' : 'Username *'}</label><input name="admin_username" required placeholder="e.g. uob_admin"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'كلمة المرور *' : 'Password *'}</label><input name="admin_password" type="password" required placeholder="${ar ? '8 أحرف على الأقل (أحرف وأرقام)' : 'Min 8 chars, mixed'}"/></div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
       <button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button>
-      <button class="btn btn-primary" type="submit">${ar ? 'إنشاء الجامعة' : 'Create University'}</button>
+      <button class="btn btn-primary" type="submit">${ar ? 'إنشاء الجامعة والحساب' : 'Create University'}</button>
     </div>
   </form>`);
   document.getElementById('uni-form').onsubmit = async e => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
     try {
-      const res = await api('/platform/universities', { method: 'POST', body: fd });
+      await api('/platform/universities', { method: 'POST', body: fd });
+      const msg = `${ar ? 'رابط الموقع:' : 'URL:'} ${window.location.origin}\n${ar ? 'الجامعة:' : 'University:'} ${fd.name}\n${ar ? 'اسم المستخدم:' : 'Username:'} ${fd.admin_username}\n${ar ? 'كلمة المرور:' : 'Password:'} ${fd.admin_password}`;
+      navigator.clipboard?.writeText(msg).catch(() => {});
       closeModal();
-      copyInviteLink(res.invite_code);
-      loadUniversities();
+      toast(ar ? 'تم إنشاء حساب الجامعة ونسخ بيانات الدخول!' : 'University account created & credentials copied!', 'success');
+      if (state.page === 'universities') loadUniversities();
+      else loadDashboard();
     } catch (err) { modalError(err.message); }
   };
 }
@@ -3100,10 +3100,9 @@ async function loadColleges() {
           <span class="badge ${c.is_active ? 'b-present' : 'b-disabled'}">${c.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
         </div>
         <div class="muted" style="font-size:12.5px">🏛️ ${ar ? 'الأقسام:' : 'Departments:'} <b>${c.departments}</b> · 🎓 ${ar ? 'الطلبة:' : 'Students:'} <b>${c.students}</b></div>
-        <div class="muted" style="font-size:12px">${ar ? 'كود التفعيل:' : 'Invite Code:'} <code class="mono" style="color:var(--cyan)">${esc(c.invite_code)}</code></div>
-        <div class="muted" style="font-size:11.5px">${c.admin_username ? `${ar ? 'حساب الكلية:' : 'Admin:'} <code>@${esc(c.admin_username)}</code>` : (ar ? 'بانتظار التفعيل من الكلية عبر الرابط' : 'Pending activation via link')}</div>
+        <div class="muted" style="font-size:12px">${c.admin_username ? `${ar ? 'اسم المستخدم:' : 'Username:'} <code class="mono" style="color:var(--cyan)">${esc(c.admin_username)}</code>` : `${ar ? 'كود التفعيل:' : 'Invite:'} <code class="mono">${esc(c.invite_code)}</code>`}</div>
         <div class="entity-card-foot">
-          <button class="btn btn-primary btn-sm" onclick="copyInviteLink('${esc(c.invite_code)}')">${ar ? '📋 نسخ رابط التفعيل' : '📋 Copy Link'}</button>
+          <span class="muted" style="font-size:11px">${esc(String(c.created_at || '').slice(0, 10))}</span>
           <div style="display:flex;gap:6px">
             <button class="btn btn-ghost btn-sm" onclick="toggleCollege(${c.id},${!c.is_active})">${c.is_active ? (ar ? 'إيقاف' : 'Suspend') : (ar ? 'تفعيل' : 'Activate')}</button>
             <button class="btn btn-danger btn-sm" onclick="delCollege(${c.id})">${ar ? 'حذف' : 'Delete'}</button>
@@ -3115,25 +3114,27 @@ async function loadColleges() {
 
 function openCreateCollegeModal() {
   const ar = state.lang === 'ar';
-  openModal(ar ? 'إضافة كلية جديدة' : 'Add College', `<form id="col-form">
-    <div class="field"><label class="field-lbl">${ar ? 'اسم الكلية *' : 'College Name *'}</label><input name="name" required placeholder="${ar ? 'مثال: كلية الهندسة' : 'e.g. College of Engineering'}"/></div>
-    <div class="muted" style="margin:10px 0 8px">${ar ? 'اترك بيانات الحساب فارغة لتوليد رابط وكود تفعيل للكلية، أو أنشئ حسابها مباشرة:' : 'Leave admin fields empty to generate an activation link, or fill them directly:'}</div>
-    <div class="field"><label class="field-lbl">${ar ? 'اسم مشرف الكلية (اختياري)' : 'Admin Name (optional)'}</label><input name="admin_name" placeholder="${ar ? 'الاسم الكامل' : 'Full Name'}"/></div>
-    <div class="field"><label class="field-lbl">${ar ? 'اسم المستخدم (اختياري)' : 'Username (optional)'}</label><input name="admin_username" placeholder="e.g. eng_admin"/></div>
-    <div class="field"><label class="field-lbl">${ar ? 'كلمة المرور (اختياري)' : 'Password (optional)'}</label><input name="admin_password" type="password" placeholder="Min 8 chars, mixed"/></div>
+  openModal(ar ? 'إضافة كلية وحساب إدارتها' : 'Add College & Admin Account', `<form id="col-form">
+    <div class="field"><label class="field-lbl">${ar ? 'اسم الكلية (يمكنك تحديد صباحي/مسائي بالاسم) *' : 'College Name *'}</label><input name="name" required placeholder="${ar ? 'مثال: كلية الهندسة — الدراسة الصباحية' : 'e.g. College of Engineering'}"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'اسم مشرف الكلية *' : 'Admin Full Name *'}</label><input name="admin_name" required placeholder="${ar ? 'الاسم الكامل' : 'Full Name'}"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'اسم المستخدم (Username) *' : 'Username *'}</label><input name="admin_username" required placeholder="e.g. eng_morning"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'كلمة المرور *' : 'Password *'}</label><input name="admin_password" type="password" required placeholder="${ar ? '8 أحرف على الأقل (أحرف وأرقام)' : 'Min 8 chars, mixed'}"/></div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
       <button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button>
-      <button class="btn btn-primary" type="submit">${ar ? 'إنشاء الكلية' : 'Create College'}</button>
+      <button class="btn btn-primary" type="submit">${ar ? 'إنشاء الكلية والحساب' : 'Create College'}</button>
     </div>
   </form>`);
   document.getElementById('col-form').onsubmit = async e => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
     try {
-      const res = await api('/platform/colleges', { method: 'POST', body: fd });
+      await api('/platform/colleges', { method: 'POST', body: fd });
+      const msg = `${ar ? 'رابط الموقع:' : 'URL:'} ${window.location.origin}\n${ar ? 'الكلية:' : 'College:'} ${fd.name}\n${ar ? 'اسم المستخدم:' : 'Username:'} ${fd.admin_username}\n${ar ? 'كلمة المرور:' : 'Password:'} ${fd.admin_password}`;
+      navigator.clipboard?.writeText(msg).catch(() => {});
       closeModal();
-      copyInviteLink(res.invite_code);
-      loadColleges();
+      toast(ar ? 'تم إنشاء حساب الكلية ونسخ بيانات الدخول!' : 'College account created & credentials copied!', 'success');
+      if (state.page === 'colleges') loadColleges();
+      else loadDashboard();
     } catch (err) { modalError(err.message); }
   };
 }
