@@ -192,8 +192,9 @@
   .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; align-items: stretch; }
   .entity-card { padding: 20px; display: flex; flex-direction: column; gap: 12px; height: 100%; text-align: start; }
   .entity-card > * { min-width: 0; }
-  .entity-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-  .entity-card-title { font-size: 15.5px; font-weight: 800; line-height: 1.45; min-width: 0; flex: 1; word-break: break-word; text-align: start; }
+  .entity-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+  .entity-card-title { font-size: 16px; font-weight: 800; line-height: 1.45; min-width: 0; flex: 1 1 190px; word-break: break-word; text-align: start; }
+  .entity-card .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .entity-card-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
   .auth-card.shake { animation: shake 0.36s ease; }
   @keyframes shake { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-9px)} 45%{transform:translateX(9px)} 70%{transform:translateX(-5px)} }
@@ -217,12 +218,14 @@
   }
   .nav-indicator::before { content: ""; position: absolute; left: 4px; top: 9px; bottom: 9px; width: 3.5px; border-radius: 4px; background: linear-gradient(180deg, var(--cyan), var(--violet)); }
   .nav-item {
-    position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 42px; padding: 0 13px;
-    border-radius: 12px; border: none; background: transparent; color: var(--text-2); font-size: 13.5px; font-weight: 600;
+    position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 39px; padding: 0 12px;
+    border-radius: 11px; border: none; background: transparent; color: var(--text-2); font-size: 13.5px; font-weight: 600;
     cursor: pointer; text-align: start; transition: color 0.18s, background 0.18s; width: 100%; flex-shrink: 0;
   }
-  .nav-item .nav-lbl { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .nav-item .nav-chev { font-size: 11px; color: var(--muted); transition: transform 0.22s ease; }
+  .nav-indicator { height: 39px; }
+  .nav-item .nav-lbl { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; overflow: hidden; }
+  .nav-item .nav-lbl span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav-item .nav-chev { font-size: 11px; color: var(--muted); transition: transform 0.22s ease; flex-shrink: 0; }
   .nav-item.expanded .nav-chev { transform: rotate(180deg); color: var(--cyan); }
   .nav-item:hover { color: var(--text); background: rgba(148,163,184,0.08); }
   .nav-item.active { color: var(--text); font-weight: 700; }
@@ -1724,9 +1727,9 @@ async function loadMaterials() {
       </div>
       ${canUpload ? `<button class="btn btn-primary" onclick="openUploadMaterialModal(${selDept || 'null'})">${ar ? '+ رفع ملف PDF' : '+ Upload PDF'}</button>` : ''}
     </div>
-    <div class="glass" style="padding:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+    <div class="glass toolbar">
       <input class="search-inp" style="flex:1;min-width:200px" value="${esc(search)}" placeholder="${ar ? 'ابحث بعنوان الملف أو اسمه...' : 'Search by title or filename...'}" oninput="window._matSearch=this.value;clearTimeout(window._matT);window._matT=setTimeout(loadMaterials,260)"/>
-      ${!isStu ? `<select style="min-width:190px" onchange="window._matDeptId=this.value;loadMaterials()">
+      ${!isStu ? `<select style="min-width:200px" onchange="window._matDeptId=this.value;loadMaterials()">
         <option value="">${ar ? 'كل الأقسام' : 'All Departments'}</option>
         ${depts.map(d => `<option value="${d.id}" ${String(selDept)===String(d.id)?'selected':''}>${esc(d.name)}</option>`).join('')}
       </select>` : ''}
