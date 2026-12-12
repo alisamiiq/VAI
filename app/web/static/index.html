@@ -589,6 +589,10 @@
       <div class="brand-box">
         <div id="sidebar-logo-slot"></div>
         <div class="brand-sub">Verified Attendance · V1.24</div>
+        <div id="study-mode-pill" style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 9px;border-radius:9px;background:rgba(56,189,248,0.10);border:1px solid rgba(56,189,248,0.22);font-size:11.5px;font-weight:700">
+          <span id="study-mode-label">☀️ الدراسة الصباحية</span>
+          <button type="button" id="study-switch-btn" class="btn btn-ghost btn-sm" style="padding:2px 7px;min-height:24px;font-size:11px" onclick="switchStudyMode(state.studyMode==='evening'?'morning':'evening',true)">تبديل</button>
+        </div>
       </div>
       <nav class="nav-list" id="nav-list">
         <div class="nav-indicator" id="nav-indicator"></div>
@@ -773,7 +777,7 @@ function localizeMsg(msg) {
 
 async function api(path, opts = {}) {
   const method = opts.method || 'GET';
-  const hdrs = {};
+  const hdrs = { 'X-VAI-Study': state.studyMode || 'morning' };
   if (opts.body) hdrs['Content-Type'] = 'application/json';
   if (method !== 'GET') hdrs['X-VAI-CSRF'] = '1';
   const res = await fetch('/api' + path, {
@@ -1105,22 +1109,55 @@ window.addEventListener('popstate', e => {
 });
 
 /* ---------- Auth & First-Run Setup ---------- */
+function renderStudySwitcherHTML(ar) {
+  const m = state.studyMode || 'morning';
+  return `<div class="tabs" style="justify-content:center;margin-bottom:14px;background:rgba(148,163,184,0.06);padding:4px;border-radius:12px;border:1px solid var(--border)">
+    <button type="button" class="tab-btn ${m==='morning'?'active':''}" style="flex:1" onclick="switchStudyMode('morning',false)">${ar ? '☀️ الدراسة الصباحية' : '☀️ Morning Study'}</button>
+    <button type="button" class="tab-btn ${m==='evening'?'active':''}" style="flex:1" onclick="switchStudyMode('evening',false)">${ar ? '🌙 الدراسة المسائية' : '🌙 Evening Study'}</button>
+  </div>`;
+}
+function updateStudyBadge() {
+  const ar = state.lang === 'ar';
+  const m = state.studyMode || 'morning';
+  const lbl = document.getElementById('study-mode-label');
+  const swBtn = document.getElementById('study-switch-btn');
+  if (lbl) lbl.textContent = m === 'evening' ? (ar ? '🌙 الدراسة المسائية' : '🌙 Evening Study') : (ar ? '☀️ الدراسة الصباحية' : '☀️ Morning Study');
+  if (swBtn) {
+    swBtn.style.display = state.user?.role === 'Student' ? 'none' : '';
+    swBtn.textContent = ar ? 'تبديل' : 'Switch';
+  }
+}
+window.switchStudyMode = async (mode, fromApp = false) => {
+  try {
+    await api('/auth/study-mode', { method: 'POST', body: { study_mode: mode } });
+    state.studyMode = mode;
+    state.selDeptId = null; state.selSecId = null; state.navExpandedDeptId = null;
+    if (fromApp) state.user = null;
+    updateStudyBadge();
+    await showAuth();
+  } catch (err) { toast(err.message, 'error'); }
+};
 async function showAuth() {
   document.getElementById('app-shell').classList.remove('active');
   const screen = document.getElementById('auth-screen');
   const card = document.getElementById('auth-card');
   const status = await api('/auth/status');
+  if (status.study_mode) state.studyMode = status.study_mode;
+  updateStudyBadge();
   state.biometricDevice = status.biometric_device || 'VAI Virtual Biometric Sensor';
   if (status.user) { enterApp(status.user); return; }
 
+  const ar = state.lang === 'ar';
+  const studyName = state.studyMode === 'evening' ? (ar ? 'الدراسة المسائية' : 'Evening Study') : (ar ? 'الدراسة الصباحية' : 'Morning Study');
   screen.classList.add('active');
   if (!status.has_administrator) {
     card.innerHTML = `
-      <div style="text-align:center;margin-bottom:20px">${vaiLogoSVG(44)}
+      <div style="text-align:center;margin-bottom:16px">${vaiLogoSVG(44)}
         <div class="brand-sub" style="margin-top:6px">Verified Attendance Intelligence</div>
-        <h2 style="margin-top:16px;font-size:21px">Create Administrator</h2>
-        <p class="muted" style="margin-top:4px">First-time setup. Create the primary administrator account.</p>
+        <h2 style="margin-top:14px;font-size:20px">${ar ? `إعداد مشرف ${studyName}` : `Create ${studyName} Administrator`}</h2>
+        <p class="muted" style="margin-top:4px">${ar ? `قاعدة بيانات ${studyName} منفصلة كلياً. أنشئ حساب المشرف الأول لها.` : `Isolated ${studyName} database. Create its primary administrator account.`}</p>
       </div>
+      ${renderStudySwitcherHTML(ar)}
       <div class="err-banner" id="auth-err"></div>
       <form id="setup-form">
         <div class="field"><label class="field-lbl">Name</label><input name="name" required placeholder="Full Name"/></div>
@@ -1132,9 +1169,10 @@ async function showAuth() {
     document.getElementById('setup-form').onsubmit = async e => {
       e.preventDefault();
       const fd = Object.fromEntries(new FormData(e.target));
+      fd.study_mode = state.studyMode || 'morning';
       try {
         await api('/auth/setup', { method: 'POST', body: fd });
-        toast('Administrator created. Please sign in.', 'success');
+        toast(ar ? 'تم إنشاء حساب المشرف. يمكنك تسجيل الدخول الآن.' : 'Administrator created. Please sign in.', 'success');
         showAuth();
       } catch (err) {
         const el = document.getElementById('auth-err'); el.textContent = err.message; el.classList.add('show');
@@ -1142,15 +1180,15 @@ async function showAuth() {
       }
     };
   } else {
-    const ar = state.lang === 'ar';
     const mode = state.authTab || 'staff';
     if (typeof stopAuthQrCam === 'function') stopAuthQrCam();
     card.innerHTML = `
-      <div style="text-align:center;margin-bottom:16px">${vaiLogoSVG(44)}
+      <div style="text-align:center;margin-bottom:14px">${vaiLogoSVG(44)}
         <div class="brand-sub" style="margin-top:6px">Verified Attendance Intelligence</div>
-        <h2 style="margin-top:14px;font-size:21px">VAI Login</h2>
-        <p class="muted" style="margin-top:4px">${mode === 'qr' ? (ar ? 'امسح بطاقة حضور المحاضرات (QR) للدخول مباشرةً' : 'Scan your VAI Lecture Attendance Card (QR) to sign in') : (ar ? 'سجّل الدخول بحسابك الجامعي' : 'Sign in with your university account')}</p>
+        <h2 style="margin-top:12px;font-size:20px">${ar ? `تسجيل الدخول — ${studyName}` : `VAI Login — ${studyName}`}</h2>
+        <p class="muted" style="margin-top:4px">${mode === 'qr' ? (ar ? 'امسح بطاقة حضور المحاضرات (QR) للدخول مباشرةً' : 'Scan your VAI Lecture Attendance Card (QR) to sign in') : (ar ? `الدخول إلى قاعدة بيانات ${studyName}` : `Sign in to ${studyName} database`)}</p>
       </div>
+      ${renderStudySwitcherHTML(ar)}
       <div class="tabs" style="justify-content:center;margin-bottom:14px">
         <button type="button" class="tab-btn ${mode==='staff'?'active':''}" onclick="state.authTab='staff';showAuth()">${ar ? 'أستاذ / مشرف' : 'Staff Login'}</button>
         <button type="button" class="tab-btn ${mode==='qr'?'active':''}" onclick="state.authTab='qr';showAuth()">${ar ? 'دخول الطالب (QR)' : 'Student QR'}</button>
@@ -1183,8 +1221,10 @@ async function showAuth() {
         e.preventDefault();
         const btn = document.getElementById('login-btn'); btn.disabled = true; btn.textContent = ar ? 'جارٍ التحقق...' : 'Verifying...';
         const fd = Object.fromEntries(new FormData(e.target));
+        fd.study_mode = state.studyMode || 'morning';
         try {
           const res = await api('/auth/login', { method: 'POST', body: fd });
+          if (res.study_mode) state.studyMode = res.study_mode;
           enterApp(res.user);
         } catch (err) {
           const el = document.getElementById('auth-err'); el.textContent = err.message; el.classList.add('show');
@@ -1298,7 +1338,8 @@ async function submitQrLogin(payload) {
   const ar = state.lang === 'ar';
   if (btn) { btn.disabled = true; btn.textContent = ar ? 'جارٍ التحقق...' : 'Verifying...'; }
   try {
-    const res = await api('/auth/login-qr', { method: 'POST', body: { qr_payload: payload } });
+    const res = await api('/auth/login-qr', { method: 'POST', body: { qr_payload: payload, study_mode: state.studyMode || 'morning' } });
+    if (res.study_mode) state.studyMode = res.study_mode;
     stopAuthQrCam();
     enterApp(res.user);
   } catch (err) {
@@ -1312,6 +1353,7 @@ function enterApp(user) {
   state.user = user;
   document.getElementById('auth-screen').classList.remove('active');
   document.getElementById('u-name').textContent = user.name;
+  updateStudyBadge();
   const avEl = document.getElementById('u-avatar');
   if (avEl) avEl.textContent = (user.name || 'V').trim().charAt(0).toUpperCase();
   document.getElementById('u-role').textContent = `${user.role} · @${user.username}`;

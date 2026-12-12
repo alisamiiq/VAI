@@ -12,6 +12,7 @@ import json
 import logging
 import secrets
 import tempfile
+import threading
 from datetime import date, datetime, time
 from email.message import Message
 from http import HTTPStatus
@@ -20,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
+from app.core.config import load_config, normalise_study_mode
 from app.core.exceptions import (
     AuthenticationError, ConflictError, NotFoundError, PermissionDeniedError,
     SessionExpiredError, VAIError, ValidationError,
@@ -33,6 +35,7 @@ from app.utils.formatting import fmt_date, fmt_time
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 COOKIE_NAME = "vai_session"
+STUDY_COOKIE = "vai_study_mode"
 CSRF_HEADER = "X-VAI-CSRF"
 MAX_JSON_BYTES = 2 * 1024 * 1024
 ALLOWED_STATIC_EXTS = {
@@ -100,15 +103,49 @@ def _parse_int(val: str | None) -> int | None:
         return None
 
 
-def make_handler(services: ServiceContainer):
+class StudyModeRegistry:
+    """Thread-safe lazy registry isolating Morning and Evening ServiceContainers."""
+
+    def __init__(self, morning: ServiceContainer | None = None, evening: ServiceContainer | None = None) -> None:
+        self._lock = threading.Lock()
+        self._containers: dict[str, ServiceContainer] = {}
+        if morning is not None:
+            self._containers["morning"] = morning
+        if evening is not None:
+            self._containers["evening"] = evening
+
+    def get(self, mode: str) -> ServiceContainer:
+        m = normalise_study_mode(mode)
+        c = self._containers.get(m)
+        if c is not None:
+            return c
+        with self._lock:
+            c = self._containers.get(m)
+            if c is None:
+                c = ServiceContainer(config=load_config(m), tokens=ContextTokenStore())
+                self._containers[m] = c
+            return c
+
+    def shutdown(self) -> None:
+        for c in list(self._containers.values()):
+            c.shutdown()
+
+
+def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
+    def _get_services(mode: str) -> ServiceContainer:
+        if isinstance(services_or_registry, StudyModeRegistry):
+            return services_or_registry.get(mode)
+        return services_or_registry
+
     class VAIHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, fmt, *args) -> None:
             pass
 
-        def _bind_token(self) -> None:
+        def _parse_cookies(self) -> tuple[str | None, str]:
             token = None
+            study = "morning"
             raw = self.headers.get("Cookie", "")
             if raw and len(raw) <= 4096:
                 try:
@@ -116,9 +153,26 @@ def make_handler(services: ServiceContainer):
                     c.load(raw)
                     if COOKIE_NAME in c:
                         token = c[COOKIE_NAME].value or None
+                    if STUDY_COOKIE in c:
+                        study = normalise_study_mode(c[STUDY_COOKIE].value)
                 except CookieError:
                     token = None
-            services.ctx.tokens.set(token)
+            return token, study
+
+        def _resolve_study_mode(self, path: str, qs: dict[str, str], cookie_study: str) -> str:
+            if path == "/api/telegram/webhook/evening":
+                return "evening"
+            if path == "/api/telegram/webhook/morning":
+                return "morning"
+            hdr = self.headers.get("X-VAI-Study")
+            if hdr:
+                return normalise_study_mode(hdr)
+            if qs.get("study"):
+                return normalise_study_mode(qs.get("study"))
+            return cookie_study
+
+        def _bind_token(self, svc: ServiceContainer, token: str | None) -> None:
+            svc.ctx.tokens.set(token)
 
         def _send_security_headers(self) -> None:
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -160,7 +214,7 @@ def make_handler(services: ServiceContainer):
             return payload
 
         def _send_json(self, data, status: int = 200, *, set_cookie: str | None = None,
-                       clear_cookie: bool = False) -> None:
+                       clear_cookie: bool = False, set_study_mode: str | None = None) -> None:
             body = json.dumps(data, ensure_ascii=False, default=_json_default).encode("utf-8")
             self.send_response(status)
             self._send_security_headers()
@@ -172,6 +226,8 @@ def make_handler(services: ServiceContainer):
                 self.send_header("Set-Cookie", f"{COOKIE_NAME}={set_cookie}; HttpOnly; SameSite=Strict; Path=/{sec_flag}")
             elif clear_cookie:
                 self.send_header("Set-Cookie", f"{COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{sec_flag}")
+            if set_study_mode is not None:
+                self.send_header("Set-Cookie", f"{STUDY_COOKIE}={normalise_study_mode(set_study_mode)}; SameSite=Lax; Path=/{sec_flag}")
             self.end_headers()
             self.wfile.write(body)
 
@@ -199,10 +255,13 @@ def make_handler(services: ServiceContainer):
             self._dispatch("DELETE")
 
         def _dispatch(self, method: str) -> None:
-            self._bind_token()
             parsed = urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
             qs = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+            token, cookie_study = self._parse_cookies()
+            self._study_mode = self._resolve_study_mode(path, qs, cookie_study)
+            self._svc = _get_services(self._study_mode)
+            self._bind_token(self._svc, token)
 
             if method == "GET" and path in ("/manifest.json", "/sw.js"):
                 fpath = (STATIC_DIR / path.lstrip("/")).resolve()
@@ -231,7 +290,10 @@ def make_handler(services: ServiceContainer):
                 return
 
             try:
-                if not (method == "POST" and path == "/api/telegram/webhook"):
+                is_tg_wh = method == "POST" and path in (
+                    "/api/telegram/webhook", "/api/telegram/webhook/morning", "/api/telegram/webhook/evening"
+                )
+                if not is_tg_wh:
                     self._verify_csrf(method)
                 self._route_api(method, path, qs)
             except VAIError as exc:
@@ -241,9 +303,10 @@ def make_handler(services: ServiceContainer):
                 msg = "An unexpected server error occurred."
                 self._send_json({"error": msg}, status=500)
             finally:
-                services.ctx.tokens.set(None)
+                self._svc.ctx.tokens.set(None)
 
         def _route_api(self, method: str, path: str, qs: dict[str, str]) -> None:
+            services = self._svc
             parts = [p for p in path.split("/") if p]  # ['api', ...]
             if len(parts) < 2 or parts[0] != "api":
                 raise NotFoundError("Endpoint not found.")
@@ -263,35 +326,59 @@ def make_handler(services: ServiceContainer):
                     except SessionExpiredError:
                         pass
                     self._send_json({"has_administrator": has_admin, "user": me,
+                                     "study_mode": self._study_mode,
                                      "biometric_device": services.biometric.device_name,
                                      "is_mock_biometric": services.biometric.is_mock})
                     return
+                if method == "POST" and sub == "study-mode":
+                    b = self._read_json()
+                    mode = normalise_study_mode(b.get("study_mode"))
+                    svc = _get_services(mode)
+                    self._send_json({
+                        "study_mode": mode,
+                        "has_administrator": svc.auth.has_administrator(),
+                    }, clear_cookie=True, set_study_mode=mode)
+                    return
                 if method == "POST" and sub == "setup":
                     b = self._read_json()
-                    services.auth.create_initial_administrator(
+                    mode = normalise_study_mode(b.get("study_mode") or self._study_mode)
+                    svc = _get_services(mode)
+                    svc.auth.create_initial_administrator(
                         b.get("name", ""), b.get("username", ""), b.get("password", ""), b.get("confirm", "")
                     )
-                    self._send_json({"ok": True}, status=201)
+                    self._send_json({"ok": True, "study_mode": mode}, status=201, set_study_mode=mode)
                     return
                 if method == "POST" and sub == "login":
                     b = self._read_json()
-                    token, p = services.auth.issue_token_login(
+                    mode = normalise_study_mode(b.get("study_mode") or self._study_mode)
+                    svc = _get_services(mode)
+                    token, p = svc.auth.issue_token_login(
                         b.get("username", ""), b.get("password", ""), client="web"
                     )
                     self._send_json({
+                        "study_mode": mode,
                         "user": {"user_id": p.user_id, "username": p.username, "name": p.name,
                                  "role": p.role, "is_primary": p.is_primary, "permissions": sorted(p.permissions)}
-                    }, set_cookie=token)
+                    }, set_cookie=token, set_study_mode=mode)
                     return
                 if method == "POST" and sub == "login-qr":
                     b = self._read_json()
-                    token, p = services.auth.issue_token_qr_login(
-                        b.get("qr_payload", ""), client="web"
-                    )
+                    mode = normalise_study_mode(b.get("study_mode") or self._study_mode)
+                    svc = _get_services(mode)
+                    try:
+                        token, p = svc.auth.issue_token_qr_login(b.get("qr_payload", ""), client="web")
+                    except AuthenticationError:
+                        if not isinstance(services_or_registry, StudyModeRegistry):
+                            raise
+                        other = "evening" if mode == "morning" else "morning"
+                        svc = _get_services(other)
+                        token, p = svc.auth.issue_token_qr_login(b.get("qr_payload", ""), client="web")
+                        mode = other
                     self._send_json({
+                        "study_mode": mode,
                         "user": {"user_id": p.user_id, "username": p.username, "name": p.name,
                                  "role": p.role, "is_primary": p.is_primary, "permissions": sorted(p.permissions)}
-                    }, set_cookie=token)
+                    }, set_cookie=token, set_study_mode=mode)
                     return
                 if method == "POST" and sub == "logout":
                     services.auth.logout()
@@ -842,7 +929,7 @@ def make_handler(services: ServiceContainer):
     return VAIHandler
 
 
-def make_wsgi_app(services: ServiceContainer):
+def make_wsgi_app(services: ServiceContainer | StudyModeRegistry):
     """Standard PEP-3333 WSGI callable backed by ``make_handler(services)`` (used on Vercel / gunicorn)."""
     handler_cls = make_handler(services)
 
@@ -897,8 +984,8 @@ def make_wsgi_app(services: ServiceContainer):
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8080) -> None:
-    services = ServiceContainer(tokens=ContextTokenStore())
-    server = ThreadingHTTPServer((host, port), make_handler(services))
+    registry = StudyModeRegistry(morning=ServiceContainer(config=load_config("morning"), tokens=ContextTokenStore()))
+    server = ThreadingHTTPServer((host, port), make_handler(registry))
     print(f"VAI Server running at http://{host}:{port}", flush=True)
     try:
         server.serve_forever()
@@ -906,4 +993,4 @@ def run_server(host: str = "127.0.0.1", port: int = 8080) -> None:
         pass
     finally:
         server.server_close()
-        services.shutdown()
+        registry.shutdown()

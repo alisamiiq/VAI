@@ -37,6 +37,8 @@ def _ensure_excused_status_constraint(db: Database) -> None:
     try:
         with db.engine.begin() as conn:
             if not db.is_sqlite:
+                if db.schema:
+                    conn.execute(text(f'SET LOCAL search_path TO "{db.schema}"'))
                 conn.execute(text("ALTER TABLE attendance DROP CONSTRAINT IF EXISTS ck_attendance_status"))
                 conn.execute(text(
                     "ALTER TABLE attendance ADD CONSTRAINT ck_attendance_status "
@@ -86,6 +88,8 @@ def _ensure_stage_and_timing_columns(db: Database) -> None:
     ]
     try:
         with db.engine.begin() as conn:
+            if not db.is_sqlite and db.schema:
+                conn.execute(text(f'SET LOCAL search_path TO "{db.schema}"'))
             for tbl, col, col_def in stmts:
                 if db.is_sqlite:
                     cols = {row[1] for row in conn.execute(text(f"PRAGMA table_info({tbl})")).all()}

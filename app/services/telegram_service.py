@@ -252,7 +252,8 @@ class TelegramService(BaseService):
         if not secret:
             secret = secrets.token_hex(24)
             self.ctx.settings.update({"telegram_webhook_secret": secret})
-        webhook_url = f"{base}/api/telegram/webhook"
+        study_mode = getattr(self.ctx.config, "study_mode", "morning")
+        webhook_url = f"{base}/api/telegram/webhook/{study_mode}"
         res = self._api("setWebhook", {
             "url": webhook_url,
             "secret_token": secret,

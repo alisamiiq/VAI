@@ -799,6 +799,104 @@ class TestVAICore(unittest.TestCase):
         })
         self.assertIn("6001", [d[0] for d in sent_docs])
 
+    def test_dual_study_mode_complete_isolation(self) -> None:
+        import json
+        import os
+        import threading
+        from http.server import ThreadingHTTPServer
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+        from app.core.config import load_config
+        from app.services.base import ContextTokenStore
+        from app.web.server import StudyModeRegistry, make_handler
+
+        # Verify config resolution for morning vs evening (both SQLite and Postgres schema)
+        old_db = os.environ.get("DATABASE_URL")
+        try:
+            os.environ.pop("DATABASE_URL", None)
+            os.environ["VAI_DATA_DIR"] = self._tmp.name
+            cfg_m = load_config("morning")
+            cfg_e = load_config("evening")
+            self.assertTrue(cfg_m.database_url.endswith("vai.db"))
+            self.assertTrue(cfg_e.database_url.endswith("vai_evening.db"))
+            self.assertIsNone(cfg_e.db_schema)
+
+            os.environ["DATABASE_URL"] = "postgresql://u:p@localhost:5432/vai"
+            cfg_pg_m = load_config("morning")
+            cfg_pg_e = load_config("evening")
+            self.assertIsNone(cfg_pg_m.db_schema)
+            self.assertEqual(cfg_pg_e.db_schema, "evening")
+        finally:
+            os.environ.pop("VAI_DATA_DIR", None)
+            if old_db is not None:
+                os.environ["DATABASE_URL"] = old_db
+            else:
+                os.environ.pop("DATABASE_URL", None)
+
+        # Build isolated Morning & Evening containers
+        svc_m = ServiceContainer(AppConfig(
+            data_dir=Path(self._tmp.name),
+            database_url=f"sqlite:///{(Path(self._tmp.name) / 'm.db').as_posix()}",
+            auth_secret="DualModeSecretKey1234567890!", study_mode="morning",
+        ), tokens=ContextTokenStore())
+        svc_e = ServiceContainer(AppConfig(
+            data_dir=Path(self._tmp.name),
+            database_url=f"sqlite:///{(Path(self._tmp.name) / 'e.db').as_posix()}",
+            auth_secret="DualModeSecretKey1234567890!", study_mode="evening",
+        ), tokens=ContextTokenStore())
+        registry = StudyModeRegistry(morning=svc_m, evening=svc_e)
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(registry))
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            svc_m.auth.create_initial_administrator("Morning Admin", "madmin", "MorningPass123", "MorningPass123")
+            svc_m.auth.login("madmin", "MorningPass123")
+            svc_m.sections.create_department("Morning Software Dept")
+            svc_m.auth.logout()
+
+            # Evening is completely clean & uninitialized
+            self.assertFalse(svc_e.auth.has_administrator())
+            svc_e.auth.create_initial_administrator("Evening Admin", "eadmin", "EveningPass123", "EveningPass123")
+            svc_e.auth.login("eadmin", "EveningPass123")
+            e_sec = svc_e.sections.save_section(None, "E1", "Evening Software Dept", [])
+            e_stu = svc_e.students.save_student(None, {
+                "student_number": "2026999", "full_name": "Evening Student", "section_id": e_sec,
+            })
+            e_qr = svc_e.students.id_card(e_stu)["qr_payload"]
+            svc_e.auth.logout()
+
+            # Login to Morning via HTTP -> gets Morning cookie, rejected on Evening!
+            r_m = urlopen(Request(
+                f"{base}/api/auth/login",
+                data=json.dumps({"username": "madmin", "password": "MorningPass123", "study_mode": "morning"}).encode(),
+                headers={"Content-Type": "application/json", "X-VAI-CSRF": "1"}, method="POST",
+            ))
+            m_cookie = r_m.headers.get("Set-Cookie", "").split(";")[0]
+            with urlopen(Request(f"{base}/api/departments", headers={"Cookie": m_cookie, "X-VAI-Study": "morning"})) as r_md:
+                m_depts = json.loads(r_md.read().decode())
+                self.assertEqual([d["name"] for d in m_depts], ["Morning Software Dept"])
+
+            with self.assertRaises(HTTPError) as ctx_cross:
+                urlopen(Request(f"{base}/api/departments", headers={"Cookie": m_cookie, "X-VAI-Study": "evening"}))
+            self.assertEqual(ctx_cross.exception.code, 401)
+            ctx_cross.exception.close()
+
+            # Student QR from Evening auto-resolves to Evening even if study_mode='morning'
+            with urlopen(Request(
+                f"{base}/api/auth/login-qr",
+                data=json.dumps({"qr_payload": e_qr, "study_mode": "morning"}).encode(),
+                headers={"Content-Type": "application/json", "X-VAI-CSRF": "1"}, method="POST",
+            )) as r_qr:
+                qr_data = json.loads(r_qr.read().decode())
+                self.assertEqual(qr_data["study_mode"], "evening")
+                self.assertEqual(qr_data["user"]["username"], "2026999")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            registry.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

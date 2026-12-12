@@ -69,6 +69,8 @@ class AppConfig:
     biometric_provider: str = "mock"
     auth_secret: str | None = None
     debug: bool = False
+    study_mode: str = "morning"
+    db_schema: str | None = None
     backups_dir: Path = field(init=False)
     logs_dir: Path = field(init=False)
 
@@ -127,17 +129,46 @@ def resolve_raw_db_url() -> str | None:
     return None
 
 
-def load_config() -> AppConfig:
+def resolve_raw_evening_db_url() -> str | None:
+    for key in ("VAI_EVENING_DATABASE_URL", "DATABASE_URL_EVENING", "POSTGRES_URL_EVENING"):
+        val = os.environ.get(key)
+        if val and val.strip():
+            return val.strip()
+    return None
+
+
+def normalise_study_mode(mode: str | None) -> str:
+    return "evening" if (mode or "").strip().lower() == "evening" else "morning"
+
+
+def load_config(study_mode: str = "morning") -> AppConfig:
     _load_dotenv(_project_root() / ".env")
+    mode = normalise_study_mode(study_mode)
     data_dir = Path(os.environ.get("VAI_DATA_DIR") or _default_data_dir())
     raw_url = resolve_raw_db_url()
-    url = _normalise_db_url(raw_url) if raw_url else f"sqlite:///{(data_dir / 'vai.db').as_posix()}"
+    primary_url = _normalise_db_url(raw_url) if raw_url else f"sqlite:///{(data_dir / 'vai.db').as_posix()}"
+
+    db_schema: str | None = None
+    if mode == "evening":
+        ev_raw = resolve_raw_evening_db_url()
+        if ev_raw:
+            url = _normalise_db_url(ev_raw)
+        elif raw_url:
+            url = primary_url
+            db_schema = "evening"
+        else:
+            url = f"sqlite:///{(data_dir / 'vai_evening.db').as_posix()}"
+    else:
+        url = primary_url
+
     config = AppConfig(
         data_dir=data_dir,
         database_url=url,
         biometric_provider=os.environ.get("VAI_BIOMETRIC_PROVIDER", "mock").lower(),
-        auth_secret=_resolve_auth_secret(data_dir, url),
+        auth_secret=_resolve_auth_secret(data_dir, primary_url),
         debug=os.environ.get("VAI_DEBUG", "0") == "1",
+        study_mode=mode,
+        db_schema=db_schema,
     )
     config.ensure_dirs()
     return config

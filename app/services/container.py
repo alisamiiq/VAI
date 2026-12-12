@@ -27,7 +27,7 @@ from app.services.user_service import UserService
 class ServiceContainer:
     def __init__(self, config: AppConfig | None = None, tokens: TokenStore | None = None) -> None:
         self.config = config or load_config()
-        self.db = Database(self.config.database_url, echo=self.config.debug)
+        self.db = Database(self.config.database_url, echo=self.config.debug, schema=self.config.db_schema)
         bootstrap(self.db)
 
         self.ctx = ServiceContext(config=self.config, db=self.db, tokens=tokens or MemoryTokenStore())

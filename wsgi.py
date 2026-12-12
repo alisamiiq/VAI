@@ -9,10 +9,10 @@ import os
 import threading
 from typing import Callable
 
-from app.core.config import resolve_raw_db_url
+from app.core.config import load_config, resolve_raw_db_url
 from app.services.base import ContextTokenStore
 from app.services.container import ServiceContainer
-from app.web.server import make_wsgi_app
+from app.web.server import StudyModeRegistry, make_wsgi_app
 
 _lock = threading.Lock()
 _wsgi_inner: Callable | None = None
@@ -49,8 +49,10 @@ def application(environ: dict, start_response):
         with _lock:
             if _wsgi_inner is None:
                 try:
-                    services = ServiceContainer(tokens=ContextTokenStore())
-                    _wsgi_inner = make_wsgi_app(services)
+                    registry = StudyModeRegistry(
+                        morning=ServiceContainer(config=load_config("morning"), tokens=ContextTokenStore())
+                    )
+                    _wsgi_inner = make_wsgi_app(registry)
                 except Exception as exc:
                     return _setup_guide_response(f"Database connection error: {exc}", start_response)
     return _wsgi_inner(environ, start_response)
