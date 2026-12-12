@@ -13,7 +13,21 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.permissions import Principal
-from app.models import College, Department, Lecture, Section, Student, Subject, User, section_subjects
+from app.models import College, Department, Lecture, Section, Student, Subject, University, User, section_subjects
+
+
+def tenant_institution_names(s: Session, p: Principal, settings) -> tuple[str, str]:
+    """Return authoritative (university_name, college_name) for the caller's tenant."""
+    if p.college_id is not None:
+        col = s.get(College, p.college_id)
+        if col is not None:
+            uni_name = col.university.name if col.university else ""
+            return uni_name, col.name
+    if p.university_id is not None:
+        uni = s.get(University, p.university_id)
+        if uni is not None:
+            return uni.name, ""
+    return str(settings.value("university_name") or ""), str(settings.value("college_name") or "")
 
 
 def department_filter(s: Session, p: Principal):

@@ -218,10 +218,11 @@ class StudentService(BaseService):
                 raise PermissionDeniedError(P.VIEW_STUDENTS)
             secret = self.ctx.config.auth_secret or "VAI-QR-KEY"
             payload = student_qr_payload(st.student_number, secret=secret)
+            uni_name, col_name = scope.tenant_institution_names(s, p, self.ctx.settings)
             return {
                 "student": student_dict(st),
-                "university_name": str(self.ctx.settings.value("university_name") or "University"),
-                "college_name": str(self.ctx.settings.value("college_name") or ""),
+                "university_name": uni_name or "University",
+                "college_name": col_name,
                 "qr_payload": payload,
                 "qr_svg": qr_svg(payload),
             }
@@ -245,11 +246,12 @@ class StudentService(BaseService):
             for st in students:
                 payload = student_qr_payload(st.student_number, secret=secret)
                 cards.append({"student": student_dict(st), "qr_payload": payload, "qr_svg": qr_svg(payload)})
+            uni_name, col_name = scope.tenant_institution_names(s, p, self.ctx.settings)
             return {
                 "section": sec.name,
                 "department": sec.department.name if sec.department else "",
-                "university_name": str(self.ctx.settings.value("university_name") or "University"),
-                "college_name": str(self.ctx.settings.value("college_name") or ""),
+                "university_name": uni_name or "University",
+                "college_name": col_name,
                 "cards": cards,
             }
 

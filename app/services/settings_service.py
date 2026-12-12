@@ -64,6 +64,12 @@ class SettingsService(BaseService):
     def get_all(self) -> dict[str, Any]:
         p = self.principal()  # any authenticated user may read
         out = {k: self.value(k) for k in _SCHEMA}
+        if p.college_id is not None or p.university_id is not None:
+            from app.services import scope
+            with self.db.session() as s:
+                uni_name, col_name = scope.tenant_institution_names(s, p, self)
+            out["university_name"] = uni_name
+            out["college_name"] = col_name
         if not p.has(P.MANAGE_SETTINGS):
             out["telegram_bot_token"] = ""
             out["telegram_webhook_secret"] = ""

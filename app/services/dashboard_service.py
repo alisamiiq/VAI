@@ -112,6 +112,8 @@ class DashboardService(BaseService):
                     })
             at_risk.sort(key=lambda x: -x["absence_pct"])
 
+        with self.db.session() as s:
+            uni_name, col_name = scope.tenant_institution_names(s, p, self.ctx.settings)
         return {
             "mode": "staff",
             "kpis": {
@@ -124,8 +126,8 @@ class DashboardService(BaseService):
             "by_subject": sorted(by_subject, key=lambda x: -x["value"])[:8],
             "today_lectures": todays, "recent": recent, "at_risk": at_risk[:12],
             "can_record": p.has(P.RECORD_ATTENDANCE),
-            "university_name": str(self.ctx.settings.value("university_name") or ""),
-            "college_name": str(self.ctx.settings.value("college_name") or ""),
+            "university_name": uni_name,
+            "college_name": col_name,
         }
 
     @staticmethod
@@ -150,9 +152,9 @@ class DashboardService(BaseService):
         d_from = date_from or (d_to - timedelta(days=365))
 
         with self.db.session() as s:
-            users = list(s.scalars(select(User).order_by(User.id.asc())).unique())
+            users = list(s.scalars(select(User).where(scope.user_tenant_filter(s, p)).order_by(User.id.asc())).unique())
             user_by_id = {u.id: u for u in users}
-            all_depts = list(s.scalars(select(Department).order_by(Department.name)).unique())
+            all_depts = list(s.scalars(select(Department).where(scope.department_filter(s, p)).order_by(Department.name)).unique())
             dept_filter_list = [d for d in all_depts if department_id is None or d.id == department_id]
             dept_ids = {d.id for d in dept_filter_list}
 
@@ -162,7 +164,11 @@ class DashboardService(BaseService):
                 if sec.department_id in dept_ids:
                     sec_by_dept.setdefault(sec.department_id, []).append(sec)
 
-            students = list(s.scalars(select(Student).order_by(Student.full_name)).unique())
+            st_pred = scope.student_filter(s, p)
+            st_q = select(Student).order_by(Student.full_name)
+            if st_pred is not None:
+                st_q = st_q.where(st_pred)
+            students = list(s.scalars(st_q).unique())
             students_by_sec: dict[int, list[Student]] = {}
             for st in students:
                 if st.section_id is not None:
@@ -354,7 +360,11 @@ class DashboardService(BaseService):
                     "attendance_recorded": int(rec_counts.get(u.id, 0)),
                 })
 
-            logs = list(s.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(25)))
+            user_ids_set = set(user_by_id.keys())
+            logs_q = select(AuditLog).order_by(AuditLog.created_at.desc()).limit(25)
+            if p.college_id is not None or p.university_id is not None:
+                logs_q = select(AuditLog).where(AuditLog.user_id.in_(user_ids_set or {-1})).order_by(AuditLog.created_at.desc()).limit(25)
+            logs = list(s.scalars(logs_q))
             activity_out = [{
                 "created_at": lg.created_at,
                 "actor": lg.actor or "system",

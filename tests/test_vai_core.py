@@ -901,6 +901,7 @@ class TestVAICore(unittest.TestCase):
         self._setup_admin()
         p_dev = self.svc.auth.login("admin", "AdminPass123")
         self.assertTrue(p_dev.is_platform_developer)
+        self.svc.settings.update({"university_name": "Root Global Uni", "college_name": "Root Global Col"})
 
         # 1. Developer creates University A (activation code) & University B (direct admin)
         uni_a = self.svc.platform.create_university("University of Baghdad")
@@ -929,8 +930,11 @@ class TestVAICore(unittest.TestCase):
         self.assertEqual(len(self.svc.platform.list_colleges()), 2)
         self.svc.auth.logout()
 
-        # 3. College 1 activates and creates CS dept + CS101 + student
+        # 3. College 1 activates and creates CS dept + CS101 + student; sees ONLY its own University & College names
         self.svc.platform.activate_invite(col_1["invite_code"], "Eng Admin", "eng_admin", "EngPass123", "EngPass123")
+        ov_col1 = self.svc.dashboard.overview()
+        self.assertEqual(ov_col1["university_name"], "University of Baghdad")
+        self.assertEqual(ov_col1["college_name"], "College of Engineering")
         sec1 = self.svc.sections.save_section(None, "A", "Computer Science", [])
         self.svc.subjects.save_subject(None, "CS101", "Intro CS", "Dr. One", None, [sec1])
         self.svc.students.save_student(None, {"student_number": "2026701", "full_name": "Eng Student", "section_id": sec1})
