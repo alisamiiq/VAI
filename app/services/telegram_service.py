@@ -315,9 +315,11 @@ class TelegramService(BaseService):
                 lec = s.get(Lecture, lecture_id)
                 if lec is None:
                     return {"sent": 0, "error": "lecture_not_found"}
+                lec_col_id = lec.subject.college_id if lec.subject else None
+                col_pred = User.college_id == lec_col_id if lec_col_id is not None else User.college_id.is_(None)
                 primary_admin_id = s.scalar(
                     select(User.id).join(Role)
-                    .where(Role.name == ADMIN_ROLE, User.is_active.is_(True))
+                    .where(Role.name == ADMIN_ROLE, User.is_active.is_(True), col_pred)
                     .order_by(User.id.asc()).limit(1)
                 )
                 target_user_ids: list[int] = []
@@ -344,8 +346,9 @@ class TelegramService(BaseService):
             with self.ctx.auth.run_as_user(exec_uid):
                 rep = self._app.reports.lecture_report(lecture_id)
                 lec_info = self._app.lectures.get(lecture_id)
-                uni = str(self.ctx.settings.value("university_name") or "VAI")
-                col = str(self.ctx.settings.value("college_name") or "")
+                cfg = self.ctx.settings.get_all()
+                uni = str(cfg.get("university_name") or "VAI")
+                col = str(cfg.get("college_name") or "")
                 banner = f"{uni} — {col}" if col else uni
 
             with tempfile.TemporaryDirectory() as td:

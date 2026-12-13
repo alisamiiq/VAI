@@ -356,12 +356,16 @@ class AttendanceService(BaseService):
             return {"ok": True, "record_id": rec.id, "student_id": st.id, "status": status}
 
     def scan_candidates(self) -> list[dict]:
-        """Students offered by the mock scanner (any student, to test error states)."""
-        self.authorize(P.RECORD_ATTENDANCE)
+        """Students offered by the mock scanner (scoped to caller's tenant)."""
+        p = self.authorize(P.RECORD_ATTENDANCE)
         with self.db.session() as s:
+            q = select(Student).order_by(Student.full_name)
+            pred = scope.student_filter(s, p)
+            if pred is not None:
+                q = q.where(pred)
             return [{"id": st.id, "label": f"{st.full_name} · {st.student_number}",
                      "fingerprint_id": st.fingerprint_id, "section": st.section.name if st.section else "—"}
-                    for st in s.scalars(select(Student).order_by(Student.full_name)).unique()]
+                    for st in s.scalars(q).unique()]
 
     # ---- modification ------------------------------------------------------
     def update_status(self, record_id: int, status: str) -> None:
@@ -372,6 +376,8 @@ class AttendanceService(BaseService):
             rec = s.get(Attendance, record_id)
             if rec is None:
                 raise NotFoundError("Record not found.")
+            if not scope.can_access_lecture(s, p, rec.lecture):
+                raise PermissionDeniedError(P.MANAGE_ATTENDANCE)
             old = rec.status
             rec.status = status
             rec.method = AttendanceMethod.MANUAL if old == AttendanceStatus.ABSENT else rec.method
@@ -384,6 +390,8 @@ class AttendanceService(BaseService):
             rec = s.get(Attendance, record_id)
             if rec is None:
                 raise NotFoundError("Record not found.")
+            if not scope.can_access_lecture(s, p, rec.lecture):
+                raise PermissionDeniedError(P.MANAGE_ATTENDANCE)
             details = {"student": rec.student.student_number, "lecture": rec.lecture_id, "status": rec.status}
             s.delete(rec)
             self.audit(s, "attendance.deleted", principal=p, entity_type="attendance", entity_id=record_id,

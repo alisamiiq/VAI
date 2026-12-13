@@ -107,7 +107,7 @@ class UserService(BaseService):
             security.validate_password_strength(new_password)
         with self.db.session() as s:
             self._guard_primary(s, user_id, p.user_id, allow_self_edit=True)
-            user = self._user(s, user_id)
+            user = self._user(s, user_id, p)
             role = self._role(s, role_id)
             if s.scalar(select(User.id).where(User.username == uname, User.id != user_id)) is not None:
                 raise ConflictError(f"The username \"{uname}\" is already taken.", field="username")
@@ -115,7 +115,7 @@ class UserService(BaseService):
             if user.role_id != role.id:
                 if user.id == p.user_id:
                     raise ValidationError("You cannot change your own role.", field="role_id")
-                self._ensure_admin_remains(s, excluding=user.id)
+                self._ensure_admin_remains(s, excluding=user.id, p=p)
                 changes["role"] = [user.role.name, role.name]
             if user.username != uname:
                 changes["username"] = [user.username, uname]
@@ -134,7 +134,7 @@ class UserService(BaseService):
             s.refresh(user)
             self.audit(s, "user.edited", principal=p, entity_type="user", entity_id=user.id, details=changes)
         self.ctx.auth.invalidate_cache()
-        return self._get(user_id)
+        return self._get(user_id, p)
 
     def set_password(self, user_id: int, password: str, confirm: str) -> None:
         p = self.authorize(P.MANAGE_USERS)
@@ -143,7 +143,7 @@ class UserService(BaseService):
         security.validate_password_strength(password)
         with self.db.session() as s:
             self._guard_primary(s, user_id, p.user_id, allow_self_edit=True)
-            user = self._user(s, user_id)
+            user = self._user(s, user_id, p)
             user.password_hash = security.hash_password(password)
             user.password_changed_at = datetime.now()
             user.failed_attempts = 0
@@ -156,11 +156,11 @@ class UserService(BaseService):
         p = self.authorize(P.MANAGE_USERS)
         with self.db.session() as s:
             self._guard_primary(s, user_id, p.user_id, allow_self_edit=False)
-            user = self._user(s, user_id)
+            user = self._user(s, user_id, p)
             if not active:
                 if user.id == p.user_id:
                     raise ValidationError("You cannot disable your own account.")
-                self._ensure_admin_remains(s, excluding=user.id)
+                self._ensure_admin_remains(s, excluding=user.id, p=p)
                 self._revoke_sessions(s, user.id)
             else:
                 user.failed_attempts = 0
@@ -169,16 +169,16 @@ class UserService(BaseService):
             self.audit(s, "user.enabled" if active else "user.disabled", principal=p, entity_type="user",
                        entity_id=user.id, details={"username": user.username})
         self.ctx.auth.invalidate_cache()
-        return self._get(user_id)
+        return self._get(user_id, p)
 
     def delete_user(self, user_id: int) -> None:
         p = self.authorize(P.MANAGE_USERS)
         with self.db.session() as s:
             self._guard_primary(s, user_id, p.user_id, allow_self_edit=False)
-            user = self._user(s, user_id)
+            user = self._user(s, user_id, p)
             if user.id == p.user_id:
                 raise ValidationError("You cannot delete your own account.")
-            self._ensure_admin_remains(s, excluding=user.id)
+            self._ensure_admin_remains(s, excluding=user.id, p=p)
             uname = user.username
             s.delete(user)
             self.audit(s, "user.deleted", principal=p, entity_type="user", entity_id=user_id,
@@ -186,13 +186,16 @@ class UserService(BaseService):
         self.ctx.auth.invalidate_cache()
 
     # ---- helpers ---------------------------------------------------------
-    def _get(self, user_id: int) -> dict:
+    def _get(self, user_id: int, p=None) -> dict:
         with self.db.session() as s:
-            return _user_dict(self._user(s, user_id), self._primary_admin_id(s))
+            return _user_dict(self._user(s, user_id, p), self._primary_admin_id(s))
 
     @staticmethod
-    def _user(s, user_id: int) -> User:
-        user = s.get(User, user_id)
+    def _user(s, user_id: int, p=None) -> User:
+        q = select(User).where(User.id == user_id)
+        if p is not None:
+            q = q.where(scope.user_tenant_filter(s, p))
+        user = s.scalar(q)
         if user is None:
             raise NotFoundError("Account not found.")
         return user
@@ -210,9 +213,11 @@ class UserService(BaseService):
                   .values(revoked_at=datetime.now()))
 
     @staticmethod
-    def _ensure_admin_remains(s, *, excluding: int) -> None:
-        """At least one other active account must keep ``manage_users``."""
+    def _ensure_admin_remains(s, *, excluding: int, p=None) -> None:
+        """At least one other active account in the tenant must keep ``manage_users``."""
         q = (select(func.count(func.distinct(User.id))).join(Role).join(role_permissions).join(Permission)
              .where(Permission.code == P.MANAGE_USERS, User.is_active.is_(True), User.id != excluding))
+        if p is not None:
+            q = q.where(scope.user_tenant_filter(s, p))
         if not s.scalar(q):
             raise ValidationError("At least one active account must be able to manage users.")

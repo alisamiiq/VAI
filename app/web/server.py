@@ -611,8 +611,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     if method == "GET" and len(parts) == 4 and parts[3] == "excel":
                         services.auth.current_principal().require_any(P.EXPORT_EXCEL, P.RECORD_ATTENDANCE, P.VIEW_REPORTS)
                         rep = services.reports.lecture_report(lid)
-                        uni = str(services.settings.value("university_name") or "VAI")
-                        col = str(services.settings.value("college_name") or "")
+                        cfg = services.settings.get_all()
+                        uni = str(cfg.get("university_name") or "VAI")
+                        col = str(cfg.get("college_name") or "")
                         banner = f"{uni} — {col}" if col else uni
                         with tempfile.TemporaryDirectory() as td:
                             out = export_report_to_excel(rep, Path(td) / f"VAI_lecture_{lid}.xlsx", university_name=banner)
@@ -625,8 +626,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     if method == "GET" and len(parts) == 4 and parts[3] == "print":
                         services.auth.current_principal().require_any(P.EXPORT_EXCEL, P.RECORD_ATTENDANCE, P.VIEW_REPORTS)
                         rep = services.reports.lecture_report(lid)
-                        uni = str(services.settings.value("university_name") or "VAI")
-                        col = str(services.settings.value("college_name") or "")
+                        cfg = services.settings.get_all()
+                        uni = str(cfg.get("university_name") or "VAI")
+                        col = str(cfg.get("college_name") or "")
                         banner = f"{uni} — {col}" if col else uni
                         self._send_bytes(export_report_to_html(rep, university_name=banner).encode("utf-8"),
                                          "text/html; charset=utf-8")
@@ -725,8 +727,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         section_id=_parse_int(qs.get("section_id")),
                         subject_id=_parse_int(qs.get("subject_id")),
                     )
-                    uni = str(services.settings.value("university_name") or "VAI")
-                    col = str(services.settings.value("college_name") or "")
+                    cfg = services.settings.get_all()
+                    uni = str(cfg.get("university_name") or "VAI")
+                    col = str(cfg.get("college_name") or "")
                     banner = f"{uni} — {col}" if col else uni
                     with tempfile.TemporaryDirectory() as td:
                         out = export_report_to_excel(rep, Path(td) / f"VAI_{key}.xlsx", university_name=banner)
@@ -738,8 +741,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     return
                 if method == "GET" and len(parts) == 3 and parts[2] == "excel-all":
                     services.auth.current_principal().require(P.EXPORT_EXCEL)
-                    uni = str(services.settings.value("university_name") or "VAI")
-                    col = str(services.settings.value("college_name") or "")
+                    cfg = services.settings.get_all()
+                    uni = str(cfg.get("university_name") or "VAI")
+                    col = str(cfg.get("college_name") or "")
                     banner = f"{uni} — {col}" if col else uni
                     students = services.students.list_students()
                     sections = services.sections.list_sections()

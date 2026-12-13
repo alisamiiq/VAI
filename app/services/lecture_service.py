@@ -93,9 +93,9 @@ class LectureService(BaseService):
         with self.db.session() as s:
             subject = s.get(Subject, subject_id)
             section = s.get(Section, section_id)
-            if subject is None:
+            if subject is None or subject.college_id != p.college_id:
                 raise ValidationError("Select a subject.", field="subject_id")
-            if section is None:
+            if section is None or (section.department and section.department.college_id != p.college_id):
                 raise ValidationError("Select a section.", field="section_id")
             if section not in subject.sections:
                 subject.sections.append(section)
@@ -164,9 +164,9 @@ class LectureService(BaseService):
         with self.db.session() as s:
             subject = s.get(Subject, subject_id)
             section = s.get(Section, section_id)
-            if subject is None:
+            if subject is None or subject.college_id != p.college_id:
                 raise ValidationError("Select a subject.", field="subject_id")
-            if section is None:
+            if section is None or (section.department and section.department.college_id != p.college_id):
                 raise ValidationError("Select a section.", field="section_id")
             if section not in subject.sections:
                 subject.sections.append(section)

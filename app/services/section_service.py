@@ -114,8 +114,8 @@ class SectionService(BaseService):
                 sec = s.get(Section, section_id)
                 if sec is None:
                     raise NotFoundError("Section not found.")
-                if p.is_instructor_scoped and sec.id not in (scope.section_ids(s, p) or set()):
-                    raise PermissionDeniedError("You can only edit your own sections.")
+                if sec.id not in (scope.section_ids(s, p) or set()):
+                    raise PermissionDeniedError("You can only edit sections in your own college.")
             else:
                 sec = Section()
                 s.add(sec)
@@ -142,9 +142,14 @@ class SectionService(BaseService):
             sec = s.get(Section, section_id)
             if sec is None:
                 raise NotFoundError("Section not found.")
-            if p.is_instructor_scoped and sec.id not in (scope.section_ids(s, p) or set()):
-                raise PermissionDeniedError("You can only manage your own sections.")
-            q = update(Student).where(Student.id.in_(student_ids or [-1]))
+            if sec.id not in (scope.section_ids(s, p) or set()):
+                raise PermissionDeniedError("You can only manage sections in your own college.")
+            if target.id not in (scope.section_ids(s, p) or set()):
+                raise PermissionDeniedError("Target section belongs to another college.")
+            q = update(Student)
+            pred = scope.student_filter(s, p)
+            if pred is not None:
+                q = q.where(pred).where(Student.id.in_(student_ids or [-1]))
             pred = scope.student_filter(s, p)
             if pred is not None:
                 q = q.where(pred)
@@ -164,7 +169,12 @@ class SectionService(BaseService):
             target = s.get(Section, to_section_id)
             if target is None:
                 raise NotFoundError("Target section not found.")
+            if target.id not in (scope.section_ids(s, p) or set()):
+                raise PermissionDeniedError("Target section belongs to another college.")
             q = update(Student)
+            pred = scope.student_filter(s, p)
+            if pred is not None:
+                q = q.where(pred)
             if student_ids:
                 q = q.where(Student.id.in_(student_ids))
             elif from_section_id:
@@ -185,8 +195,8 @@ class SectionService(BaseService):
             sec = s.get(Section, section_id)
             if sec is None:
                 raise NotFoundError("Section not found.")
-            if p.is_instructor_scoped and sec.id not in (scope.section_ids(s, p) or set()):
-                raise PermissionDeniedError("You can only delete your own sections.")
+            if sec.id not in (scope.section_ids(s, p) or set()):
+                raise PermissionDeniedError("You can only delete sections in your own college.")
             if s.scalar(select(func.count(Lecture.id)).where(Lecture.section_id == section_id)):
                 raise ConflictError("This section has lectures. Delete its lectures first.")
             name = section_label(sec)

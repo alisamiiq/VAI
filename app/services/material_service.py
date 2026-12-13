@@ -128,7 +128,10 @@ class MaterialService(BaseService):
             if mat is None:
                 raise NotFoundError("File not found.")
             stu_dept_id = self._student_department_id(s, p)
-            if stu_dept_id is not None and mat.department_id != stu_dept_id:
+            if stu_dept_id is not None:
+                if mat.department_id != stu_dept_id:
+                    raise PermissionDeniedError("material_department_mismatch")
+            elif s.scalar(select(Department.id).where(Department.id == mat.department_id, scope.department_filter(s, p))) is None:
                 raise PermissionDeniedError("material_department_mismatch")
             mat.downloads_count += 1
             return mat.filename, mat.mime_type, bytes(mat.content)
@@ -139,6 +142,8 @@ class MaterialService(BaseService):
             mat = s.get(DepartmentMaterial, material_id)
             if mat is None:
                 raise NotFoundError("File not found.")
+            if s.scalar(select(Department.id).where(Department.id == mat.department_id, scope.department_filter(s, p))) is None:
+                raise PermissionDeniedError("material_department_mismatch")
             if mat.uploaded_by != p.user_id and not p.has_any(P.MANAGE_SECTIONS, P.MANAGE_LECTURES):
                 raise PermissionDeniedError(P.MANAGE_SECTIONS)
             title = mat.title
