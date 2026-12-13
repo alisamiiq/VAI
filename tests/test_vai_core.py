@@ -1101,8 +1101,9 @@ class TestVAICore(unittest.TestCase):
             # 5. Cascade delete College & University cleanly with all data intact
             req_json(c_uni, "DELETE", f"/api/platform/colleges/{col['id']}")
             req_json(c_dev, "DELETE", f"/api/platform/universities/{uni['id']}")
-            self.assertEqual(req_json(c_dev, "GET", "/api/platform/overview")["totals"]["universities"], 0)
-            self.assertEqual(req_json(c_dev, "GET", "/api/platform/overview")["totals"]["students"], 0)
+            dev_tot = req_json(c_dev, "GET", "/api/platform/overview")["totals"]
+            for k_stat in ("universities", "colleges", "departments", "sections", "subjects", "students", "users", "lectures", "attendance", "materials"):
+                self.assertEqual(dev_tot[k_stat], 0, f"Expected {k_stat}==0 after university deletion, got {dev_tot[k_stat]}")
             self.assertEqual(col_ev["name"], "Engineering Evening")
         finally:
             httpd.shutdown()

@@ -36,18 +36,26 @@ class PlatformService(BaseService):
         self._require_developer()
         with self.db.session() as s:
             from app.models import Attendance
+            col_depts = select(Department.id).where(Department.college_id.is_not(None))
+            col_secs = select(Section.id).where(Section.department_id.in_(col_depts))
+            col_subjs = select(Subject.id).where(Subject.college_id.is_not(None))
+            col_lecs = select(Lecture.id).where(
+                or_(Lecture.subject_id.in_(col_subjs), Lecture.section_id.in_(col_secs))
+            )
             totals = {
                 "universities": int(s.scalar(select(func.count(University.id))) or 0),
                 "active_universities": int(s.scalar(select(func.count(University.id)).where(University.is_active.is_(True))) or 0),
                 "colleges": int(s.scalar(select(func.count(College.id))) or 0),
-                "departments": int(s.scalar(select(func.count(Department.id))) or 0),
-                "sections": int(s.scalar(select(func.count(Section.id))) or 0),
-                "subjects": int(s.scalar(select(func.count(Subject.id))) or 0),
-                "students": int(s.scalar(select(func.count(Student.id))) or 0),
-                "users": int(s.scalar(select(func.count(User.id))) or 0),
-                "lectures": int(s.scalar(select(func.count(Lecture.id))) or 0),
-                "attendance": int(s.scalar(select(func.count(Attendance.id))) or 0),
-                "materials": int(s.scalar(select(func.count(DepartmentMaterial.id))) or 0),
+                "departments": int(s.scalar(select(func.count(Department.id)).where(Department.college_id.is_not(None))) or 0),
+                "sections": int(s.scalar(select(func.count(Section.id)).where(Section.department_id.in_(col_depts))) or 0),
+                "subjects": int(s.scalar(select(func.count(Subject.id)).where(Subject.college_id.is_not(None))) or 0),
+                "students": int(s.scalar(select(func.count(Student.id)).where(
+                    or_(Student.department_id.in_(col_depts), Student.section_id.in_(col_secs))
+                )) or 0),
+                "users": int(s.scalar(select(func.count(User.id)).where(User.university_id.is_not(None))) or 0),
+                "lectures": int(s.scalar(select(func.count(Lecture.id)).where(Lecture.id.in_(col_lecs))) or 0),
+                "attendance": int(s.scalar(select(func.count(Attendance.id)).where(Attendance.lecture_id.in_(col_lecs))) or 0),
+                "materials": int(s.scalar(select(func.count(DepartmentMaterial.id)).where(DepartmentMaterial.department_id.in_(col_depts))) or 0),
             }
             unis = self.list_universities()
             cols = list(s.scalars(select(College).order_by(College.id.desc())))
@@ -191,6 +199,11 @@ class PlatformService(BaseService):
             s.execute(delete(section_subjects).where(section_subjects.c.subject_id.in_(subj_ids)))
         if dept_ids:
             s.execute(delete(DepartmentMaterial).where(DepartmentMaterial.department_id.in_(dept_ids)))
+        stu_unames = [
+            n.strip().lower()
+            for n in (s.scalars(select(Student.student_number).where(Student.id.in_(stu_ids))) if stu_ids else [])
+            if n
+        ]
         if stu_ids:
             s.execute(delete(Student).where(Student.id.in_(stu_ids)))
         if sec_ids:
@@ -200,7 +213,10 @@ class PlatformService(BaseService):
         if dept_ids:
             s.execute(delete(Department).where(Department.id.in_(dept_ids)))
 
-        user_ids = list(s.scalars(select(User.id).where(User.college_id.in_(college_ids))))
+        user_conds = [User.college_id.in_(college_ids)]
+        if stu_unames:
+            user_conds.append(func.lower(User.username).in_(stu_unames))
+        user_ids = list(s.scalars(select(User.id).where(or_(*user_conds))))
         if user_ids:
             s.execute(delete(UserSession).where(UserSession.user_id.in_(user_ids)))
             s.execute(delete(TelegramLink).where(TelegramLink.user_id.in_(user_ids)))
