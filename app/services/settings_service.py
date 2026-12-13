@@ -14,6 +14,13 @@ from app.database.bootstrap import DEFAULT_SETTINGS
 from app.models import Setting
 from app.services.base import BaseService
 
+TELEGRAM_SCOPED_KEYS: frozenset[str] = frozenset({
+    "telegram_bot_token",
+    "telegram_webhook_secret",
+    "telegram_admin_chat_id",
+    "telegram_auto_send_excel",
+})
+
 # key -> (type, min, max)
 _SCHEMA: dict[str, tuple[type, float | None, float | None]] = {
     "university_name": (str, None, None),
@@ -48,13 +55,40 @@ class SettingsService(BaseService):
         self._lock = threading.Lock()
 
     # ---- internal (trusted) access ------------------------------------
-    def value(self, key: str) -> Any:
+    @staticmethod
+    def scoped_key(key: str, *, college_id: int | None = None, university_id: int | None = None) -> str:
+        if key in TELEGRAM_SCOPED_KEYS:
+            if college_id is not None:
+                return f"col:{college_id}:{key}"
+            if university_id is not None:
+                return f"uni:{university_id}:{key}"
+        return key
+
+    def _ensure_cache(self) -> dict[str, Any]:
         with self._lock:
             if time.monotonic() - self._loaded_at > self._TTL:
                 with self.db.session() as s:
                     self._cache = {row.key: json.loads(row.value) for row in s.scalars(select(Setting))}
                 self._loaded_at = time.monotonic()
-            return self._cache.get(key, DEFAULT_SETTINGS.get(key))
+            return self._cache
+
+    def value_for_college(self, college_id: int | None, key: str) -> Any:
+        cache = self._ensure_cache()
+        if college_id is not None and key in TELEGRAM_SCOPED_KEYS:
+            return cache.get(f"col:{college_id}:{key}", DEFAULT_SETTINGS.get(key))
+        return cache.get(key, DEFAULT_SETTINGS.get(key))
+
+    def value(self, key: str) -> Any:
+        cache = self._ensure_cache()
+        if key in TELEGRAM_SCOPED_KEYS:
+            try:
+                p = self.ctx.auth.current_principal()
+            except Exception:
+                p = None
+            if p is not None and (p.college_id is not None or p.university_id is not None):
+                sk = self.scoped_key(key, college_id=p.college_id, university_id=p.university_id)
+                return cache.get(sk, DEFAULT_SETTINGS.get(key))
+        return cache.get(key, DEFAULT_SETTINGS.get(key))
 
     def invalidate(self) -> None:
         with self._lock:
@@ -80,9 +114,10 @@ class SettingsService(BaseService):
         normalised = {k: self._coerce(k, v) for k, v in changes.items()}
         with self.db.session() as s:
             for key, value in normalised.items():
-                row = s.get(Setting, key)
+                db_key = self.scoped_key(key, college_id=p.college_id, university_id=p.university_id)
+                row = s.get(Setting, db_key)
                 if row is None:
-                    s.add(Setting(key=key, value=json.dumps(value)))
+                    s.add(Setting(key=db_key, value=json.dumps(value)))
                 else:
                     row.value = json.dumps(value)
             self.audit(s, "settings.updated", principal=p, entity_type="settings",

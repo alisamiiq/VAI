@@ -305,8 +305,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 return
 
             try:
-                is_tg_wh = method == "POST" and path in (
-                    "/api/telegram/webhook", "/api/telegram/webhook/morning", "/api/telegram/webhook/evening"
+                is_tg_wh = method == "POST" and (
+                    path == "/api/telegram/webhook" or path.startswith("/api/telegram/webhook/")
                 )
                 if not is_tg_wh:
                     self._verify_csrf(method)
@@ -950,6 +950,16 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         if method == "POST" and len(parts) == 5 and parts[4] == "reset-code":
                             self._send_json(services.platform.regenerate_university_code(uid))
                             return
+                        if method == "PUT" and len(parts) == 4:
+                            b = self._read_json()
+                            self._send_json(services.platform.update_university(
+                                uid,
+                                name=b.get("name", ""),
+                                admin_name=b.get("admin_name", ""),
+                                admin_username=b.get("admin_username", ""),
+                                new_password=b.get("new_password", ""),
+                            ))
+                            return
                         if method == "DELETE" and len(parts) == 4:
                             services.platform.delete_university(uid)
                             self._send_json({"ok": True})
@@ -973,6 +983,16 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                             b = self._read_json()
                             self._send_json(services.platform.set_college_active(cid, bool(b.get("active", True))))
                             return
+                        if method == "PUT" and len(parts) == 4:
+                            b = self._read_json()
+                            self._send_json(services.platform.update_college(
+                                cid,
+                                name=b.get("name", ""),
+                                admin_name=b.get("admin_name", ""),
+                                admin_username=b.get("admin_username", ""),
+                                new_password=b.get("new_password", ""),
+                            ))
+                            return
                         if method == "DELETE" and len(parts) == 4:
                             services.platform.delete_college(cid)
                             self._send_json({"ok": True})
@@ -981,12 +1001,14 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             if res == "telegram":
                 sub = parts[2] if len(parts) > 2 else ""
                 if method == "POST" and sub == "webhook":
-                    expected = services.telegram.webhook_secret()
-                    if expected:
-                        got = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-                        if not secrets.compare_digest(got, expected):
-                            raise PermissionDeniedError("Invalid Telegram webhook secret.")
-                    self._send_json(services.telegram.handle_update(self._read_json()))
+                    col_id = _parse_int(parts[4]) if len(parts) >= 5 and parts[3] == "college" else None
+                    with services.telegram.run_for_college(col_id):
+                        expected = services.telegram.webhook_secret()
+                        if expected:
+                            got = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+                            if not secrets.compare_digest(got, expected):
+                                raise PermissionDeniedError("Invalid Telegram webhook secret.")
+                        self._send_json(services.telegram.handle_update(self._read_json()))
                     return
                 if method == "GET" and sub == "status":
                     self._send_json(services.telegram.status())

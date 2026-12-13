@@ -294,6 +294,65 @@ class TestVAICore(unittest.TestCase):
             httpd.server_close()
             web_svc.shutdown()
 
+    def test_edit_university_college_and_isolated_telegram_bots(self) -> None:
+        self.svc.auth.create_initial_administrator("Dev Admin", "admin", "AdminPass123", "AdminPass123")
+        self.svc.auth.login("admin", "AdminPass123")
+        uni = self.svc.platform.create_university(
+            "Old Uni", admin_name="Old Uni Admin", admin_username="old_uni", admin_password="OldUniPass123"
+        )
+        # Update university name & reset password
+        updated_uni = self.svc.platform.update_university(
+            uni["id"], name="New Uni", admin_name="New Uni Admin", admin_username="new_uni", new_password="NewUniPass123"
+        )
+        self.assertEqual(updated_uni["name"], "New Uni")
+        self.assertEqual(updated_uni["admin_username"], "new_uni")
+        self.svc.auth.logout()
+
+        with self.assertRaises(AuthenticationError):
+            self.svc.auth.login("old_uni", "OldUniPass123")
+        self.svc.auth.login("new_uni", "NewUniPass123")
+
+        col1 = self.svc.platform.create_college(
+            "College A", admin_name="Admin A", admin_username="col_a", admin_password="ColAPass123"
+        )
+        col2 = self.svc.platform.create_college(
+            "College B", admin_name="Admin B", admin_username="col_b", admin_password="ColBPass123"
+        )
+        updated_col = self.svc.platform.update_college(
+            col1["id"], name="College A Updated", admin_username="col_a2", new_password="ColA2Pass123"
+        )
+        self.assertEqual(updated_col["name"], "College A Updated")
+        self.svc.auth.logout()
+
+        # Per-college isolated Telegram Bot settings
+        self.svc.auth.login("col_a2", "ColA2Pass123")
+        self.svc.settings.update({
+            "telegram_bot_token": "111:TOKEN_A",
+            "telegram_webhook_secret": "secret_a",
+            "telegram_admin_chat_id": "1001",
+            "telegram_auto_send_excel": True,
+        })
+        self.assertEqual(self.svc.telegram.bot_token(), "111:TOKEN_A")
+        self.svc.auth.logout()
+
+        self.svc.auth.login("col_b", "ColBPass123")
+        self.assertEqual(self.svc.telegram.bot_token(), "")
+        self.svc.settings.update({
+            "telegram_bot_token": "222:TOKEN_B",
+            "telegram_webhook_secret": "secret_b",
+            "telegram_admin_chat_id": "2002",
+        })
+        self.assertEqual(self.svc.telegram.bot_token(), "222:TOKEN_B")
+        self.svc.auth.logout()
+
+        # Verify context-scoped webhook dispatch resolution
+        with self.svc.telegram.run_for_college(col1["id"]):
+            self.assertEqual(self.svc.telegram.bot_token(), "111:TOKEN_A")
+            self.assertEqual(self.svc.telegram.webhook_secret(), "secret_a")
+        with self.svc.telegram.run_for_college(col2["id"]):
+            self.assertEqual(self.svc.telegram.bot_token(), "222:TOKEN_B")
+            self.assertEqual(self.svc.telegram.webhook_secret(), "secret_b")
+
     def test_offline_first_two_way_sync(self) -> None:
         self._setup_admin()
         self.svc.auth.login("admin", "AdminPass123")
@@ -528,6 +587,65 @@ class TestVAICore(unittest.TestCase):
                 self.assertTrue(len(b"".join(chunks)) > 50)
         finally:
             web_svc.shutdown()
+
+    def test_edit_university_college_and_isolated_telegram_bots(self) -> None:
+        self.svc.auth.create_initial_administrator("Dev Admin", "admin", "AdminPass123", "AdminPass123")
+        self.svc.auth.login("admin", "AdminPass123")
+        uni = self.svc.platform.create_university(
+            "Old Uni", admin_name="Old Uni Admin", admin_username="old_uni", admin_password="OldUniPass123"
+        )
+        # Update university name & reset password
+        updated_uni = self.svc.platform.update_university(
+            uni["id"], name="New Uni", admin_name="New Uni Admin", admin_username="new_uni", new_password="NewUniPass123"
+        )
+        self.assertEqual(updated_uni["name"], "New Uni")
+        self.assertEqual(updated_uni["admin_username"], "new_uni")
+        self.svc.auth.logout()
+
+        with self.assertRaises(AuthenticationError):
+            self.svc.auth.login("old_uni", "OldUniPass123")
+        self.svc.auth.login("new_uni", "NewUniPass123")
+
+        col1 = self.svc.platform.create_college(
+            "College A", admin_name="Admin A", admin_username="col_a", admin_password="ColAPass123"
+        )
+        col2 = self.svc.platform.create_college(
+            "College B", admin_name="Admin B", admin_username="col_b", admin_password="ColBPass123"
+        )
+        updated_col = self.svc.platform.update_college(
+            col1["id"], name="College A Updated", admin_username="col_a2", new_password="ColA2Pass123"
+        )
+        self.assertEqual(updated_col["name"], "College A Updated")
+        self.svc.auth.logout()
+
+        # Per-college isolated Telegram Bot settings
+        self.svc.auth.login("col_a2", "ColA2Pass123")
+        self.svc.settings.update({
+            "telegram_bot_token": "111:TOKEN_A",
+            "telegram_webhook_secret": "secret_a",
+            "telegram_admin_chat_id": "1001",
+            "telegram_auto_send_excel": True,
+        })
+        self.assertEqual(self.svc.telegram.bot_token(), "111:TOKEN_A")
+        self.svc.auth.logout()
+
+        self.svc.auth.login("col_b", "ColBPass123")
+        self.assertEqual(self.svc.telegram.bot_token(), "")
+        self.svc.settings.update({
+            "telegram_bot_token": "222:TOKEN_B",
+            "telegram_webhook_secret": "secret_b",
+            "telegram_admin_chat_id": "2002",
+        })
+        self.assertEqual(self.svc.telegram.bot_token(), "222:TOKEN_B")
+        self.svc.auth.logout()
+
+        # Verify context-scoped webhook dispatch resolution
+        with self.svc.telegram.run_for_college(col1["id"]):
+            self.assertEqual(self.svc.telegram.bot_token(), "111:TOKEN_A")
+            self.assertEqual(self.svc.telegram.webhook_secret(), "secret_a")
+        with self.svc.telegram.run_for_college(col2["id"]):
+            self.assertEqual(self.svc.telegram.bot_token(), "222:TOKEN_B")
+            self.assertEqual(self.svc.telegram.webhook_secret(), "secret_b")
 
     def test_auto_student_account_and_qr_login(self) -> None:
         self._setup_admin()
@@ -1109,6 +1227,65 @@ class TestVAICore(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
             web_svc.shutdown()
+
+    def test_edit_university_college_and_isolated_telegram_bots(self) -> None:
+        self.svc.auth.create_initial_administrator("Dev Admin", "admin", "AdminPass123", "AdminPass123")
+        self.svc.auth.login("admin", "AdminPass123")
+        uni = self.svc.platform.create_university(
+            "Old Uni", admin_name="Old Uni Admin", admin_username="old_uni", admin_password="OldUniPass123"
+        )
+        # Update university name & reset password
+        updated_uni = self.svc.platform.update_university(
+            uni["id"], name="New Uni", admin_name="New Uni Admin", admin_username="new_uni", new_password="NewUniPass123"
+        )
+        self.assertEqual(updated_uni["name"], "New Uni")
+        self.assertEqual(updated_uni["admin_username"], "new_uni")
+        self.svc.auth.logout()
+
+        with self.assertRaises(AuthenticationError):
+            self.svc.auth.login("old_uni", "OldUniPass123")
+        self.svc.auth.login("new_uni", "NewUniPass123")
+
+        col1 = self.svc.platform.create_college(
+            "College A", admin_name="Admin A", admin_username="col_a", admin_password="ColAPass123"
+        )
+        col2 = self.svc.platform.create_college(
+            "College B", admin_name="Admin B", admin_username="col_b", admin_password="ColBPass123"
+        )
+        updated_col = self.svc.platform.update_college(
+            col1["id"], name="College A Updated", admin_username="col_a2", new_password="ColA2Pass123"
+        )
+        self.assertEqual(updated_col["name"], "College A Updated")
+        self.svc.auth.logout()
+
+        # Per-college isolated Telegram Bot settings
+        self.svc.auth.login("col_a2", "ColA2Pass123")
+        self.svc.settings.update({
+            "telegram_bot_token": "111:TOKEN_A",
+            "telegram_webhook_secret": "secret_a",
+            "telegram_admin_chat_id": "1001",
+            "telegram_auto_send_excel": True,
+        })
+        self.assertEqual(self.svc.telegram.bot_token(), "111:TOKEN_A")
+        self.svc.auth.logout()
+
+        self.svc.auth.login("col_b", "ColBPass123")
+        self.assertEqual(self.svc.telegram.bot_token(), "")
+        self.svc.settings.update({
+            "telegram_bot_token": "222:TOKEN_B",
+            "telegram_webhook_secret": "secret_b",
+            "telegram_admin_chat_id": "2002",
+        })
+        self.assertEqual(self.svc.telegram.bot_token(), "222:TOKEN_B")
+        self.svc.auth.logout()
+
+        # Verify context-scoped webhook dispatch resolution
+        with self.svc.telegram.run_for_college(col1["id"]):
+            self.assertEqual(self.svc.telegram.bot_token(), "111:TOKEN_A")
+            self.assertEqual(self.svc.telegram.webhook_secret(), "secret_a")
+        with self.svc.telegram.run_for_college(col2["id"]):
+            self.assertEqual(self.svc.telegram.bot_token(), "222:TOKEN_B")
+            self.assertEqual(self.svc.telegram.webhook_secret(), "secret_b")
 
 
 if __name__ == "__main__":

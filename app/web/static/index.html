@@ -3018,6 +3018,7 @@ async function loadUniversities() {
   const el = document.getElementById('page-universities');
   const ar = state.lang === 'ar';
   const rows = await api('/platform/universities');
+  window._uniRows = rows;
   el.innerHTML = `
       <div class="page-header">
         <div>
@@ -3036,7 +3037,8 @@ async function loadUniversities() {
           <div class="muted" style="font-size:12px">${u.admin_username ? `${ar ? 'اسم المستخدم:' : 'Username:'} <code class="mono" style="color:var(--cyan)">${esc(u.admin_username)}</code>` : `${ar ? 'كود التفعيل:' : 'Invite:'} <code class="mono">${esc(u.invite_code)}</code>`}</div>
           <div class="entity-card-foot">
             <span class="muted" style="font-size:11px">${esc(String(u.created_at || '').slice(0, 10))}</span>
-            <div style="display:flex;gap:6px">
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn btn-ghost btn-sm" onclick="openEditUniversityModal(${u.id})">${ar ? 'تعديل / كلمة المرور' : 'Edit'}</button>
               <button class="btn btn-ghost btn-sm" onclick="toggleUniversity(${u.id},${!u.is_active})">${u.is_active ? (ar ? 'إيقاف' : 'Suspend') : (ar ? 'تفعيل' : 'Activate')}</button>
               <button class="btn btn-danger btn-sm" onclick="delUniversity(${u.id})">${ar ? 'حذف' : 'Delete'}</button>
             </div>
@@ -3081,10 +3083,43 @@ async function delUniversity(id) {
   catch (e) { toast(e.message, 'error'); }
 }
 
+function openEditUniversityModal(id) {
+  const ar = state.lang === 'ar';
+  const u = (window._uniRows || []).find(x => x.id === id);
+  if (!u) return;
+  openModal(ar ? 'تعديل الجامعة وإعادة تعيين كلمة المرور' : 'Edit University & Reset Password', `<form id="uni-edit-form">
+    <div class="field"><label class="field-lbl">${ar ? 'اسم الجامعة *' : 'University Name *'}</label><input name="name" required value="${esc(u.name)}"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'اسم مسؤول الجامعة' : 'Admin Full Name'}</label><input name="admin_name" value="${esc(u.admin_name || '')}"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'اسم المستخدم (Username)' : 'Username'}</label><input name="admin_username" value="${esc(u.admin_username || '')}"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'كلمة مرور جديدة (اتركها فارغة للإبقاء على الحالية)' : 'New Password (leave blank to keep current)'}</label><input name="new_password" type="password" placeholder="${ar ? '8 أحرف على الأقل (أحرف وأرقام)' : 'Min 8 chars, mixed'}"/></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+      <button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button>
+      <button class="btn btn-primary" type="submit">${ar ? 'حفظ التعديلات' : 'Save Changes'}</button>
+    </div>
+  </form>`);
+  document.getElementById('uni-edit-form').onsubmit = async e => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    try {
+      await api(`/platform/universities/${id}`, { method: 'PUT', body: fd });
+      if (fd.new_password) {
+        const msg = `${ar ? 'رابط الموقع:' : 'URL:'} ${window.location.origin}\n${ar ? 'الجامعة:' : 'University:'} ${fd.name}\n${ar ? 'اسم المستخدم:' : 'Username:'} ${fd.admin_username}\n${ar ? 'كلمة المرور الجديدة:' : 'New Password:'} ${fd.new_password}`;
+        navigator.clipboard?.writeText(msg).catch(() => {});
+      }
+      closeModal();
+      toast(fd.new_password
+        ? (ar ? 'تم تحديث الجامعة وتعيين كلمة المرور الجديدة ونسخها!' : 'University updated & new credentials copied!')
+        : (ar ? 'تم تحديث بيانات الجامعة بنجاح.' : 'University updated.'), 'success');
+      loadUniversities();
+    } catch (err) { modalError(err.message); }
+  };
+}
+
 async function loadColleges() {
   const el = document.getElementById('page-colleges');
   const ar = state.lang === 'ar';
   const rows = await api('/platform/colleges');
+  window._colRows = rows;
   el.innerHTML = `
     <div class="page-header">
       <div>
@@ -3103,7 +3138,8 @@ async function loadColleges() {
         <div class="muted" style="font-size:12px">${c.admin_username ? `${ar ? 'اسم المستخدم:' : 'Username:'} <code class="mono" style="color:var(--cyan)">${esc(c.admin_username)}</code>` : `${ar ? 'كود التفعيل:' : 'Invite:'} <code class="mono">${esc(c.invite_code)}</code>`}</div>
         <div class="entity-card-foot">
           <span class="muted" style="font-size:11px">${esc(String(c.created_at || '').slice(0, 10))}</span>
-          <div style="display:flex;gap:6px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn btn-ghost btn-sm" onclick="openEditCollegeModal(${c.id})">${ar ? 'تعديل / كلمة المرور' : 'Edit'}</button>
             <button class="btn btn-ghost btn-sm" onclick="toggleCollege(${c.id},${!c.is_active})">${c.is_active ? (ar ? 'إيقاف' : 'Suspend') : (ar ? 'تفعيل' : 'Activate')}</button>
             <button class="btn btn-danger btn-sm" onclick="delCollege(${c.id})">${ar ? 'حذف' : 'Delete'}</button>
           </div>
@@ -3135,6 +3171,38 @@ function openCreateCollegeModal() {
       toast(ar ? 'تم إنشاء حساب الكلية ونسخ بيانات الدخول!' : 'College account created & credentials copied!', 'success');
       if (state.page === 'colleges') loadColleges();
       else loadDashboard();
+    } catch (err) { modalError(err.message); }
+  };
+}
+
+function openEditCollegeModal(id) {
+  const ar = state.lang === 'ar';
+  const c = (window._colRows || []).find(x => x.id === id);
+  if (!c) return;
+  openModal(ar ? 'تعديل الكلية وإعادة تعيين كلمة المرور' : 'Edit College & Reset Password', `<form id="col-edit-form">
+    <div class="field"><label class="field-lbl">${ar ? 'اسم الكلية *' : 'College Name *'}</label><input name="name" required value="${esc(c.name)}"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'اسم مشرف الكلية' : 'Admin Full Name'}</label><input name="admin_name" value="${esc(c.admin_name || '')}"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'اسم المستخدم (Username)' : 'Username'}</label><input name="admin_username" value="${esc(c.admin_username || '')}"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'كلمة مرور جديدة (اتركها فارغة للإبقاء على الحالية)' : 'New Password (leave blank to keep current)'}</label><input name="new_password" type="password" placeholder="${ar ? '8 أحرف على الأقل (أحرف وأرقام)' : 'Min 8 chars, mixed'}"/></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+      <button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button>
+      <button class="btn btn-primary" type="submit">${ar ? 'حفظ التعديلات' : 'Save Changes'}</button>
+    </div>
+  </form>`);
+  document.getElementById('col-edit-form').onsubmit = async e => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    try {
+      await api(`/platform/colleges/${id}`, { method: 'PUT', body: fd });
+      if (fd.new_password) {
+        const msg = `${ar ? 'رابط الموقع:' : 'URL:'} ${window.location.origin}\n${ar ? 'الكلية:' : 'College:'} ${fd.name}\n${ar ? 'اسم المستخدم:' : 'Username:'} ${fd.admin_username}\n${ar ? 'كلمة المرور الجديدة:' : 'New Password:'} ${fd.new_password}`;
+        navigator.clipboard?.writeText(msg).catch(() => {});
+      }
+      closeModal();
+      toast(fd.new_password
+        ? (ar ? 'تم تحديث الكلية وتعيين كلمة المرور الجديدة ونسخها!' : 'College updated & new credentials copied!')
+        : (ar ? 'تم تحديث بيانات الكلية بنجاح.' : 'College updated.'), 'success');
+      loadColleges();
     } catch (err) { modalError(err.message); }
   };
 }

@@ -152,6 +152,45 @@ class PlatformService(BaseService):
                        details={"is_active": uni.is_active})
             return {"id": uni.id, "is_active": uni.is_active}
 
+    def update_university(self, university_id: int, *, name: str = "", admin_name: str = "",
+                          admin_username: str = "", new_password: str = "") -> dict:
+        p = self._require_developer()
+        uni_name = clean(name)
+        aname = clean(admin_name)
+        auser = clean(admin_username)
+        apass = clean(new_password)
+        if apass:
+            security.validate_password_strength(apass)
+        with self.db.session() as s:
+            uni = s.get(University, university_id)
+            if uni is None:
+                raise NotFoundError("University not found.")
+            if uni_name:
+                uni.name = v.required(uni_name, "University name", "name", 160)
+            admin_user = s.scalar(
+                select(User).where(User.university_id == university_id, User.college_id.is_(None))
+                .order_by(User.id.asc()).limit(1)
+            )
+            if admin_user is not None:
+                if aname:
+                    admin_user.name = validate_name(aname)
+                if auser:
+                    uname = normalise_username(auser)
+                    if s.scalar(select(User.id).where(User.username == uname, User.id != admin_user.id)) is not None:
+                        raise ConflictError(f"اسم المستخدم ({uname}) مستخدم مسبقاً.", field="admin_username")
+                    admin_user.username = uname
+                if apass:
+                    admin_user.password_hash = security.hash_password(apass)
+                    admin_user.password_changed_at = datetime.now()
+                    admin_user.failed_attempts = 0
+                    admin_user.locked_until = None
+                    s.execute(delete(UserSession).where(UserSession.user_id == admin_user.id))
+            self.audit(s, "platform.university_updated", principal=p, entity_type="university", entity_id=uni.id,
+                       details={"name": uni.name, "password_reset": bool(apass)})
+            res = {"id": uni.id, "name": uni.name, "admin_username": admin_user.username if admin_user else ""}
+        self.ctx.auth.invalidate_cache()
+        return res
+
     def regenerate_university_code(self, university_id: int) -> dict:
         p = self._require_developer()
         with self.db.session() as s:
@@ -340,6 +379,45 @@ class PlatformService(BaseService):
             self.audit(s, "platform.college_status", principal=p, entity_type="college", entity_id=col.id,
                        details={"is_active": col.is_active})
             return {"id": col.id, "is_active": col.is_active}
+
+    def update_college(self, college_id: int, *, name: str = "", admin_name: str = "",
+                       admin_username: str = "", new_password: str = "") -> dict:
+        p = self.principal()
+        uid = self._resolve_university_id(p)
+        col_name = clean(name)
+        aname = clean(admin_name)
+        auser = clean(admin_username)
+        apass = clean(new_password)
+        if apass:
+            security.validate_password_strength(apass)
+        with self.db.session() as s:
+            col = s.scalar(select(College).where(College.id == college_id, College.university_id == uid))
+            if col is None:
+                raise NotFoundError("College not found.")
+            if col_name:
+                col.name = v.required(col_name, "College name", "name", 160)
+            admin_user = s.scalar(
+                select(User).where(User.college_id == college_id).order_by(User.id.asc()).limit(1)
+            )
+            if admin_user is not None:
+                if aname:
+                    admin_user.name = validate_name(aname)
+                if auser:
+                    uname = normalise_username(auser)
+                    if s.scalar(select(User.id).where(User.username == uname, User.id != admin_user.id)) is not None:
+                        raise ConflictError(f"اسم المستخدم ({uname}) مستخدم مسبقاً.", field="admin_username")
+                    admin_user.username = uname
+                if apass:
+                    admin_user.password_hash = security.hash_password(apass)
+                    admin_user.password_changed_at = datetime.now()
+                    admin_user.failed_attempts = 0
+                    admin_user.locked_until = None
+                    s.execute(delete(UserSession).where(UserSession.user_id == admin_user.id))
+            self.audit(s, "platform.college_updated", principal=p, entity_type="college", entity_id=col.id,
+                       details={"name": col.name, "password_reset": bool(apass)})
+            res = {"id": col.id, "name": col.name, "admin_username": admin_user.username if admin_user else ""}
+        self.ctx.auth.invalidate_cache()
+        return res
 
     def delete_college(self, college_id: int) -> None:
         p = self.principal()
