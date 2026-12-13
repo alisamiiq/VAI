@@ -971,6 +971,144 @@ class TestVAICore(unittest.TestCase):
         self.assertEqual(len(self.svc.platform.list_universities()), 1)
         self.assertEqual(self.svc.platform.developer_overview()["totals"]["students"], 0)
 
+    def test_full_http_api_smoke_all_functions(self) -> None:
+        import base64
+        import json
+        import threading
+        from http.cookiejar import CookieJar
+        from http.server import ThreadingHTTPServer
+        from urllib.request import HTTPCookieProcessor, Request, build_opener
+        from app.services.base import ContextTokenStore
+        from app.web.server import make_handler
+
+        web_svc = ServiceContainer(AppConfig(
+            data_dir=Path(self._tmp.name),
+            database_url=f"sqlite:///{(Path(self._tmp.name) / 'e2e.db').as_posix()}",
+            auth_secret="E2ESmokeSecretKey1234567890!",
+        ), tokens=ContextTokenStore())
+        web_svc.auth.create_initial_administrator("Dev Admin", "admin", "AdminPass123", "AdminPass123")
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(web_svc))
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+
+        def new_client():
+            return build_opener(HTTPCookieProcessor(CookieJar()))
+
+        def req_json(opener, method: str, path: str, body: dict | None = None):
+            data = json.dumps(body).encode("utf-8") if body is not None else None
+            hdrs = {"X-VAI-CSRF": "1"} if method != "GET" else {}
+            if data is not None:
+                hdrs["Content-Type"] = "application/json"
+            with opener.open(Request(f"http://127.0.0.1:{port}{path}", data=data, headers=hdrs, method=method)) as r:
+                raw = r.read()
+                return json.loads(raw.decode("utf-8")) if raw else {}
+
+        def req_bytes(opener, path: str) -> bytes:
+            with opener.open(Request(f"http://127.0.0.1:{port}{path}", method="GET")) as r:
+                return r.read()
+
+        try:
+            # 1. Developer creates University -> suspends -> activates
+            c_dev = new_client()
+            st = req_json(c_dev, "GET", "/api/auth/status")
+            self.assertTrue(st["has_administrator"])
+            me = req_json(c_dev, "POST", "/api/auth/login", {"username": "admin", "password": "AdminPass123"})
+            self.assertTrue(me["user"]["is_platform_developer"])
+            uni = req_json(c_dev, "POST", "/api/platform/universities", {
+                "name": "Baghdad Tech Uni", "admin_name": "Uni Admin",
+                "admin_username": "uni_mgr", "admin_password": "UniPass1234",
+            })
+            req_json(c_dev, "POST", f"/api/platform/universities/{uni['id']}/toggle", {"active": False})
+            req_json(c_dev, "POST", f"/api/platform/universities/{uni['id']}/toggle", {"active": True})
+            self.assertEqual(req_json(c_dev, "GET", "/api/platform/overview")["totals"]["universities"], 1)
+
+            # 2. University Admin creates College (Morning & Evening)
+            c_uni = new_client()
+            u_me = req_json(c_uni, "POST", "/api/auth/login", {"username": "uni_mgr", "password": "UniPass1234"})
+            self.assertTrue(u_me["user"]["is_university_admin"])
+            col = req_json(c_uni, "POST", "/api/platform/colleges", {
+                "name": "Engineering Morning", "admin_name": "Col Admin",
+                "admin_username": "col_mgr", "admin_password": "ColPass1234",
+            })
+            col_ev = req_json(c_uni, "POST", "/api/platform/colleges", {
+                "name": "Engineering Evening", "admin_name": "Ev Admin",
+                "admin_username": "col_ev", "admin_password": "ColPass1234",
+            })
+            self.assertEqual(len(req_json(c_uni, "GET", "/api/platform/colleges")), 2)
+
+            # 3. College Admin exercises EVERY endpoint (Depts, Sections, Subjects, Users, Students, Materials, Lectures, Attendance, Reports, Excel, Backup)
+            c_col = new_client()
+            req_json(c_col, "POST", "/api/auth/login", {"username": "col_mgr", "password": "ColPass1234"})
+            dash = req_json(c_col, "GET", "/api/dashboard")
+            self.assertEqual(dash["university_name"], "Baghdad Tech Uni")
+            self.assertEqual(dash["college_name"], "Engineering Morning")
+            req_json(c_col, "GET", "/api/master-overview")
+
+            dept = req_json(c_col, "POST", "/api/departments", {"name": "Software AI"})
+            sec = req_json(c_col, "POST", "/api/sections", {
+                "name": "5", "department": "Software AI", "stage": "المرحلة الثانية", "subject_ids": [],
+            })
+            roles = {r["name"]: r["id"] for r in req_json(c_col, "GET", "/api/roles")["roles"]}
+            doc = req_json(c_col, "POST", "/api/users", {
+                "name": "Dr. Zaid", "username": "drzaid", "password": "DoctorPass123", "role_id": roles["Doctor"],
+            })
+            self.assertTrue(any(u["username"] == "drzaid" for u in req_json(c_col, "GET", "/api/instructors")))
+            subj = req_json(c_col, "POST", "/api/subjects", {
+                "code": "AI202", "name": "Neural Nets", "instructor_name": "Dr. Zaid",
+                "instructor_user_id": doc["id"], "section_ids": [sec["id"]],
+            })
+            stu = req_json(c_col, "POST", "/api/students", {
+                "student_number": "2026901", "full_name": "Ali Sami", "section_id": sec["id"],
+            })
+            card = req_json(c_col, "GET", f"/api/students/{stu['id']}/id-card")
+            req_json(c_col, "GET", f"/api/sections/{sec['id']}/id-cards")
+
+            pdf_bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF"
+            mat = req_json(c_col, "POST", "/api/materials", {
+                "department_id": dept["id"], "title": "Lecture 1", "description": "Intro PDF",
+                "filename": "lec1.pdf", "mime_type": "application/pdf",
+                "file_b64": base64.b64encode(pdf_bytes).decode("ascii"),
+            })
+            self.assertEqual(req_bytes(c_col, f"/api/materials/{mat['id']}/download"), pdf_bytes)
+
+            lec = req_json(c_col, "POST", "/api/lectures/quick-start", {
+                "subject_id": subj["id"], "section_id": sec["id"], "instructor_user_id": doc["id"],
+                "attendance_timing": "start",
+            })
+            req_json(c_col, "GET", f"/api/attendance/roster/{lec['id']}")
+            req_json(c_col, "POST", "/api/attendance/mark", {"lecture_id": lec["id"], "student_id": stu["id"], "status": "present"})
+            req_json(c_col, "POST", f"/api/lectures/{lec['id']}/close", {})
+            self.assertGreater(len(req_bytes(c_col, f"/api/lectures/{lec['id']}/excel")), 500)
+            self.assertIn(b"Neural Nets", req_bytes(c_col, f"/api/lectures/{lec['id']}/print"))
+            self.assertEqual(len(req_json(c_col, "GET", "/api/attendance")), 1)
+            req_json(c_col, "GET", "/api/reports?type=daily")
+            self.assertGreater(len(req_bytes(c_col, "/api/reports/excel?type=daily")), 500)
+            self.assertGreater(len(req_bytes(c_col, "/api/reports/excel-all")), 500)
+            req_json(c_col, "GET", "/api/settings")
+            self.assertIn(b"students", req_bytes(c_col, "/api/backup/json"))
+
+            # 4. Doctor & Student QR logins over HTTP
+            c_doc = new_client()
+            req_json(c_doc, "POST", "/api/auth/login", {"username": "drzaid", "password": "DoctorPass123"})
+            self.assertEqual(len(req_json(c_doc, "GET", "/api/lectures")), 1)
+
+            c_stu = new_client()
+            req_json(c_stu, "POST", "/api/auth/login-qr", {"qr_payload": card["qr_payload"]})
+            req_json(c_stu, "GET", "/api/students/me/profile")
+            self.assertEqual(len(req_json(c_stu, "GET", "/api/materials")), 1)
+
+            # 5. Cascade delete College & University cleanly with all data intact
+            req_json(c_uni, "DELETE", f"/api/platform/colleges/{col['id']}")
+            req_json(c_dev, "DELETE", f"/api/platform/universities/{uni['id']}")
+            self.assertEqual(req_json(c_dev, "GET", "/api/platform/overview")["totals"]["universities"], 0)
+            self.assertEqual(req_json(c_dev, "GET", "/api/platform/overview")["totals"]["students"], 0)
+            self.assertEqual(col_ev["name"], "Engineering Evening")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            web_svc.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()
