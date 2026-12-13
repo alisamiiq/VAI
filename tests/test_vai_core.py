@@ -965,6 +965,12 @@ class TestVAICore(unittest.TestCase):
         with self.assertRaises(AuthenticationError):
             self.svc.auth.login("eng_admin", "EngPass123")
 
+        # 7. Deleting University A cascades cleanly across colleges, sections, subjects, students, lectures
+        self.svc.auth.login("admin", "AdminPass123")
+        self.svc.platform.delete_university(uni_a["id"])
+        self.assertEqual(len(self.svc.platform.list_universities()), 1)
+        self.assertEqual(self.svc.platform.developer_overview()["totals"]["students"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

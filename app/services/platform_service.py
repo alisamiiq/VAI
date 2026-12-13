@@ -4,12 +4,15 @@ from __future__ import annotations
 import secrets
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, or_, select
 
 from app.core import security
 from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.permissions import ADMIN_ROLE
-from app.models import College, Department, DepartmentMaterial, Lecture, Role, Section, Student, Subject, University, User
+from app.models import (
+    Attendance, College, Department, DepartmentMaterial, Lecture, Role, Section, Student, Subject,
+    TelegramLink, University, User, UserSession, section_subjects,
+)
 from app.services.auth_service import normalise_username, validate_name
 from app.services.base import BaseService, clean
 from app.utils import validators as v
@@ -151,6 +154,59 @@ class PlatformService(BaseService):
             self.audit(s, "platform.university_code_reset", principal=p, entity_type="university", entity_id=uni.id)
             return {"id": uni.id, "invite_code": uni.invite_code}
 
+    @staticmethod
+    def _cascade_delete_colleges(s, college_ids: list[int]) -> None:
+        if not college_ids:
+            return
+        dept_ids = list(s.scalars(select(Department.id).where(Department.college_id.in_(college_ids))))
+        subj_ids = list(s.scalars(select(Subject.id).where(Subject.college_id.in_(college_ids))))
+        sec_ids = list(s.scalars(select(Section.id).where(Section.department_id.in_(dept_ids)))) if dept_ids else []
+
+        lec_conds = []
+        if sec_ids:
+            lec_conds.append(Lecture.section_id.in_(sec_ids))
+        if subj_ids:
+            lec_conds.append(Lecture.subject_id.in_(subj_ids))
+        lec_ids = list(s.scalars(select(Lecture.id).where(or_(*lec_conds)))) if lec_conds else []
+
+        stu_conds = []
+        if dept_ids:
+            stu_conds.append(Student.department_id.in_(dept_ids))
+        if sec_ids:
+            stu_conds.append(Student.section_id.in_(sec_ids))
+        stu_ids = list(s.scalars(select(Student.id).where(or_(*stu_conds)))) if stu_conds else []
+
+        att_conds = []
+        if lec_ids:
+            att_conds.append(Attendance.lecture_id.in_(lec_ids))
+        if stu_ids:
+            att_conds.append(Attendance.student_id.in_(stu_ids))
+        if att_conds:
+            s.execute(delete(Attendance).where(or_(*att_conds)))
+        if lec_ids:
+            s.execute(delete(Lecture).where(Lecture.id.in_(lec_ids)))
+        if sec_ids:
+            s.execute(delete(section_subjects).where(section_subjects.c.section_id.in_(sec_ids)))
+        if subj_ids:
+            s.execute(delete(section_subjects).where(section_subjects.c.subject_id.in_(subj_ids)))
+        if dept_ids:
+            s.execute(delete(DepartmentMaterial).where(DepartmentMaterial.department_id.in_(dept_ids)))
+        if stu_ids:
+            s.execute(delete(Student).where(Student.id.in_(stu_ids)))
+        if sec_ids:
+            s.execute(delete(Section).where(Section.id.in_(sec_ids)))
+        if subj_ids:
+            s.execute(delete(Subject).where(Subject.id.in_(subj_ids)))
+        if dept_ids:
+            s.execute(delete(Department).where(Department.id.in_(dept_ids)))
+
+        user_ids = list(s.scalars(select(User.id).where(User.college_id.in_(college_ids))))
+        if user_ids:
+            s.execute(delete(UserSession).where(UserSession.user_id.in_(user_ids)))
+            s.execute(delete(TelegramLink).where(TelegramLink.user_id.in_(user_ids)))
+            s.execute(delete(User).where(User.id.in_(user_ids)))
+        s.execute(delete(College).where(College.id.in_(college_ids)))
+
     def delete_university(self, university_id: int) -> None:
         p = self._require_developer()
         with self.db.session() as s:
@@ -158,9 +214,17 @@ class PlatformService(BaseService):
             if uni is None:
                 raise NotFoundError("University not found.")
             name = uni.name
-            s.delete(uni)
+            col_ids = list(s.scalars(select(College.id).where(College.university_id == university_id)))
+            self._cascade_delete_colleges(s, col_ids)
+            uni_user_ids = list(s.scalars(select(User.id).where(User.university_id == university_id)))
+            if uni_user_ids:
+                s.execute(delete(UserSession).where(UserSession.user_id.in_(uni_user_ids)))
+                s.execute(delete(TelegramLink).where(TelegramLink.user_id.in_(uni_user_ids)))
+                s.execute(delete(User).where(User.id.in_(uni_user_ids)))
+            s.execute(delete(University).where(University.id == university_id))
             self.audit(s, "platform.university_deleted", principal=p, entity_type="university", entity_id=university_id,
                        details={"name": name})
+        self.ctx.auth.invalidate_cache()
 
     # ---- University Admin: Colleges ------------------------------------
     def _resolve_university_id(self, p, university_id: int | None = None) -> int:
@@ -269,9 +333,10 @@ class PlatformService(BaseService):
             if col is None:
                 raise NotFoundError("College not found.")
             name = col.name
-            s.delete(col)
+            self._cascade_delete_colleges(s, [college_id])
             self.audit(s, "platform.college_deleted", principal=p, entity_type="college", entity_id=college_id,
                        details={"name": name})
+        self.ctx.auth.invalidate_cache()
 
     # ---- Public Activation Link / Code ---------------------------------
     def inspect_invite(self, code: str) -> dict:
