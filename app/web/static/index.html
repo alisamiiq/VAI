@@ -120,35 +120,25 @@
   #auth-screen.active { display: flex; animation: pageIn 0.38s cubic-bezier(.22,1,.36,1); }
   /* Hero Banner & Bento Feed Rows */
   .hero-banner {
-    position: relative; overflow: hidden; padding: 24px 26px; border-radius: 22px;
-    background:
-      radial-gradient(620px circle at 0% 0%, rgba(56, 189, 248, 0.18), transparent 60%),
-      radial-gradient(520px circle at 100% 100%, rgba(129, 140, 248, 0.16), transparent 60%),
-      var(--glass);
-    border: 1px solid rgba(56, 189, 248, 0.28);
-    box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    position: relative; overflow: hidden; padding: 20px 24px; border-radius: 18px;
+    background: var(--glass);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
     display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
     text-align: start;
   }
-  .hero-banner::before {
-    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2.5px;
-    background: linear-gradient(90deg, var(--cyan), var(--violet), var(--emerald));
-    opacity: 0.85;
-  }
   .hero-pill {
-    display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 99px;
-    background: rgba(34, 197, 94, 0.14); border: 1px solid rgba(34, 197, 94, 0.32);
-    color: var(--emerald); font-size: 11.5px; font-weight: 700; margin-bottom: 8px;
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px;
+    background: rgba(34, 197, 94, 0.10); border: 1px solid rgba(34, 197, 94, 0.22);
+    color: var(--emerald); font-size: 11px; font-weight: 600; margin-bottom: 6px;
   }
-  .hero-pill .pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 8px var(--emerald); }
+  .hero-pill .pulse-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--emerald); }
   .kpi-card {
     padding: 18px 20px; position: relative; overflow: hidden; contain: layout style paint;
     opacity: 0; transform: translate3d(0, 10px, 0);
     animation: cardIn 0.32s var(--ease-out) forwards;
-    background: radial-gradient(240px circle at 100% 0%, color-mix(in srgb, var(--kpi-c, var(--cyan)) 10%, transparent), transparent 65%), var(--glass);
+    background: var(--glass);
     text-align: start;
-  }
-    animation: cardIn 0.32s var(--ease-out) forwards;
   }
   .kpi-card::before {
     content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
@@ -1409,23 +1399,20 @@ async function loadDashboard() {
     const ov = await api('/platform/overview');
     const t = ov.totals || {};
     const kpis = [
-      [ar ? 'إجمالي الجامعات' : 'Universities', t.universities || 0, 'var(--cyan)', 'shield'],
-      [ar ? 'إجمالي الكليات' : 'Colleges', t.colleges || 0, 'var(--violet)', 'sections'],
-      [ar ? 'إجمالي الطلبة المسجلين' : 'Total Students', t.students || 0, 'var(--emerald)', 'attendance'],
-      [ar ? 'الأقسام والشعب' : 'Depts & Sections', `${t.departments || 0} / ${t.sections || 0}`, 'var(--cyan)', 'sections'],
-      [ar ? 'المحاضرات والحضور' : 'Lectures / Records', `${t.lectures || 0} / ${t.attendance || 0}`, 'var(--amber)', 'lectures'],
-      [ar ? 'الحسابات والملفات (PDF)' : 'Users / PDFs', `${t.users || 0} / ${t.materials || 0}`, 'var(--emerald)', 'materials'],
+      [ar ? 'الجامعات' : 'Universities', t.universities || 0, 'var(--cyan)', 'shield'],
+      [ar ? 'الكليات' : 'Colleges', t.colleges || 0, 'var(--violet)', 'sections'],
+      [ar ? 'الطلبة' : 'Students', t.students || 0, 'var(--emerald)', 'attendance'],
+      [ar ? 'الحسابات' : 'Users', t.users || 0, 'var(--amber)', 'materials'],
     ];
     el.innerHTML = `
       <div class="hero-banner">
         <div>
-          <div class="hero-pill"><span class="pulse-dot"></span><span>${ar ? 'وضع المطور الرئيسي · تحكم شامل' : 'Platform Developer Console'}</span></div>
-          <div class="page-title">${ar ? 'لوحة تحكم المطور — VAI' : 'Developer Control Center'}</div>
-          <div class="page-sub">${ar ? 'إحصائيات المنصة بالكامل وإدارة الجامعات والكليات وروابط التفعيل' : 'Global platform metrics, universities, and activation links'}</div>
+          <div class="page-title">${ar ? 'لوحة المطور' : 'Developer Console'}</div>
+          <div class="page-sub">${ar ? 'نظرة عامة على الجامعات والكليات المسجلة' : 'Overview of registered universities and colleges'}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-primary" onclick="openCreateUniversityModal()">${ar ? '+ إضافة جامعة جديدة' : '+ Add University'}</button>
-          <button class="btn" onclick="navigate('universities')">${ar ? 'إدارة الجامعات' : 'Manage Universities'}</button>
+          <button class="btn btn-primary" onclick="openCreateUniversityModal()">${ar ? '+ إضافة جامعة' : '+ Add University'}</button>
+          <button class="btn" onclick="navigate('universities')">${ar ? 'إدارة الجامعات' : 'Universities'}</button>
         </div>
       </div>
       <div class="kpi-grid">${kpis.map((x, i) => `
@@ -1435,19 +1422,16 @@ async function loadDashboard() {
         </div>`).join('')}</div>
       <div class="split-2">
         <div class="glass" style="padding:18px 20px">
-          <div class="section-title" style="margin-bottom:12px">${ar ? 'الجامعات المسجلة' : 'Registered Universities'} (${(ov.universities || []).length})</div>
+          <div class="section-title" style="margin-bottom:12px">${ar ? 'الجامعات' : 'Universities'} (${(ov.universities || []).length})</div>
           ${(ov.universities || []).length ? ov.universities.map(u => `<div class="feed-row">
-            <div><b>${esc(u.name)}</b><div class="muted">${ar ? 'الكليات:' : 'Colleges:'} ${u.colleges} · ${ar ? 'الحسابات:' : 'Users:'} ${u.users} · <code class="mono">${esc(u.invite_code)}</code></div></div>
-            <div style="display:flex;gap:6px;align-items:center">
-              <span class="badge ${u.is_active ? 'b-present' : 'b-disabled'}">${u.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
-              <button class="btn btn-sm btn-primary" onclick="copyInviteLink('${esc(u.invite_code)}')">${ar ? 'نسخ الرابط' : 'Copy'}</button>
-            </div>
+            <div><b>${esc(u.name)}</b><div class="muted">${ar ? 'الكليات:' : 'Colleges:'} ${u.colleges} · ${ar ? 'الحسابات:' : 'Users:'} ${u.users}${u.admin_username ? ` · <span class="mono">@${esc(u.admin_username)}</span>` : ''}</div></div>
+            <span class="badge ${u.is_active ? 'b-present' : 'b-disabled'}">${u.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
           </div>`).join('') : `<div class="muted">${ar ? 'لا توجد جامعات بعد.' : 'No universities yet.'}</div>`}
         </div>
         <div class="glass" style="padding:18px 20px">
-          <div class="section-title" style="margin-bottom:12px">${ar ? 'الكليات المسجلة عبر المنصة' : 'Platform Colleges'} (${(ov.colleges || []).length})</div>
+          <div class="section-title" style="margin-bottom:12px">${ar ? 'الكليات' : 'Colleges'} (${(ov.colleges || []).length})</div>
           ${(ov.colleges || []).length ? ov.colleges.slice(0, 12).map(c => `<div class="feed-row">
-            <div><b>${esc(c.name)}</b><div class="muted">${esc(c.university_name)} · <code class="mono">${esc(c.invite_code)}</code></div></div>
+            <div><b>${esc(c.name)}</b><div class="muted">${esc(c.university_name)}${c.admin_username ? ` · <span class="mono">@${esc(c.admin_username)}</span>` : ''}</div></div>
             <span class="badge ${c.is_active ? 'b-present' : 'b-disabled'}">${c.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
           </div>`).join('') : `<div class="muted">${ar ? 'لا توجد كليات مضافة بعد.' : 'No colleges yet.'}</div>`}
         </div>
@@ -1462,13 +1446,12 @@ async function loadDashboard() {
     el.innerHTML = `
       <div class="hero-banner">
         <div>
-          <div class="hero-pill"><span class="pulse-dot"></span><span>${ar ? 'لوحة إدارة الجامعة' : 'University Admin Console'}</span></div>
           <div class="page-title">${ar ? 'مرحباً' : greet}، ${esc(state.user.name)}</div>
-          <div class="page-sub">${ar ? 'أضف كليات الجامعة (الصباحية والمسائية) وأرسل لكل كلية رابط التفعيل الخاص بها' : 'Manage university colleges and activation links'}</div>
+          <div class="page-sub">${ar ? 'إدارة كليات الجامعة وحساباتها' : 'Manage university colleges and accounts'}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-primary" onclick="openCreateCollegeModal()">${ar ? '+ إضافة كلية جديدة' : '+ Add College'}</button>
-          <button class="btn" onclick="navigate('colleges')">${ar ? 'إدارة الكليات' : 'Manage Colleges'}</button>
+          <button class="btn btn-primary" onclick="openCreateCollegeModal()">${ar ? '+ إضافة كلية' : '+ Add College'}</button>
+          <button class="btn" onclick="navigate('colleges')">${ar ? 'إدارة الكليات' : 'Colleges'}</button>
         </div>
       </div>
       <div class="kpi-grid">
@@ -1525,9 +1508,8 @@ async function loadDashboard() {
     } catch (_) {}
     el.innerHTML = `<div class="hero-banner">
       <div>
-        <div class="hero-pill"><span class="pulse-dot"></span><span>${ar ? 'بوابة الطالب — VAI' : 'Student Portal · VAI'}</span></div>
-        <div class="page-title">${ar ? 'مرحباً' : greet}, ${esc(state.user.name)}</div>
-        <div class="page-sub">${ar ? 'نظام إدارة الحضور والملفات الذكي — VAI' : 'Welcome to VAI — Verified Attendance Intelligence'}</div>
+        <div class="page-title">${ar ? 'مرحباً' : greet}، ${esc(state.user.name)}</div>
+        <div class="page-sub">${ar ? 'سجل الحضور والبطاقة الرقمية' : 'Attendance & Digital ID'}</div>
       </div>
     </div>${profHTML}`;
     return;
@@ -1547,9 +1529,8 @@ async function loadDashboard() {
   el.innerHTML = `
     <div class="hero-banner">
       <div>
-        <div class="hero-pill"><span class="pulse-dot"></span><span>${ar ? 'النظام السحابي متصل · V1.24' : 'Cloud Live · V1.24'}</span></div>
         <div class="page-title">${greetText}، ${esc(state.user.name)}</div>
-        <div class="page-sub">${instLine ? esc(instLine) + ' — ' : ''}${ar ? 'نظام إدارة الحضور والملفات الذكي' : 'Verified Attendance Intelligence'}</div>
+        ${instLine ? `<div class="page-sub">${esc(instLine)}</div>` : ''}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         ${d.can_record ? `<button class="btn btn-primary" onclick="quickStartLectureModal()">${ar ? '⚡ بدء محاضرة سريعة' : '⚡ Quick Start Lecture'}</button>` : ''}
