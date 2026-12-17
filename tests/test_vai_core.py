@@ -1287,6 +1287,72 @@ class TestVAICore(unittest.TestCase):
             self.assertEqual(self.svc.telegram.bot_token(), "222:TOKEN_B")
             self.assertEqual(self.svc.telegram.webhook_secret(), "secret_b")
 
+    def test_hierarchical_oversight_and_telegram_dev_uni_bot(self) -> None:
+        self.svc.auth.create_initial_administrator("Dev Admin", "admin", "AdminPass123", "AdminPass123")
+        self.svc.auth.login("admin", "AdminPass123")
+        uni_a = self.svc.platform.create_university(
+            "Uni A", admin_name="Uni A Mgr", admin_username="uni_a", admin_password="UniAPass123"
+        )
+        uni_b = self.svc.platform.create_university(
+            "Uni B", admin_name="Uni B Mgr", admin_username="uni_b", admin_password="UniBPass123"
+        )
+        self.svc.auth.logout()
+
+        # Uni A creates College A and populates dept/section/student
+        self.svc.auth.login("uni_a", "UniAPass123")
+        col_a = self.svc.platform.create_college(
+            "Col A", admin_name="Col A Mgr", admin_username="col_a", admin_password="ColAPass123"
+        )
+        self.svc.auth.logout()
+
+        self.svc.auth.login("col_a", "ColAPass123")
+        self.svc.sections.create_department("AI Dept")
+        sec_id = self.svc.sections.save_section(None, "1", "AI Dept", [])
+        self.svc.students.save_student(None, {"student_number": "2026555", "full_name": "Zaid", "section_id": sec_id})
+        self.svc.auth.logout()
+
+        # Developer can inspect university_details & college_details
+        self.svc.auth.login("admin", "AdminPass123")
+        u_det = self.svc.platform.university_details(uni_a["id"])
+        self.assertEqual(u_det["university"]["name"], "Uni A")
+        self.assertEqual(len(u_det["colleges"]), 1)
+        c_det = self.svc.platform.college_details(col_a["id"])
+        self.assertEqual(c_det["counts"]["departments"], 1)
+        self.assertEqual(c_det["counts"]["students"], 1)
+        self.assertEqual(c_det["users"][0]["username"], "col_a")
+        self.svc.auth.logout()
+
+        # Uni A can inspect Col A details, but Uni B is forbidden
+        self.svc.auth.login("uni_a", "UniAPass123")
+        self.assertEqual(self.svc.platform.college_details(col_a["id"])["college"]["name"], "Col A")
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.platform.university_details(uni_a["id"])
+        self.svc.auth.logout()
+
+        self.svc.auth.login("uni_b", "UniBPass123")
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.platform.college_details(col_a["id"])
+        self.svc.auth.logout()
+
+        # Telegram Bot hierarchical login & drill-down for Developer & University Admin
+        sent_msgs: list[tuple[str, dict]] = []
+        orig_api = self.svc.telegram._api
+        self.svc.telegram._api = lambda m, payload=None, **kw: (sent_msgs.append((m, payload or {})) or {"ok": True, "result": {}})
+        try:
+            self.svc.telegram.handle_update({"message": {"chat": {"id": 9001}, "text": "/login admin AdminPass123", "from": {"first_name": "Dev"}}})
+            self.assertIn("لوحة مطور المنصة", sent_msgs[-1][1]["text"])
+            self.svc.telegram.handle_update({"callback_query": {"id": "1", "data": f"plat:uni:{uni_a['id']}", "message": {"chat": {"id": 9001}, "message_id": 10}, "from": {"first_name": "Dev"}}})
+            self.assertIn("Uni A", sent_msgs[-1][1]["text"])
+            self.svc.telegram.handle_update({"callback_query": {"id": "2", "data": f"plat:col_students:{col_a['id']}", "message": {"chat": {"id": 9001}, "message_id": 10}, "from": {"first_name": "Dev"}}})
+            self.assertIn("Zaid", sent_msgs[-1][1]["text"])
+
+            self.svc.telegram.handle_update({"message": {"chat": {"id": 9002}, "text": "/login uni_a UniAPass123", "from": {"first_name": "Uni"}}})
+            self.assertIn("لوحة مدير الجامعة", sent_msgs[-1][1]["text"])
+            self.svc.telegram.handle_update({"callback_query": {"id": "3", "data": f"plat:col:{col_a['id']}", "message": {"chat": {"id": 9002}, "message_id": 11}, "from": {"first_name": "Uni"}}})
+            self.assertIn("Col A", sent_msgs[-1][1]["text"])
+        finally:
+            self.svc.telegram._api = orig_api
+
 
 if __name__ == "__main__":
     unittest.main()

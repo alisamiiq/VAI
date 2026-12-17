@@ -943,6 +943,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         ), status=201)
                         return
                     if len(parts) >= 4 and (uid := _parse_int(parts[3])) is not None:
+                        if method == "GET" and len(parts) == 5 and parts[4] == "details":
+                            self._send_json(services.platform.university_details(uid))
+                            return
                         if method == "POST" and len(parts) == 5 and parts[4] == "toggle":
                             b = self._read_json()
                             self._send_json(services.platform.set_university_active(uid, bool(b.get("active", True))))
@@ -979,6 +982,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         ), status=201)
                         return
                     if len(parts) >= 4 and (cid := _parse_int(parts[3])) is not None:
+                        if method == "GET" and len(parts) == 5 and parts[4] == "details":
+                            self._send_json(services.platform.college_details(cid))
+                            return
                         if method == "POST" and len(parts) == 5 and parts[4] == "toggle":
                             b = self._read_json()
                             self._send_json(services.platform.set_college_active(cid, bool(b.get("active", True))))

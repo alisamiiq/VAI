@@ -79,11 +79,11 @@ class PlatformService(BaseService):
             usr_counts = dict(s.execute(select(User.university_id, func.count(User.id))
                                         .where(User.university_id.is_not(None))
                                         .group_by(User.university_id)).all())
-            admins: dict[int, str] = {}
+            admins: dict[int, tuple[str, str]] = {}
             for u in s.scalars(select(User).where(User.university_id.is_not(None), User.college_id.is_(None))
                                .order_by(User.id.asc())):
                 if u.university_id and u.university_id not in admins:
-                    admins[u.university_id] = u.username
+                    admins[u.university_id] = (u.username, u.name)
             return [{
                 "id": uni.id,
                 "name": uni.name,
@@ -92,7 +92,8 @@ class PlatformService(BaseService):
                 "activated_at": uni.activated_at,
                 "colleges": int(col_counts.get(uni.id, 0)),
                 "users": int(usr_counts.get(uni.id, 0)),
-                "admin_username": admins.get(uni.id, ""),
+                "admin_username": admins.get(uni.id, ("", ""))[0],
+                "admin_name": admins.get(uni.id, ("", ""))[1],
                 "created_at": uni.created_at,
             } for uni in unis]
 
@@ -291,9 +292,15 @@ class PlatformService(BaseService):
 
     def list_colleges(self, university_id: int | None = None) -> list[dict]:
         p = self.principal()
-        uid = self._resolve_university_id(p, university_id)
+        if p.is_platform_developer:
+            uid = university_id
+        else:
+            uid = self._resolve_university_id(p, university_id)
         with self.db.session() as s:
-            cols = list(s.scalars(select(College).where(College.university_id == uid).order_by(College.id.desc())))
+            stmt = select(College).order_by(College.id.desc())
+            if uid is not None:
+                stmt = stmt.where(College.university_id == uid)
+            cols = list(s.scalars(stmt))
             dept_counts = dict(s.execute(select(Department.college_id, func.count(Department.id))
                                          .where(Department.college_id.is_not(None))
                                          .group_by(Department.college_id)).all())
@@ -303,22 +310,201 @@ class PlatformService(BaseService):
                 .where(Department.college_id.is_not(None))
                 .group_by(Department.college_id)
             ).all())
-            admins: dict[int, str] = {}
+            usr_counts = dict(s.execute(
+                select(User.college_id, func.count(User.id))
+                .where(User.college_id.is_not(None))
+                .group_by(User.college_id)
+            ).all())
+            admins: dict[int, tuple[str, str]] = {}
             for u in s.scalars(select(User).where(User.college_id.is_not(None)).order_by(User.id.asc())):
                 if u.college_id and u.college_id not in admins:
-                    admins[u.college_id] = u.username
+                    admins[u.college_id] = (u.username, u.name)
             return [{
                 "id": c.id,
                 "university_id": c.university_id,
+                "university_name": c.university.name if c.university else "",
                 "name": c.name,
                 "invite_code": c.invite_code,
                 "is_active": c.is_active,
                 "activated_at": c.activated_at,
                 "departments": int(dept_counts.get(c.id, 0)),
                 "students": int(st_counts.get(c.id, 0)),
-                "admin_username": admins.get(c.id, ""),
+                "users": int(usr_counts.get(c.id, 0)),
+                "admin_username": admins.get(c.id, ("", ""))[0],
+                "admin_name": admins.get(c.id, ("", ""))[1],
                 "created_at": c.created_at,
             } for c in cols]
+
+    def university_details(self, university_id: int) -> dict:
+        self._require_developer()
+        with self.db.session() as s:
+            uni = s.get(University, university_id)
+            if uni is None:
+                raise NotFoundError("University not found.")
+            admin_user = s.scalar(
+                select(User).where(User.university_id == university_id, User.college_id.is_(None))
+                .order_by(User.id.asc()).limit(1)
+            )
+            cols = self.list_colleges(university_id)
+            uni_users = int(s.scalar(
+                select(func.count(User.id)).where(User.university_id == university_id)
+            ) or 0)
+            return {
+                "university": {
+                    "id": uni.id,
+                    "name": uni.name,
+                    "is_active": uni.is_active,
+                    "admin_name": admin_user.name if admin_user else "",
+                    "admin_username": admin_user.username if admin_user else "",
+                    "users": uni_users,
+                    "colleges": len(cols),
+                    "created_at": uni.created_at,
+                },
+                "colleges": cols,
+            }
+
+    def college_details(self, college_id: int) -> dict:
+        p = self.principal()
+        with self.db.session() as s:
+            col = s.get(College, college_id)
+            if col is None:
+                raise NotFoundError("College not found.")
+            if not p.is_platform_developer:
+                if not (p.is_university_admin and p.university_id == col.university_id):
+                    raise PermissionDeniedError("college_details_forbidden")
+            admin_user = s.scalar(
+                select(User).join(Role)
+                .where(User.college_id == college_id, Role.name == ADMIN_ROLE)
+                .order_by(User.id.asc()).limit(1)
+            )
+            depts = list(s.scalars(
+                select(Department).where(Department.college_id == college_id).order_by(Department.name.asc())
+            ))
+            dept_ids = [d.id for d in depts]
+            secs = list(s.scalars(
+                select(Section).where(Section.department_id.in_(dept_ids)).order_by(Section.name.asc())
+            )) if dept_ids else []
+            sec_ids = [sc.id for sc in secs]
+
+            sec_stu_counts = dict(s.execute(
+                select(Student.section_id, func.count(Student.id))
+                .where(Student.section_id.in_(sec_ids))
+                .group_by(Student.section_id)
+            ).all()) if sec_ids else {}
+
+            secs_by_dept: dict[int, list[dict]] = {}
+            for sc in secs:
+                secs_by_dept.setdefault(sc.department_id, []).append({
+                    "id": sc.id,
+                    "name": sc.name,
+                    "stage": sc.stage or "",
+                    "students": int(sec_stu_counts.get(sc.id, 0)),
+                })
+
+            depts_out = [{
+                "id": d.id,
+                "name": d.name,
+                "section_count": len(secs_by_dept.get(d.id, [])),
+                "student_count": sum(x["students"] for x in secs_by_dept.get(d.id, [])),
+                "sections": secs_by_dept.get(d.id, []),
+            } for d in depts]
+
+            users_rows = list(s.scalars(
+                select(User).join(Role)
+                .where(User.college_id == college_id, Role.name != "Student")
+                .order_by(User.id.asc())
+            ))
+            users_out = [{
+                "id": u.id,
+                "name": u.name,
+                "username": u.username,
+                "role": u.role.name if u.role else "",
+                "is_active": u.is_active,
+                "created_at": u.created_at,
+            } for u in users_rows]
+
+            stu_rows = list(s.scalars(
+                select(Student)
+                .where(or_(Student.department_id.in_(dept_ids), Student.section_id.in_(sec_ids)))
+                .order_by(Student.id.desc())
+            )) if (dept_ids or sec_ids) else []
+            dept_map = {d.id: d.name for d in depts}
+            sec_map = {sc.id: sc for sc in secs}
+            students_out = [{
+                "id": st.id,
+                "student_number": st.student_number,
+                "full_name": st.full_name,
+                "department": dept_map.get(st.department_id, ""),
+                "section": sec_map[st.section_id].name if st.section_id in sec_map else "",
+                "stage": sec_map[st.section_id].stage if st.section_id in sec_map else "",
+                "status": st.status,
+            } for st in stu_rows]
+
+            subj_ids = list(s.scalars(select(Subject.id).where(Subject.college_id == college_id)))
+            lec_conds = []
+            if sec_ids:
+                lec_conds.append(Lecture.section_id.in_(sec_ids))
+            if subj_ids:
+                lec_conds.append(Lecture.subject_id.in_(subj_ids))
+            lec_rows = list(s.scalars(
+                select(Lecture).where(or_(*lec_conds)).order_by(Lecture.date.desc(), Lecture.id.desc()).limit(25)
+            )) if lec_conds else []
+            lec_ids = [l.id for l in lec_rows]
+            att_counts = dict(s.execute(
+                select(Attendance.lecture_id, func.count(Attendance.id))
+                .where(Attendance.lecture_id.in_(lec_ids), Attendance.status.in_(["present", "late", "excused"]))
+                .group_by(Attendance.lecture_id)
+            ).all()) if lec_ids else {}
+            lectures_out = [{
+                "id": l.id,
+                "date": l.date.isoformat() if l.date else "",
+                "start_time": l.start_time.strftime("%H:%M") if l.start_time else "",
+                "subject": l.subject.name if l.subject else "",
+                "subject_code": l.subject.code if l.subject else "",
+                "section": sec_map[l.section_id].name if l.section_id in sec_map else "",
+                "instructor": l.instructor.name if l.instructor else "",
+                "status": l.status,
+                "attended": int(att_counts.get(l.id, 0)),
+            } for l in lec_rows]
+
+            mat_rows = list(s.scalars(
+                select(DepartmentMaterial).where(DepartmentMaterial.department_id.in_(dept_ids))
+                .order_by(DepartmentMaterial.id.desc()).limit(25)
+            )) if dept_ids else []
+            materials_out = [{
+                "id": m.id,
+                "title": m.title,
+                "filename": m.filename,
+                "department": dept_map.get(m.department_id, ""),
+                "created_at": m.created_at,
+            } for m in mat_rows]
+
+            return {
+                "college": {
+                    "id": col.id,
+                    "name": col.name,
+                    "university_id": col.university_id,
+                    "university_name": col.university.name if col.university else "",
+                    "is_active": col.is_active,
+                    "admin_name": admin_user.name if admin_user else "",
+                    "admin_username": admin_user.username if admin_user else "",
+                    "created_at": col.created_at,
+                },
+                "counts": {
+                    "departments": len(depts_out),
+                    "sections": len(secs),
+                    "subjects": len(subj_ids),
+                    "users": len(users_out),
+                    "students": len(students_out),
+                    "lectures": len(lectures_out),
+                    "materials": len(materials_out),
+                },
+                "departments": depts_out,
+                "users": users_out,
+                "students": students_out,
+                "lectures": lectures_out,
+                "materials": materials_out,
+            }
 
     def create_college(self, name: str, *, university_id: int | None = None,
                        admin_name: str = "", admin_username: str = "", admin_password: str = "") -> dict:

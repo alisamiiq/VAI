@@ -1423,14 +1423,14 @@ async function loadDashboard() {
       <div class="split-2">
         <div class="glass" style="padding:18px 20px">
           <div class="section-title" style="margin-bottom:12px">${ar ? 'الجامعات' : 'Universities'} (${(ov.universities || []).length})</div>
-          ${(ov.universities || []).length ? ov.universities.map(u => `<div class="feed-row">
+          ${(ov.universities || []).length ? ov.universities.map(u => `<div class="feed-row" style="cursor:pointer" onclick="openUniversityDetailsModal(${u.id})">
             <div><b>${esc(u.name)}</b><div class="muted">${ar ? 'الكليات:' : 'Colleges:'} ${u.colleges} · ${ar ? 'الحسابات:' : 'Users:'} ${u.users}${u.admin_username ? ` · <span class="mono">@${esc(u.admin_username)}</span>` : ''}</div></div>
             <span class="badge ${u.is_active ? 'b-present' : 'b-disabled'}">${u.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
           </div>`).join('') : `<div class="muted">${ar ? 'لا توجد جامعات بعد.' : 'No universities yet.'}</div>`}
         </div>
         <div class="glass" style="padding:18px 20px">
           <div class="section-title" style="margin-bottom:12px">${ar ? 'الكليات' : 'Colleges'} (${(ov.colleges || []).length})</div>
-          ${(ov.colleges || []).length ? ov.colleges.slice(0, 12).map(c => `<div class="feed-row">
+          ${(ov.colleges || []).length ? ov.colleges.slice(0, 12).map(c => `<div class="feed-row" style="cursor:pointer" onclick="openCollegeDetailsModal(${c.id})">
             <div><b>${esc(c.name)}</b><div class="muted">${esc(c.university_name)}${c.admin_username ? ` · <span class="mono">@${esc(c.admin_username)}</span>` : ''}</div></div>
             <span class="badge ${c.is_active ? 'b-present' : 'b-disabled'}">${c.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
           </div>`).join('') : `<div class="muted">${ar ? 'لا توجد كليات مضافة بعد.' : 'No colleges yet.'}</div>`}
@@ -3019,7 +3019,8 @@ async function loadUniversities() {
           <div class="entity-card-foot">
             <span class="muted" style="font-size:11px">${esc(String(u.created_at || '').slice(0, 10))}</span>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button class="btn btn-ghost btn-sm" onclick="openEditUniversityModal(${u.id})">${ar ? 'تعديل / كلمة المرور' : 'Edit'}</button>
+              <button class="btn btn-primary btn-sm" onclick="openUniversityDetailsModal(${u.id})">${ar ? 'التفاصيل' : 'Details'}</button>
+              <button class="btn btn-ghost btn-sm" onclick="openEditUniversityModal(${u.id})">${ar ? 'تعديل' : 'Edit'}</button>
               <button class="btn btn-ghost btn-sm" onclick="toggleUniversity(${u.id},${!u.is_active})">${u.is_active ? (ar ? 'إيقاف' : 'Suspend') : (ar ? 'تفعيل' : 'Activate')}</button>
               <button class="btn btn-danger btn-sm" onclick="delUniversity(${u.id})">${ar ? 'حذف' : 'Delete'}</button>
             </div>
@@ -3096,6 +3097,103 @@ function openEditUniversityModal(id) {
   };
 }
 
+async function openUniversityDetailsModal(id) {
+  const ar = state.lang === 'ar';
+  try {
+    const det = await api(`/platform/universities/${id}/details`);
+    const u = det.university || {}, cols = det.colleges || [];
+    openModal(`${ar ? 'تفاصيل جامعة:' : 'University:'} ${esc(u.name)}`, `
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div class="glass" style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div>
+            <div style="font-weight:700">${esc(u.admin_name || '—')} <code class="mono" style="color:var(--cyan)">@${esc(u.admin_username || '—')}</code></div>
+            <div class="muted" style="font-size:12px">${ar ? 'الكليات:' : 'Colleges:'} <b>${u.colleges}</b> · ${ar ? 'الحسابات:' : 'Users:'} <b>${u.users}</b></div>
+          </div>
+          <span class="badge ${u.is_active ? 'b-present' : 'b-disabled'}">${u.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
+        </div>
+        <div class="section-title" style="font-size:14px">${ar ? 'الكليات التابعة للجامعة' : 'Colleges'} (${cols.length})</div>
+        <div style="max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:8px">
+          ${cols.length ? cols.map(c => `<div class="feed-row" style="margin-bottom:0">
+            <div>
+              <b>${esc(c.name)}</b>
+              <div class="muted" style="font-size:12px">
+                ${c.admin_username ? `<span class="mono">@${esc(c.admin_username)}</span> · ` : ''}${ar ? 'أقسام:' : 'Depts:'} <b>${c.departments}</b> · ${ar ? 'طلبة:' : 'Students:'} <b>${c.students}</b> · ${ar ? 'حسابات:' : 'Users:'} <b>${c.users || 0}</b>
+              </div>
+            </div>
+            <button class="btn btn-primary btn-sm" onclick="openCollegeDetailsModal(${c.id})">${ar ? 'تفاصيل الكلية' : 'Inspect'}</button>
+          </div>`).join('') : `<div class="muted">${ar ? 'لا توجد كليات مضافة لهذه الجامعة بعد.' : 'No colleges yet.'}</div>`}
+        </div>
+      </div>
+    `);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function openCollegeDetailsModal(id) {
+  const ar = state.lang === 'ar';
+  try {
+    const det = await api(`/platform/colleges/${id}/details`);
+    const c = det.college || {}, cnt = det.counts || {};
+    const depts = det.departments || [], users = det.users || [], students = det.students || [], lectures = det.lectures || [];
+    const tabBtn = (k, lbl) => `<button type="button" class="btn btn-sm ${k === 'depts' ? 'btn-primary' : 'btn-ghost'}" data-cdtab="${k}" onclick="switchColDetTab('${k}')">${lbl}</button>`;
+    openModal(`${esc(c.name)}`, `
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div class="glass" style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div>
+            <div class="muted" style="font-size:12px">${esc(c.university_name)} · <span class="mono">@${esc(c.admin_username || '—')}</span></div>
+            <div style="font-size:12.5px;margin-top:4px">
+              ${ar ? 'الأقسام:' : 'Depts:'} <b>${cnt.departments}</b> · ${ar ? 'الشعب:' : 'Secs:'} <b>${cnt.sections}</b> · ${ar ? 'الحسابات:' : 'Users:'} <b>${cnt.users}</b> · ${ar ? 'الطلبة:' : 'Students:'} <b>${cnt.students}</b> · ${ar ? 'المحاضرات:' : 'Lectures:'} <b>${cnt.lectures}</b>
+            </div>
+          </div>
+          <span class="badge ${c.is_active ? 'b-present' : 'b-disabled'}">${c.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${tabBtn('depts', ar ? `الأقسام (${depts.length})` : `Depts (${depts.length})`)}
+          ${tabBtn('users', ar ? `الكوادر والحسابات (${users.length})` : `Users (${users.length})`)}
+          ${tabBtn('students', ar ? `الطلبة (${students.length})` : `Students (${students.length})`)}
+          ${tabBtn('lectures', ar ? `المحاضرات (${lectures.length})` : `Lectures (${lectures.length})`)}
+        </div>
+        <div id="col-det-body" style="max-height:360px;overflow-y:auto">
+          <div data-cdpane="depts">
+            ${depts.length ? depts.map(d => `<div class="feed-row" style="flex-direction:column;align-items:flex-start;gap:4px">
+              <div><b>${esc(d.name)}</b> <span class="muted">(${d.student_count} ${ar ? 'طالب' : 'students'})</span></div>
+              <div class="muted" style="font-size:12px">${d.sections.length ? d.sections.map(s => `${esc(s.name)}${s.stage ? ' · ' + esc(s.stage) : ''} (${s.students})`).join(' | ') : (ar ? 'لا توجد شعب' : 'No sections')}</div>
+            </div>`).join('') : `<div class="muted">${ar ? 'لا توجد أقسام بعد.' : 'No departments yet.'}</div>`}
+          </div>
+          <div data-cdpane="users" style="display:none">
+            ${users.length ? users.map(u => `<div class="feed-row">
+              <div><b>${esc(u.name)}</b> <code class="mono" style="color:var(--cyan)">@${esc(u.username)}</code><div class="muted" style="font-size:11.5px">${esc(u.role)}</div></div>
+              <span class="badge ${u.is_active ? 'b-present' : 'b-disabled'}">${u.is_active ? (ar ? 'مفعّل' : 'Active') : (ar ? 'معطّل' : 'Disabled')}</span>
+            </div>`).join('') : `<div class="muted">${ar ? 'لا توجد حسابات.' : 'No accounts.'}</div>`}
+          </div>
+          <div data-cdpane="students" style="display:none">
+            ${students.length ? students.slice(0, 60).map(s => `<div class="feed-row">
+              <div><b>${esc(s.full_name)}</b> <code class="mono">${esc(s.student_number)}</code><div class="muted" style="font-size:11.5px">${esc(s.department)} · ${esc(s.section)}${s.stage ? ' · ' + esc(s.stage) : ''}</div></div>
+              <span class="badge b-${s.status === 'active' ? 'present' : 'disabled'}">${esc(s.status)}</span>
+            </div>`).join('') : `<div class="muted">${ar ? 'لا يوجد طلبة بعد.' : 'No students yet.'}</div>`}
+          </div>
+          <div data-cdpane="lectures" style="display:none">
+            ${lectures.length ? lectures.map(l => `<div class="feed-row">
+              <div><b>${esc(l.subject_code)} — ${esc(l.subject)}</b><div class="muted" style="font-size:11.5px">${esc(l.section)} · ${esc(l.instructor || '—')} · ${esc(l.date)} (${esc(l.start_time)})</div></div>
+              <span class="badge b-${l.status}">${esc(l.status)} (${l.attended})</span>
+            </div>`).join('') : `<div class="muted">${ar ? 'لا توجد محاضرات بعد.' : 'No lectures yet.'}</div>`}
+          </div>
+        </div>
+      </div>
+    `);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+function switchColDetTab(k) {
+  document.querySelectorAll('[data-cdtab]').forEach(b => {
+    const on = b.dataset.cdtab === k;
+    b.classList.toggle('btn-primary', on);
+    b.classList.toggle('btn-ghost', !on);
+  });
+  document.querySelectorAll('[data-cdpane]').forEach(p => {
+    p.style.display = p.dataset.cdpane === k ? '' : 'none';
+  });
+}
+
 async function loadColleges() {
   const el = document.getElementById('page-colleges');
   const ar = state.lang === 'ar';
@@ -3120,7 +3218,8 @@ async function loadColleges() {
         <div class="entity-card-foot">
           <span class="muted" style="font-size:11px">${esc(String(c.created_at || '').slice(0, 10))}</span>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <button class="btn btn-ghost btn-sm" onclick="openEditCollegeModal(${c.id})">${ar ? 'تعديل / كلمة المرور' : 'Edit'}</button>
+            <button class="btn btn-primary btn-sm" onclick="openCollegeDetailsModal(${c.id})">${ar ? 'التفاصيل' : 'Details'}</button>
+            <button class="btn btn-ghost btn-sm" onclick="openEditCollegeModal(${c.id})">${ar ? 'تعديل' : 'Edit'}</button>
             <button class="btn btn-ghost btn-sm" onclick="toggleCollege(${c.id},${!c.is_active})">${c.is_active ? (ar ? 'إيقاف' : 'Suspend') : (ar ? 'تفعيل' : 'Activate')}</button>
             <button class="btn btn-danger btn-sm" onclick="delCollege(${c.id})">${ar ? 'حذف' : 'Delete'}</button>
           </div>

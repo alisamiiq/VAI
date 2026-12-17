@@ -21,7 +21,7 @@ from sqlalchemy import select
 from app.core import security
 from app.core.exceptions import AuthenticationError, VAIError
 from app.core.permissions import ADMIN_ROLE, P
-from app.models import Lecture, Role, Student, TelegramLink, User
+from app.models import College, Lecture, Role, Student, TelegramLink, University, User
 from app.reports import export_full_workbook, export_report_to_excel
 from app.services import scope
 from app.services.base import BaseService, clean
@@ -676,6 +676,14 @@ class TelegramService(BaseService):
                 user = s.scalar(select(User).where(User.username == uname))
                 if user is None or not user.is_active or not security.verify_password(user.password_hash, password):
                     raise AuthenticationError("اسم المستخدم أو كلمة المرور غير صحيحة.")
+                if user.university_id is not None:
+                    uni = s.get(University, user.university_id)
+                    if uni is not None and not uni.is_active:
+                        raise AuthenticationError("تم إيقاف حساب هذه الجامعة مؤقتاً.")
+                if user.college_id is not None:
+                    col = s.get(College, user.college_id)
+                    if col is not None and not col.is_active:
+                        raise AuthenticationError("تم إيقاف حساب هذه الكلية مؤقتاً.")
                 col_id = _college_ctx.get()
                 if col_id is not None and user.college_id != col_id:
                     raise AuthenticationError("هذا الحساب لا ينتمي إلى هذه الكلية.")
@@ -725,6 +733,41 @@ class TelegramService(BaseService):
                 [{"text": "📚 الملفات والملازم (PDF)", "callback_data": "mat:menu"}],
                 [{"text": "🔄 تحديث", "callback_data": "nav:menu"},
                  {"text": "🚪 خروج", "callback_data": "auth:logout"}],
+            ]
+            self._reply(chat_id, msg_id, text, btns)
+            return
+
+        if p.is_platform_developer:
+            text = (
+                f"{banner}👑 <b>لوحة مطور المنصة الرئيسي — VAI</b>\n"
+                f"👤 مرحباً <b>{_esc(p.name)}</b> (<code>{_esc(p.username)}</code>)\n"
+                f"تحكم كامل بالجامعات والكليات والتفاصيل:"
+            )
+            btns = [
+                [{"text": "📊 إحصائيات المنصة", "callback_data": "plat:overview"},
+                 {"text": "🏛️ الجامعات", "callback_data": "plat:unis"}],
+                [{"text": "🏫 الكليات", "callback_data": "plat:cols"},
+                 {"text": "➕ إضافة جامعة", "callback_data": "plat:add_uni"}],
+                [{"text": "⚙️ الإعدادات", "callback_data": "set:menu"},
+                 {"text": "🚪 تسجيل الخروج", "callback_data": "auth:logout"}],
+            ]
+            self._reply(chat_id, msg_id, text, btns)
+            return
+
+        if p.is_university_admin:
+            cfg = self.ctx.settings.get_all()
+            uni_name = _esc(cfg.get("university_name") or "الجامعة")
+            text = (
+                f"{banner}🏛️ <b>لوحة مدير الجامعة — {uni_name}</b>\n"
+                f"👤 مرحباً <b>{_esc(p.name)}</b> (<code>{_esc(p.username)}</code>)\n"
+                f"إدارة الكليات ومتابعة الأقسام والحسابات:"
+            )
+            btns = [
+                [{"text": "📊 إحصائيات الجامعة", "callback_data": "plat:uni_overview"},
+                 {"text": "🏫 كليات الجامعة", "callback_data": "plat:cols"}],
+                [{"text": "➕ إضافة كلية جديدة", "callback_data": "plat:add_col"}],
+                [{"text": "⚙️ الإعدادات", "callback_data": "set:menu"},
+                 {"text": "🚪 تسجيل الخروج", "callback_data": "auth:logout"}],
             ]
             self._reply(chat_id, msg_id, text, btns)
             return
@@ -792,9 +835,196 @@ class TelegramService(BaseService):
             self._handle_accounts(chat_id, msg_id, p, parts[1:])
         elif ns == "set":
             self._handle_settings(chat_id, msg_id, p, parts[1:])
+        elif ns == "plat":
+            self._handle_platform(chat_id, msg_id, p, parts[1:])
+
+    # ---- Platform Hierarchy (Developer -> University -> College) -------
+    def _handle_platform(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
+        act = args[0] if args else ("overview" if p.is_platform_developer else "uni_overview")
+
+        if act == "overview":
+            ov = self._app.platform.developer_overview()
+            t = ov["totals"]
+            text = (
+                "📊 <b>إحصائيات المنصة الشاملة — VAI</b>\n\n"
+                f"🏛️ الجامعات: <b>{t['universities']}</b> (المفعّلة: {t['active_universities']})\n"
+                f"🏫 الكليات: <b>{t['colleges']}</b>\n"
+                f"🏢 الأقسام والشعب: <b>{t['departments']}</b> / <b>{t['sections']}</b>\n"
+                f"🎓 الطلبة: <b>{t['students']}</b> | 👥 الحسابات: <b>{t['users']}</b>\n"
+                f"📅 المحاضرات: <b>{t['lectures']}</b> | ✅ سجلات الحضور: <b>{t['attendance']}</b>\n"
+                f"📄 الملفات (PDF): <b>{t['materials']}</b>"
+            )
+            self._reply(chat_id, msg_id, text, [
+                [{"text": "🏛️ الجامعات", "callback_data": "plat:unis"},
+                 {"text": "🏫 الكليات", "callback_data": "plat:cols"}],
+                [{"text": "🔄 تحديث", "callback_data": "plat:overview"},
+                 {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
+            ])
+            return
+
+        if act == "uni_overview":
+            cols = self._app.platform.list_colleges()
+            cfg = self.ctx.settings.get_all()
+            uni_name = _esc(cfg.get("university_name") or "الجامعة")
+            tot_depts = sum(c.get("departments", 0) for c in cols)
+            tot_stu = sum(c.get("students", 0) for c in cols)
+            tot_usr = sum(c.get("users", 0) for c in cols)
+            text = (
+                f"📊 <b>إحصائيات جامعة {uni_name}</b>\n\n"
+                f"🏫 الكليات: <b>{len(cols)}</b>\n"
+                f"🏛️ الأقسام: <b>{tot_depts}</b>\n"
+                f"🎓 الطلبة: <b>{tot_stu}</b>\n"
+                f"👥 الكوادر والحسابات: <b>{tot_usr}</b>"
+            )
+            self._reply(chat_id, msg_id, text, [
+                [{"text": "🏫 كليات الجامعة", "callback_data": "plat:cols"},
+                 {"text": "➕ إضافة كلية", "callback_data": "plat:add_col"}],
+                [{"text": "🔄 تحديث", "callback_data": "plat:uni_overview"},
+                 {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
+            ])
+            return
+
+        if act == "unis":
+            unis = self._app.platform.list_universities()
+            btns = [[{"text": f"{'🟢' if u['is_active'] else '🔴'} {u['name']} ({u['colleges']} كلية)",
+                      "callback_data": f"plat:uni:{u['id']}"}] for u in unis[:15]]
+            btns.append([{"text": "➕ إضافة جامعة", "callback_data": "plat:add_uni"},
+                         {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+            self._reply(chat_id, msg_id, f"🏛️ <b>الجامعات المسجلة ({len(unis)})</b>\nاضغط على أي جامعة لعرض كلياتها وتفاصيلها:", btns)
+            return
+
+        if act == "uni_toggle" and len(args) >= 2:
+            uid = int(args[1])
+            det = self._app.platform.university_details(uid)
+            self._app.platform.set_university_active(uid, not det["university"]["is_active"])
+            act = "uni"
+
+        if act == "uni" and len(args) >= 2:
+            uid = int(args[1])
+            det = self._app.platform.university_details(uid)
+            u = det["university"]
+            cols = det["colleges"]
+            st_lbl = "🟢 مفعّلة" if u["is_active"] else "🔴 موقوفة"
+            text = (
+                f"🏛️ <b>{_esc(u['name'])}</b> ({st_lbl})\n"
+                f"👤 المسؤول: {_esc(u.get('admin_name') or '—')} (<code>@{_esc(u.get('admin_username') or '—')}</code>)\n"
+                f"🏫 الكليات: <b>{u['colleges']}</b> | 👥 إجمالي الحسابات: <b>{u['users']}</b>\n\n"
+                "اضغط على أي كلية للاطلاع على تفاصيلها:"
+            )
+            btns = [[{"text": f"{'🟢' if c['is_active'] else '🔴'} {c['name']} ({c['students']} طالب)",
+                      "callback_data": f"plat:col:{c['id']}"}] for c in cols[:12]]
+            tog_lbl = "⏸️ إيقاف الجامعة" if u["is_active"] else "▶️ تفعيل الجامعة"
+            btns.append([{"text": "➕ إضافة كلية", "callback_data": f"plat:add_col:{uid}"},
+                         {"text": tog_lbl, "callback_data": f"plat:uni_toggle:{uid}"}])
+            btns.append([{"text": "🔙 الجامعات", "callback_data": "plat:unis"},
+                         {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+            self._reply(chat_id, msg_id, text, btns)
+            return
+
+        if act == "cols":
+            cols = self._app.platform.list_colleges()
+            btns = [[{"text": f"{'🟢' if c['is_active'] else '🔴'} {c['name']} ({c['students']} طالب)",
+                      "callback_data": f"plat:col:{c['id']}"}] for c in cols[:15]]
+            back_row = [{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}]
+            if p.is_university_admin:
+                back_row.insert(0, {"text": "➕ إضافة كلية", "callback_data": "plat:add_col"})
+            btns.append(back_row)
+            self._reply(chat_id, msg_id, f"🏫 <b>الكليات ({len(cols)})</b>\nاختر كلية لعرض أقسامها وحساباتها وطلبتها:", btns)
+            return
+
+        if act == "col_toggle" and len(args) >= 2:
+            cid = int(args[1])
+            det = self._app.platform.college_details(cid)
+            self._app.platform.set_college_active(cid, not det["college"]["is_active"])
+            act = "col"
+
+        if act == "col" and len(args) >= 2:
+            cid = int(args[1])
+            det = self._app.platform.college_details(cid)
+            c = det["college"]
+            cnt = det["counts"]
+            st_lbl = "🟢 مفعّلة" if c["is_active"] else "🔴 موقوفة"
+            text = (
+                f"🏫 <b>{_esc(c['name'])}</b> ({st_lbl})\n"
+                f"🏛️ الجامعة: {_esc(c['university_name'])}\n"
+                f"👤 المشرف: {_esc(c.get('admin_name') or '—')} (<code>@{_esc(c.get('admin_username') or '—')}</code>)\n\n"
+                f"🏢 الأقسام: <b>{cnt['departments']}</b> | الشعب: <b>{cnt['sections']}</b>\n"
+                f"👥 الكوادر والحسابات: <b>{cnt['users']}</b> | 🎓 الطلبة: <b>{cnt['students']}</b>\n"
+                f"📅 المحاضرات: <b>{cnt['lectures']}</b> | 📄 الملازم: <b>{cnt['materials']}</b>"
+            )
+            tog_lbl = "⏸️ إيقاف الكلية" if c["is_active"] else "▶️ تفعيل الكلية"
+            back_cb = f"plat:uni:{c['university_id']}" if p.is_platform_developer else "plat:cols"
+            self._reply(chat_id, msg_id, text, [
+                [{"text": f"👥 الحسابات ({cnt['users']})", "callback_data": f"plat:col_users:{cid}"},
+                 {"text": f"🏛️ الأقسام ({cnt['departments']})", "callback_data": f"plat:col_depts:{cid}"}],
+                [{"text": f"🎓 الطلبة ({cnt['students']})", "callback_data": f"plat:col_students:{cid}"},
+                 {"text": f"📅 المحاضرات ({cnt['lectures']})", "callback_data": f"plat:col_lecs:{cid}"}],
+                [{"text": tog_lbl, "callback_data": f"plat:col_toggle:{cid}"}],
+                [{"text": "🔙 رجوع", "callback_data": back_cb},
+                 {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
+            ])
+            return
+
+        if act in ("col_users", "col_depts", "col_students", "col_lecs") and len(args) >= 2:
+            cid = int(args[1])
+            det = self._app.platform.college_details(cid)
+            cname = _esc(det["college"]["name"])
+            if act == "col_users":
+                items = det["users"]
+                lines = [f"👥 <b>كوادر وحسابات {cname} ({len(items)})</b>\n"]
+                for u in items[:20]:
+                    lines.append(f"{'🟢' if u['is_active'] else '🔴'} <b>{_esc(u['name'])}</b> (<code>@{_esc(u['username'])}</code>) — {_esc(u['role'])}")
+                if not items:
+                    lines.append("لا توجد حسابات مسجلة.")
+            elif act == "col_depts":
+                items = det["departments"]
+                lines = [f"🏛️ <b>أقسام وشعب {cname} ({len(items)})</b>\n"]
+                for d in items[:15]:
+                    secs_str = "، ".join(f"{s['name']} ({s['students']})" for s in d["sections"][:6]) or "لا توجد شعب"
+                    lines.append(f"• <b>{_esc(d['name'])}</b> — {d['student_count']} طالب\n  الشعب: {_esc(secs_str)}")
+                if not items:
+                    lines.append("لا توجد أقسام مسجلة.")
+            elif act == "col_students":
+                items = det["students"]
+                lines = [f"🎓 <b>طلبة {cname} ({len(items)})</b>\n"]
+                for st in items[:25]:
+                    lines.append(f"• <b>{_esc(st['full_name'])}</b> (<code>{_esc(st['student_number'])}</code>) — {_esc(st['department'])} / {_esc(st['section'])}")
+                if len(items) > 25:
+                    lines.append(f"\n… و<b>{len(items) - 25}</b> طالب آخر.")
+                if not items:
+                    lines.append("لا يوجد طلبة مسجلون.")
+            else:
+                items = det["lectures"]
+                lines = [f"📅 <b>آخر محاضرات {cname} ({len(items)})</b>\n"]
+                for l in items[:15]:
+                    lines.append(f"• <b>{_esc(l['subject'])}</b> ({_esc(l['section'])}) — {_esc(l['date'])} | حضور: {l['attended']} | {_esc(l['status'])}")
+                if not items:
+                    lines.append("لا توجد محاضرات بعد.")
+            self._reply(chat_id, msg_id, "\n".join(lines), [
+                [{"text": "🔙 تفاصيل الكلية", "callback_data": f"plat:col:{cid}"},
+                 {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
+            ])
+            return
+
+        if act == "add_uni":
+            self._set_state(chat_id, "plat_uni_name", {})
+            self._reply(chat_id, msg_id, "🏛️ <b>إضافة جامعة جديدة</b>\n\n1️⃣ أرسل <b>اسم الجامعة</b>:")
+            return
+
+        if act == "add_col":
+            uid = int(args[1]) if len(args) >= 2 else None
+            self._set_state(chat_id, "plat_col_name", {"university_id": uid})
+            self._reply(chat_id, msg_id, "🏫 <b>إضافة كلية جديدة</b>\n\n1️⃣ أرسل <b>اسم الكلية</b>:")
+            return
 
     # ---- Dashboard & Master --------------------------------------------
     def _render_dashboard(self, chat_id: str, msg_id: int, p) -> None:
+        if p.is_platform_developer:
+            self._handle_platform(chat_id, msg_id, p, ["overview"])
+            return
+        if p.is_university_admin:
+            self._handle_platform(chat_id, msg_id, p, ["uni_overview"])
+            return
         ov = self._app.dashboard.overview()
         k = ov["kpis"]
         rate = float(k.get("attendance_rate") or 0.0)
@@ -1463,5 +1693,70 @@ class TelegramService(BaseService):
                 chat_id,
                 "3️⃣ أرسل الآن <b>ملف الـ PDF</b> هنا في المحادثة:",
                 [[{"text": "إلغاء", "callback_data": f"mat:dept:{did}"}]],
+            )
+            return
+
+        if state == "plat_uni_name":
+            self._set_state(chat_id, "plat_uni_aname", {"name": text})
+            self._send(chat_id, "2️⃣ أرسل <b>الاسم الكامل لمسؤول الجامعة</b>:")
+            return
+
+        if state == "plat_uni_aname":
+            self._set_state(chat_id, "plat_uni_auser", {**state_data, "admin_name": text})
+            self._send(chat_id, "3️⃣ أرسل <b>اسم المستخدم (Username)</b> لحساب الجامعة:")
+            return
+
+        if state == "plat_uni_auser":
+            self._set_state(chat_id, "plat_uni_apass", {**state_data, "admin_username": text})
+            self._send(chat_id, "4️⃣ أرسل <b>كلمة المرور</b> (8 أحرف على الأقل تشمل حروفاً وأرقاماً):")
+            return
+
+        if state == "plat_uni_apass":
+            self._set_state(chat_id, "", {})
+            res = self._app.platform.create_university(
+                state_data["name"],
+                admin_name=state_data["admin_name"],
+                admin_username=state_data["admin_username"],
+                admin_password=text,
+            )
+            self._send(
+                chat_id,
+                f"✅ تم إنشاء جامعة <b>{_esc(res['name'])}</b> بنجاح!\n"
+                f"👤 اسم المستخدم: <code>{_esc(res.get('admin_username') or '')}</code>",
+                [[{"text": "🏛️ عرض الجامعة", "callback_data": f"plat:uni:{res['id']}"}],
+                 [{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}]],
+            )
+            return
+
+        if state == "plat_col_name":
+            self._set_state(chat_id, "plat_col_aname", {**state_data, "name": text})
+            self._send(chat_id, "2️⃣ أرسل <b>الاسم الكامل لمشرف الكلية</b>:")
+            return
+
+        if state == "plat_col_aname":
+            self._set_state(chat_id, "plat_col_auser", {**state_data, "admin_name": text})
+            self._send(chat_id, "3️⃣ أرسل <b>اسم المستخدم (Username)</b> لحساب الكلية:")
+            return
+
+        if state == "plat_col_auser":
+            self._set_state(chat_id, "plat_col_apass", {**state_data, "admin_username": text})
+            self._send(chat_id, "4️⃣ أرسل <b>كلمة المرور</b> (8 أحرف على الأقل تشمل حروفاً وأرقاماً):")
+            return
+
+        if state == "plat_col_apass":
+            self._set_state(chat_id, "", {})
+            res = self._app.platform.create_college(
+                state_data["name"],
+                university_id=state_data.get("university_id"),
+                admin_name=state_data["admin_name"],
+                admin_username=state_data["admin_username"],
+                admin_password=text,
+            )
+            self._send(
+                chat_id,
+                f"✅ تم إنشاء كلية <b>{_esc(res['name'])}</b> بنجاح!\n"
+                f"👤 اسم المستخدم: <code>{_esc(res.get('admin_username') or '')}</code>",
+                [[{"text": "🏫 عرض الكلية", "callback_data": f"plat:col:{res['id']}"}],
+                 [{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}]],
             )
             return
