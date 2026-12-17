@@ -43,10 +43,6 @@ class StudentService(BaseService):
         if stu_role is None:
             return None
         user = s.scalar(select(User).where(User.username == uname))
-        if user is not None:
-            if user.role_id == stu_role.id and user.name != st.full_name:
-                user.name = st.full_name
-            return user
         dept_obj = st.department
         uni_id = None
         col_id = dept_obj.college_id if dept_obj else None
@@ -55,6 +51,20 @@ class StudentService(BaseService):
             col = s.get(College, col_id)
             if col is not None:
                 uni_id = col.university_id
+        if user is not None:
+            if user.role_id == stu_role.id:
+                user.name = st.full_name
+                active_flag = (st.status == StudentStatus.ACTIVE)
+                if user.is_active != active_flag:
+                    user.is_active = active_flag
+                    if not active_flag:
+                        from app.models import UserSession
+                        from sqlalchemy import delete as sa_delete
+                        s.execute(sa_delete(UserSession).where(UserSession.user_id == user.id))
+                if col_id is not None:
+                    user.college_id = col_id
+                    user.university_id = uni_id
+            return user
         user = User(
             name=st.full_name,
             username=uname,
@@ -91,6 +101,8 @@ class StudentService(BaseService):
 
     def save_student(self, student_id: int | None, data: dict) -> int:
         p = self.authorize(P.MANAGE_STUDENTS)
+        if p.is_university_admin:
+            raise PermissionDeniedError("college_admin_only")
         number = v.required(data.get("student_number"), "Student ID", "student_number", 32)
         name = v.required(data.get("full_name"), "Full name", "full_name", 160)
         email = v.email(data.get("email"))
@@ -111,6 +123,13 @@ class StudentService(BaseService):
 
             if taken(Student.student_number, number):
                 raise ConflictError(f"Student ID {number} already exists.", field="student_number")
+            stu_role_id = s.scalar(select(Role.id).where(Role.name == "Student"))
+            colliding_staff = s.scalar(
+                select(User.id).where(func.lower(User.username) == number.lower(),
+                                      User.role_id != stu_role_id if stu_role_id is not None else True)
+            )
+            if colliding_staff is not None:
+                raise ConflictError("Student ID conflicts with an existing staff username.", field="student_number")
             if fingerprint and taken(Student.fingerprint_id, fingerprint):
                 raise ConflictError("This fingerprint ID is already linked to another student.",
                                     field="fingerprint_id")
@@ -120,10 +139,13 @@ class StudentService(BaseService):
             section = s.get(Section, section_id) if section_id else None
             if section_id and section is None:
                 raise ValidationError("Selected section does not exist.", field="section_id")
-            if p.is_instructor_scoped and section is not None:
-                if section.id not in (scope.section_ids(s, p) or set()):
+            if section is not None:
+                allowed_secs = scope.section_ids(s, p)
+                if allowed_secs is not None and section.id not in allowed_secs:
                     raise PermissionDeniedError("You can only assign students to your own sections.")
             dept = section.department if section else SectionService.resolve_department(s, data.get("department"), college_id=p.college_id)
+            if p.college_id is not None and dept is None and section is None:
+                raise ValidationError("Select a section or department for this student.", field="section_id")
 
             if student_id:
                 st = s.get(Student, student_id)
@@ -156,9 +178,21 @@ class StudentService(BaseService):
             if pred is not None and s.scalar(select(Student.id).where(Student.id == st.id, pred)) is None:
                 raise PermissionDeniedError("You can only delete your own students.")
             number = st.student_number
+            stu_role_id = s.scalar(select(Role.id).where(Role.name == "Student"))
+            if stu_role_id is not None:
+                stu_user = s.scalar(select(User).where(
+                    func.lower(User.username) == number.strip().lower(), User.role_id == stu_role_id
+                ))
+                if stu_user is not None:
+                    from app.models import TelegramLink, UserSession
+                    from sqlalchemy import delete as sa_delete
+                    s.execute(sa_delete(UserSession).where(UserSession.user_id == stu_user.id))
+                    s.execute(sa_delete(TelegramLink).where(TelegramLink.user_id == stu_user.id))
+                    s.delete(stu_user)
             s.delete(st)
             self.audit(s, "student.deleted", principal=p, entity_type="student", entity_id=student_id,
                        details={"student_number": number})
+        self.ctx.auth.invalidate_cache()
 
     def profile(self, student_id: int | None = None) -> dict:
         """Full profile. ``None`` resolves the signed-in student's own record."""
@@ -303,7 +337,7 @@ class StudentService(BaseService):
                 phone_val = optional(str(row[col_map["phone"]] or "")) if "phone" in col_map and col_map["phone"] < len(row) else None
                 email_val = optional(str(row[col_map["email"]] or "")) if "email" in col_map and col_map["email"] < len(row) else None
 
-                dept = SectionService.resolve_department(s, dept_name) if dept_name else None
+                dept = SectionService.resolve_department(s, dept_name, college_id=p.college_id) if dept_name else None
                 sec = None
                 if sec_name and dept is not None:
                     sec = s.scalar(select(Section).where(Section.department_id == dept.id,

@@ -4,14 +4,14 @@ from __future__ import annotations
 import secrets
 from datetime import datetime
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 
 from app.core import security
 from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.permissions import ADMIN_ROLE
 from app.models import (
-    Attendance, College, Department, DepartmentMaterial, Lecture, Role, Section, Student, Subject,
-    TelegramLink, University, User, UserSession, section_subjects,
+    Attendance, AttendanceStatus, College, Department, DepartmentMaterial, Lecture, Role, Section,
+    Setting, Student, Subject, TelegramLink, University, User, UserSession, section_subjects,
 )
 from app.services.auth_service import normalise_username, validate_name
 from app.services.base import BaseService, clean
@@ -58,16 +58,7 @@ class PlatformService(BaseService):
                 "materials": int(s.scalar(select(func.count(DepartmentMaterial.id)).where(DepartmentMaterial.department_id.in_(col_depts))) or 0),
             }
             unis = self.list_universities()
-            cols = list(s.scalars(select(College).order_by(College.id.desc())))
-            colleges_out = [{
-                "id": c.id,
-                "name": c.name,
-                "university_id": c.university_id,
-                "university_name": c.university.name if c.university else "",
-                "is_active": c.is_active,
-                "invite_code": c.invite_code,
-                "activated_at": c.activated_at,
-            } for c in cols]
+            colleges_out = self.list_colleges()
             return {"totals": totals, "universities": unis, "colleges": colleges_out}
 
     def list_universities(self) -> list[dict]:
@@ -80,8 +71,11 @@ class PlatformService(BaseService):
                                         .where(User.university_id.is_not(None))
                                         .group_by(User.university_id)).all())
             admins: dict[int, tuple[str, str]] = {}
-            for u in s.scalars(select(User).where(User.university_id.is_not(None), User.college_id.is_(None))
-                               .order_by(User.id.asc())):
+            for u in s.scalars(
+                select(User).join(Role)
+                .where(User.university_id.is_not(None), User.college_id.is_(None), Role.name == ADMIN_ROLE)
+                .order_by(User.id.asc())
+            ):
                 if u.university_id and u.university_id not in admins:
                     admins[u.university_id] = (u.username, u.name)
             return [{
@@ -149,9 +143,15 @@ class PlatformService(BaseService):
             if uni is None:
                 raise NotFoundError("University not found.")
             uni.is_active = bool(active)
+            if not uni.is_active:
+                u_ids = list(s.scalars(select(User.id).where(User.university_id == university_id)))
+                if u_ids:
+                    s.execute(delete(UserSession).where(UserSession.user_id.in_(u_ids)))
             self.audit(s, "platform.university_status", principal=p, entity_type="university", entity_id=uni.id,
                        details={"is_active": uni.is_active})
-            return {"id": uni.id, "is_active": uni.is_active}
+            res = {"id": uni.id, "is_active": uni.is_active}
+        self.ctx.auth.invalidate_cache()
+        return res
 
     def update_university(self, university_id: int, *, name: str = "", admin_name: str = "",
                           admin_username: str = "", new_password: str = "") -> dict:
@@ -169,7 +169,8 @@ class PlatformService(BaseService):
             if uni_name:
                 uni.name = v.required(uni_name, "University name", "name", 160)
             admin_user = s.scalar(
-                select(User).where(User.university_id == university_id, User.college_id.is_(None))
+                select(User).join(Role)
+                .where(User.university_id == university_id, User.college_id.is_(None), Role.name == ADMIN_ROLE)
                 .order_by(User.id.asc()).limit(1)
             )
             if admin_user is not None:
@@ -253,14 +254,21 @@ class PlatformService(BaseService):
         if dept_ids:
             s.execute(delete(Department).where(Department.id.in_(dept_ids)))
 
+        stu_role_id = s.scalar(select(Role.id).where(Role.name == "Student"))
         user_conds = [User.college_id.in_(college_ids)]
-        if stu_unames:
-            user_conds.append(func.lower(User.username).in_(stu_unames))
+        if stu_unames and stu_role_id is not None:
+            user_conds.append(and_(
+                User.role_id == stu_role_id,
+                func.lower(User.username).in_(stu_unames),
+                or_(User.college_id.in_(college_ids), User.college_id.is_(None)),
+            ))
         user_ids = list(s.scalars(select(User.id).where(or_(*user_conds))))
         if user_ids:
             s.execute(delete(UserSession).where(UserSession.user_id.in_(user_ids)))
             s.execute(delete(TelegramLink).where(TelegramLink.user_id.in_(user_ids)))
             s.execute(delete(User).where(User.id.in_(user_ids)))
+        for cid in college_ids:
+            s.execute(delete(Setting).where(Setting.key.like(f"col:{cid}:%")))
         s.execute(delete(College).where(College.id.in_(college_ids)))
 
     def delete_university(self, university_id: int) -> None:
@@ -277,9 +285,11 @@ class PlatformService(BaseService):
                 s.execute(delete(UserSession).where(UserSession.user_id.in_(uni_user_ids)))
                 s.execute(delete(TelegramLink).where(TelegramLink.user_id.in_(uni_user_ids)))
                 s.execute(delete(User).where(User.id.in_(uni_user_ids)))
+            s.execute(delete(Setting).where(Setting.key.like(f"uni:{university_id}:%")))
             s.execute(delete(University).where(University.id == university_id))
             self.audit(s, "platform.university_deleted", principal=p, entity_type="university", entity_id=university_id,
                        details={"name": name})
+        self.ctx.settings.invalidate()
         self.ctx.auth.invalidate_cache()
 
     # ---- University Admin: Colleges ------------------------------------
@@ -316,7 +326,11 @@ class PlatformService(BaseService):
                 .group_by(User.college_id)
             ).all())
             admins: dict[int, tuple[str, str]] = {}
-            for u in s.scalars(select(User).where(User.college_id.is_not(None)).order_by(User.id.asc())):
+            for u in s.scalars(
+                select(User).join(Role)
+                .where(User.college_id.is_not(None), Role.name == ADMIN_ROLE)
+                .order_by(User.id.asc())
+            ):
                 if u.college_id and u.college_id not in admins:
                     admins[u.college_id] = (u.username, u.name)
             return [{
@@ -342,7 +356,8 @@ class PlatformService(BaseService):
             if uni is None:
                 raise NotFoundError("University not found.")
             admin_user = s.scalar(
-                select(User).where(User.university_id == university_id, User.college_id.is_(None))
+                select(User).join(Role)
+                .where(User.university_id == university_id, User.college_id.is_(None), Role.name == ADMIN_ROLE)
                 .order_by(User.id.asc()).limit(1)
             )
             cols = self.list_colleges(university_id)
@@ -446,13 +461,16 @@ class PlatformService(BaseService):
                 lec_conds.append(Lecture.section_id.in_(sec_ids))
             if subj_ids:
                 lec_conds.append(Lecture.subject_id.in_(subj_ids))
+            total_lectures = int(s.scalar(
+                select(func.count(Lecture.id)).where(or_(*lec_conds))
+            ) or 0) if lec_conds else 0
             lec_rows = list(s.scalars(
                 select(Lecture).where(or_(*lec_conds)).order_by(Lecture.date.desc(), Lecture.id.desc()).limit(25)
             )) if lec_conds else []
             lec_ids = [l.id for l in lec_rows]
             att_counts = dict(s.execute(
                 select(Attendance.lecture_id, func.count(Attendance.id))
-                .where(Attendance.lecture_id.in_(lec_ids), Attendance.status.in_(["present", "late", "excused"]))
+                .where(Attendance.lecture_id.in_(lec_ids), Attendance.status.in_(AttendanceStatus.ATTENDED))
                 .group_by(Attendance.lecture_id)
             ).all()) if lec_ids else {}
             lectures_out = [{
@@ -462,11 +480,14 @@ class PlatformService(BaseService):
                 "subject": l.subject.name if l.subject else "",
                 "subject_code": l.subject.code if l.subject else "",
                 "section": sec_map[l.section_id].name if l.section_id in sec_map else "",
-                "instructor": l.instructor.name if l.instructor else "",
+                "instructor": l.instructor_name or (l.subject.instructor_name if l.subject else ""),
                 "status": l.status,
                 "attended": int(att_counts.get(l.id, 0)),
             } for l in lec_rows]
 
+            total_materials = int(s.scalar(
+                select(func.count(DepartmentMaterial.id)).where(DepartmentMaterial.department_id.in_(dept_ids))
+            ) or 0) if dept_ids else 0
             mat_rows = list(s.scalars(
                 select(DepartmentMaterial).where(DepartmentMaterial.department_id.in_(dept_ids))
                 .order_by(DepartmentMaterial.id.desc()).limit(25)
@@ -496,8 +517,8 @@ class PlatformService(BaseService):
                     "subjects": len(subj_ids),
                     "users": len(users_out),
                     "students": len(students_out),
-                    "lectures": len(lectures_out),
-                    "materials": len(materials_out),
+                    "lectures": total_lectures,
+                    "materials": total_materials,
                 },
                 "departments": depts_out,
                 "users": users_out,
@@ -554,22 +575,33 @@ class PlatformService(BaseService):
                 "activated_at": col.activated_at, "admin_username": created_uname,
             }
 
+    def _authorized_college(self, s, p, college_id: int) -> College:
+        col = s.get(College, college_id)
+        if col is None:
+            raise NotFoundError("College not found.")
+        if not p.is_platform_developer:
+            if not (p.is_university_admin and p.university_id == col.university_id):
+                raise PermissionDeniedError("university_admin_only")
+        return col
+
     def set_college_active(self, college_id: int, active: bool) -> dict:
         p = self.principal()
-        uid = self._resolve_university_id(p)
         with self.db.session() as s:
-            col = s.scalar(select(College).where(College.id == college_id, College.university_id == uid))
-            if col is None:
-                raise NotFoundError("College not found.")
+            col = self._authorized_college(s, p, college_id)
             col.is_active = bool(active)
+            if not col.is_active:
+                u_ids = list(s.scalars(select(User.id).where(User.college_id == college_id)))
+                if u_ids:
+                    s.execute(delete(UserSession).where(UserSession.user_id.in_(u_ids)))
             self.audit(s, "platform.college_status", principal=p, entity_type="college", entity_id=col.id,
                        details={"is_active": col.is_active})
-            return {"id": col.id, "is_active": col.is_active}
+            res = {"id": col.id, "is_active": col.is_active}
+        self.ctx.auth.invalidate_cache()
+        return res
 
     def update_college(self, college_id: int, *, name: str = "", admin_name: str = "",
                        admin_username: str = "", new_password: str = "") -> dict:
         p = self.principal()
-        uid = self._resolve_university_id(p)
         col_name = clean(name)
         aname = clean(admin_name)
         auser = clean(admin_username)
@@ -577,13 +609,13 @@ class PlatformService(BaseService):
         if apass:
             security.validate_password_strength(apass)
         with self.db.session() as s:
-            col = s.scalar(select(College).where(College.id == college_id, College.university_id == uid))
-            if col is None:
-                raise NotFoundError("College not found.")
+            col = self._authorized_college(s, p, college_id)
             if col_name:
                 col.name = v.required(col_name, "College name", "name", 160)
             admin_user = s.scalar(
-                select(User).where(User.college_id == college_id).order_by(User.id.asc()).limit(1)
+                select(User).join(Role)
+                .where(User.college_id == college_id, Role.name == ADMIN_ROLE)
+                .order_by(User.id.asc()).limit(1)
             )
             if admin_user is not None:
                 if aname:
@@ -607,15 +639,13 @@ class PlatformService(BaseService):
 
     def delete_college(self, college_id: int) -> None:
         p = self.principal()
-        uid = self._resolve_university_id(p)
         with self.db.session() as s:
-            col = s.scalar(select(College).where(College.id == college_id, College.university_id == uid))
-            if col is None:
-                raise NotFoundError("College not found.")
+            col = self._authorized_college(s, p, college_id)
             name = col.name
             self._cascade_delete_colleges(s, [college_id])
             self.audit(s, "platform.college_deleted", principal=p, entity_type="college", entity_id=college_id,
                        details={"name": name})
+        self.ctx.settings.invalidate()
         self.ctx.auth.invalidate_cache()
 
     # ---- Public Activation Link / Code ---------------------------------

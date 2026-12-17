@@ -1,5 +1,5 @@
 /* VAI Lightweight Service Worker — caches static UI shell, never caches /api/ responses */
-const CACHE = 'vai-shell-v13';
+const CACHE = 'vai-shell-v14';
 const STATIC_ASSETS = ['/static/vai-icon.svg', '/manifest.json'];
 
 self.addEventListener('install', event => {
@@ -18,16 +18,18 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/')) return;
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
   if (url.pathname.startsWith('/static/') || url.pathname === '/manifest.json') {
     event.respondWith(
-      caches.match(event.request).then(cached => cached || fetch(event.request).then(resp => {
-        if (resp && resp.ok) {
-          const copy = resp.clone();
-          caches.open(CACHE).then(c => c.put(event.request, copy));
-        }
-        return resp;
-      }))
+      caches.open(CACHE).then(cache =>
+        cache.match(event.request).then(cached => {
+          const network = fetch(event.request).then(resp => {
+            if (resp && resp.ok) cache.put(event.request, resp.clone());
+            return resp;
+          }).catch(() => cached);
+          return cached || network;
+        })
+      )
     );
   }
 });

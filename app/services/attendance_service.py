@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from app.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
+from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.permissions import P
 from app.models import (
     Attendance, AttendanceMethod, AttendanceStatus, Lecture, LectureStatus, Student, StudentStatus, Subject,
@@ -145,7 +145,16 @@ class AttendanceService(BaseService):
                 if not active:
                     return ScanResult(ScanOutcome.NO_SESSION, OUTCOME_TITLES[ScanOutcome.NO_SESSION],
                                       "No active lecture session is currently open.")
-                lecture_id = active[0].id
+                st_match = None
+                if lookup_num is not None:
+                    st_match = s.scalar(select(Student).where(func.lower(Student.student_number) == lookup_num.lower()))
+                else:
+                    lk = (uid or payload).strip().lower()
+                    st_match = s.scalar(select(Student).where(
+                        or_(func.lower(Student.nfc_uid) == lk, func.lower(Student.student_number) == lk)
+                    ))
+                match = next((l for l in active if st_match and l.section_id == st_match.section_id), active[0])
+                lecture_id = match.id
 
         if lookup_num is not None:
             return self._record(
@@ -178,11 +187,15 @@ class AttendanceService(BaseService):
                 return ScanResult(ScanOutcome.NO_SESSION, OUTCOME_TITLES[ScanOutcome.NO_SESSION],
                                   "Start the lecture session before scanning.", lecture=ldict)
             st = find_student(s)
+            if st is not None:
+                st_pred = scope.student_filter(s, p)
+                if st_pred is not None and s.scalar(select(Student.id).where(Student.id == st.id, st_pred)) is None:
+                    st = None
             if st is None:
                 self.audit(s, "attendance.rejected", principal=p, entity_type="lecture", entity_id=lec.id,
                            result="failure", details={"reason": "not_found", "method": method})
                 return ScanResult(ScanOutcome.NOT_FOUND, OUTCOME_TITLES[ScanOutcome.NOT_FOUND],
-                                  "This fingerprint is not linked to any student.", lecture=ldict)
+                                  "No matching student record was found.", lecture=ldict)
             sdict = student_dict(st)
             if st.status != StudentStatus.ACTIVE:
                 return ScanResult(ScanOutcome.INACTIVE, OUTCOME_TITLES[ScanOutcome.INACTIVE],
@@ -332,6 +345,8 @@ class AttendanceService(BaseService):
                 raise NotFoundError("Lecture not found.")
             if not scope.can_access_lecture(s, p, lec):
                 raise PermissionDeniedError(P.RECORD_ATTENDANCE)
+            if lec.status == LectureStatus.CLOSED and not p.has(P.MANAGE_ATTENDANCE):
+                raise ConflictError("Closed lectures can only be modified by an administrator.")
             st = s.get(Student, student_id)
             if st is None or st.section_id != lec.section_id:
                 raise ValidationError("Student does not belong to this lecture's section.")

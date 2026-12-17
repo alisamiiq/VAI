@@ -89,6 +89,9 @@ class SyncService(BaseService):
         without raising an unhandled crash so local offline work is uninterrupted.
         """
         p = self.authorize_any(P.MANAGE_BACKUP, P.MANAGE_SETTINGS, P.RECORD_ATTENDANCE, P.MANAGE_LECTURES)
+        if not p.is_platform_developer:
+            from app.core.exceptions import PermissionDeniedError
+            raise PermissionDeniedError("platform_developer_only")
         target_url = _normalise_db_url(remote_url) if remote_url else self._cloud_url()
         if not target_url:
             raise ValidationError("Cloud database URL is not configured. Add it in Settings -> Cloud Sync.")

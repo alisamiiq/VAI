@@ -184,7 +184,7 @@ class DepartmentMaterial(TimestampMixin, Base):
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     mime_type: Mapped[str] = mapped_column(String(120), default="application/pdf", nullable=False)
     file_size: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, deferred=True)
     uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     uploader_name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     downloads_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

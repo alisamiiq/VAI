@@ -97,18 +97,28 @@ class MaterialService(BaseService):
         if ext == ".pdf" and not content_bytes.lstrip()[:5].startswith(b"%PDF-"):
             raise ValidationError("الملف المرفوع ليس ملف PDF صالحاً.", field="file")
 
+        _EXT_MIME = {
+            ".pdf": "application/pdf",
+            ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".zip": "application/zip",
+        }
+        safe_mime = _EXT_MIME.get(ext, "application/octet-stream")
         with self.db.session() as s:
             dept = s.scalar(select(Department).where(Department.id == dept_id, scope.department_filter(s, p)))
             if dept is None:
                 raise NotFoundError("Department not found.")
-            subj = s.get(Subject, subject_id) if subject_id else None
+            subj = (
+                s.scalar(select(Subject).where(Subject.id == subject_id, scope.subject_tenant_filter(s, p)))
+                if subject_id else None
+            )
             mat = DepartmentMaterial(
                 department_id=dept.id,
                 subject_id=subj.id if subj else None,
                 title=clean_title,
                 description=clean(description)[:1000],
                 filename=raw_name,
-                mime_type=clean(mime_type)[:120] or "application/pdf",
+                mime_type=safe_mime,
                 file_size=len(content_bytes),
                 content=content_bytes,
                 uploaded_by=p.user_id,

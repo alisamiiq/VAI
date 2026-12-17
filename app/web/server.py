@@ -175,9 +175,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             return token, study
 
         def _resolve_study_mode(self, path: str, qs: dict[str, str], cookie_study: str) -> str:
-            if path == "/api/telegram/webhook/evening":
+            if path == "/api/telegram/webhook/evening" or path.startswith("/api/telegram/webhook/evening/"):
                 return "evening"
-            if path == "/api/telegram/webhook/morning":
+            if path == "/api/telegram/webhook/morning" or path.startswith("/api/telegram/webhook/morning/"):
                 return "morning"
             hdr = self.headers.get("X-VAI-Study")
             if hdr:
@@ -247,13 +247,23 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             self.wfile.write(body)
 
         def _send_bytes(self, data: bytes, content_type: str, filename: str | None = None) -> None:
+            safe_ct = "".join(c for c in str(content_type or "application/octet-stream") if c not in "\r\n")
             self.send_response(200)
             self._send_security_headers()
-            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Type", safe_ct)
             self.send_header("Content-Length", str(len(data)))
             if filename:
-                safe_fn = "".join(c for c in filename if c.isalnum() or c in "._-") or "export"
-                self.send_header("Content-Disposition", f'attachment; filename="{safe_fn}"')
+                self.send_header("Cache-Control", "private, no-store")
+                clean_fn = "".join(c for c in str(filename) if c not in '\r\n"\\/') or "export"
+                ascii_fn = "".join(c for c in clean_fn if c.isascii() and (c.isalnum() or c in "._-")) or "export"
+                if "." not in ascii_fn and "." in clean_fn:
+                    ext = clean_fn.rsplit(".", 1)[-1]
+                    if ext.isascii() and ext.isalnum():
+                        ascii_fn = f"{ascii_fn}.{ext}"
+                self.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="{ascii_fn}"; filename*=UTF-8\'\'{quote(clean_fn)}',
+                )
             self.end_headers()
             self.wfile.write(data)
 
@@ -475,8 +485,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 if method == "GET" and len(parts) == 4 and parts[2] == "me" and parts[3] == "profile":
                     self._send_json(services.students.profile(None))
                     return
-                if len(parts) >= 3:
-                    sid = _parse_int(parts[2])
+                if len(parts) >= 3 and (sid := _parse_int(parts[2])) is not None:
                     if method == "GET" and len(parts) == 4 and parts[3] == "profile":
                         self._send_json(services.students.profile(sid))
                         return
@@ -501,8 +510,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     b = self._read_json()
                     self._send_json(services.sections.create_department(b.get("name", "")), status=201)
                     return
-                if method == "DELETE" and len(parts) == 3:
-                    services.sections.delete_department(_parse_int(parts[2]))
+                if method == "DELETE" and len(parts) == 3 and (did := _parse_int(parts[2])) is not None:
+                    services.sections.delete_department(did)
                     self._send_json({"ok": True})
                     return
 
@@ -521,15 +530,19 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     return
                 if method == "POST" and len(parts) == 3 and parts[2] == "transfer":
                     b = self._read_json()
+                    to_id = _parse_int(str(b.get("to_section_id") or ""))
+                    if to_id is None:
+                        raise ValidationError("Select a target section.", field="to_section_id")
+                    raw_sids = b.get("student_ids")
+                    sids_list = [x for x in (_parse_int(str(i)) for i in raw_sids) if x is not None] if raw_sids else None
                     n = services.sections.transfer_students(
-                        int(b["to_section_id"]),
+                        to_id,
                         from_section_id=_parse_int(str(b.get("from_section_id") or "")),
-                        student_ids=[int(x) for x in b.get("student_ids", [])] if b.get("student_ids") else None,
+                        student_ids=sids_list,
                     )
                     self._send_json({"ok": True, "count": n})
                     return
-                if len(parts) >= 3:
-                    sid = _parse_int(parts[2])
+                if len(parts) >= 3 and (sid := _parse_int(parts[2])) is not None:
                     if method == "PUT" and len(parts) == 3:
                         b = self._read_json()
                         services.sections.save_section(sid, b.get("name", ""), b.get("department", ""),
@@ -562,8 +575,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     )
                     self._send_json({"id": sid}, status=201)
                     return
-                if len(parts) == 3:
-                    sid = _parse_int(parts[2])
+                if len(parts) == 3 and (sid := _parse_int(parts[2])) is not None:
                     if method == "PUT":
                         b = self._read_json()
                         services.subjects.save_subject(
@@ -592,8 +604,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     lec = services.lectures.quick_start(self._read_json())
                     self._send_json(lec, status=201)
                     return
-                if len(parts) >= 3:
-                    lid = _parse_int(parts[2])
+                if len(parts) >= 3 and (lid := _parse_int(parts[2])) is not None:
                     if method == "PUT" and len(parts) == 3:
                         services.lectures.save_lecture(lid, self._read_json())
                         self._send_json({"ok": True})
@@ -785,8 +796,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                                                    b.get("password", ""), int(b.get("role_id") or 0))
                     self._send_json(u, status=201)
                     return
-                if len(parts) >= 3:
-                    uid = _parse_int(parts[2])
+                if len(parts) >= 3 and (uid := _parse_int(parts[2])) is not None:
                     if method == "PUT" and len(parts) == 3:
                         b = self._read_json()
                         self._send_json(services.users.update_user(
@@ -818,8 +828,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     services.roles.save_role(None, b.get("name", ""), b.get("description", ""), b.get("permissions", []))
                     self._send_json({"ok": True}, status=201)
                     return
-                if len(parts) == 3:
-                    rid = _parse_int(parts[2])
+                if len(parts) == 3 and (rid := _parse_int(parts[2])) is not None:
                     if method == "PUT":
                         b = self._read_json()
                         services.roles.save_role(rid, b.get("name", ""), b.get("description", ""), b.get("permissions", []))
@@ -870,7 +879,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     self._send_json(services.sync.status())
                     return
                 if method == "POST" and sub == "now":
-                    self._send_json(services.sync.sync_now())
+                    b = self._read_json()
+                    self._send_json(services.sync.sync_now(remote_url=(b.get("remote_url") or "").strip() or None))
                     return
 
             # ---- Materials & Handouts (PDF) ----
@@ -1007,13 +1017,27 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             if res == "telegram":
                 sub = parts[2] if len(parts) > 2 else ""
                 if method == "POST" and sub == "webhook":
-                    col_id = _parse_int(parts[4]) if len(parts) >= 5 and parts[3] == "college" else None
-                    with services.telegram.run_for_college(col_id):
+                    tail = parts[3:]
+                    if tail and tail[0] in ("morning", "evening"):
+                        tail = tail[1:]
+                    col_id = _parse_int(tail[1]) if len(tail) >= 2 and tail[0] == "college" else None
+                    uni_id = _parse_int(tail[1]) if len(tail) >= 2 and tail[0] == "university" else None
+                    if tail and tail[0] == "college" and col_id is None:
+                        raise PermissionDeniedError("Invalid Telegram webhook college target.")
+                    if tail and tail[0] == "university" and uni_id is None:
+                        raise PermissionDeniedError("Invalid Telegram webhook university target.")
+                    ctx_mgr = (
+                        services.telegram.run_for_college(col_id) if col_id is not None
+                        else (services.telegram.run_for_university(uni_id) if uni_id is not None
+                              else services.telegram.run_for_college(None))
+                    )
+                    with ctx_mgr:
+                        if not services.telegram.is_configured():
+                            raise PermissionDeniedError("Telegram webhook is not configured for this target.")
                         expected = services.telegram.webhook_secret()
-                        if expected:
-                            got = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-                            if not secrets.compare_digest(got, expected):
-                                raise PermissionDeniedError("Invalid Telegram webhook secret.")
+                        got = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+                        if not expected or not secrets.compare_digest(got, expected):
+                            raise PermissionDeniedError("Invalid Telegram webhook secret.")
                         self._send_json(services.telegram.handle_update(self._read_json()))
                     return
                 if method == "GET" and sub == "status":

@@ -107,11 +107,16 @@ class LectureService(BaseService):
                 overlap = overlap.where(Lecture.id != lecture_id)
             if s.scalar(overlap) is not None:
                 raise ConflictError("This section already has a lecture during that time.", field="start_time")
-            instructor = s.get(User, instructor_user_id) if instructor_user_id else None
+            instructor = (
+                s.scalar(select(User).where(User.id == instructor_user_id, scope.user_tenant_filter(s, p)))
+                if instructor_user_id else None
+            )
             if instructor is None and p.is_instructor_scoped:
                 instructor = s.get(User, p.user_id)
             if lecture_id:
                 lec = self._lecture(s, lecture_id)
+                if not scope.can_access_lecture(s, p, lec):
+                    raise PermissionDeniedError(P.MANAGE_LECTURES)
                 if lec.status == LectureStatus.CLOSED:
                     raise ConflictError("Closed lectures cannot be edited.")
             else:
@@ -135,6 +140,8 @@ class LectureService(BaseService):
         p = self.authorize_any(P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES)
         with self.db.session() as s:
             lec = self._lecture(s, lecture_id)
+            if not scope.can_access_lecture(s, p, lec):
+                raise PermissionDeniedError(P.MANAGE_LECTURES)
             self._require_manage(s, p, subject_id=lec.subject_id, instructor_user_id=lec.instructor_user_id)
             records = s.scalar(select(func.count(Attendance.id)).where(Attendance.lecture_id == lecture_id))
             if records and not p.has(P.MANAGE_ATTENDANCE):
@@ -170,8 +177,13 @@ class LectureService(BaseService):
                 raise ValidationError("Select a section.", field="section_id")
             if section not in subject.sections:
                 subject.sections.append(section)
+            if p.is_instructor_scoped and subject.instructor_user_id != p.user_id:
+                raise PermissionDeniedError("You can only start lectures for your own subjects.")
 
-            instructor = s.get(User, instructor_user_id) if instructor_user_id else None
+            instructor = (
+                s.scalar(select(User).where(User.id == instructor_user_id, scope.user_tenant_filter(s, p)))
+                if instructor_user_id else None
+            )
             if instructor is None and p.is_instructor_scoped:
                 instructor = s.get(User, p.user_id)
 

@@ -79,10 +79,14 @@ def _ensure_excused_status_constraint(db: Database) -> None:
 
 
 def _ensure_stage_and_timing_columns(db: Database) -> None:
-    """Idempotently add stage (sections/students) and attendance_timing (lectures) columns."""
+    """Idempotently add schema evolution columns and drop legacy global unique constraints."""
+    import logging
+    _log = logging.getLogger("vai.bootstrap")
     stmts = [
         ("users", "university_id", "INTEGER"),
         ("users", "college_id", "INTEGER"),
+        ("audit_logs", "university_id", "INTEGER"),
+        ("audit_logs", "college_id", "INTEGER"),
         ("departments", "college_id", "INTEGER"),
         ("subjects", "college_id", "INTEGER"),
         ("sections", "stage", "VARCHAR(32) NOT NULL DEFAULT ''"),
@@ -90,22 +94,33 @@ def _ensure_stage_and_timing_columns(db: Database) -> None:
         ("students", "nfc_uid", "VARCHAR(64)"),
         ("lectures", "attendance_timing", "VARCHAR(16) NOT NULL DEFAULT ''"),
     ]
-    try:
-        with db.engine.begin() as conn:
-            if not db.is_sqlite and db.schema:
-                conn.execute(text(f'SET LOCAL search_path TO "{db.schema}"'))
-            for tbl, col, col_def in stmts:
+    for tbl, col, col_def in stmts:
+        try:
+            with db.engine.begin() as conn:
+                if not db.is_sqlite and db.schema:
+                    conn.execute(text(f'SET LOCAL search_path TO "{db.schema}"'))
                 if db.is_sqlite:
                     cols = {row[1] for row in conn.execute(text(f"PRAGMA table_info({tbl})")).all()}
                     if col not in cols:
                         conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN {col} {col_def}"))
                 else:
                     conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col} {col_def}"))
-            if not db.is_sqlite:
-                conn.execute(text("ALTER TABLE departments DROP CONSTRAINT IF EXISTS departments_name_key"))
-                conn.execute(text("ALTER TABLE subjects DROP CONSTRAINT IF EXISTS subjects_code_key"))
-    except Exception:
-        pass
+        except Exception as exc:
+            _log.warning("Schema migration skipped for %s.%s: %s", tbl, col, exc)
+    if not db.is_sqlite:
+        for drop_sql in (
+            "ALTER TABLE departments DROP CONSTRAINT IF EXISTS departments_name_key",
+            "ALTER TABLE departments DROP CONSTRAINT IF EXISTS uq_departments_name",
+            "ALTER TABLE subjects DROP CONSTRAINT IF EXISTS subjects_code_key",
+            "ALTER TABLE subjects DROP CONSTRAINT IF EXISTS uq_subjects_code",
+        ):
+            try:
+                with db.engine.begin() as conn:
+                    if db.schema:
+                        conn.execute(text(f'SET LOCAL search_path TO "{db.schema}"'))
+                    conn.execute(text(drop_sql))
+            except Exception as exc:
+                _log.warning("Constraint drop skipped (%s): %s", drop_sql, exc)
 
 
 def bootstrap(db: Database) -> None:

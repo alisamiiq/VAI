@@ -92,24 +92,57 @@ class DashboardService(BaseService):
                 rq = rq.where(lpred)
             recent = [record_dict(r) for r in s.scalars(rq).unique()]
 
-            # Absence warnings (10%+ First Warning, 15%+ Final Warning, 20%+ Dismissal Risk)
+            # Absence warnings (10%+ First Warning, 15%+ Final Warning, 20%+ Dismissal Risk) — bulk queries (no N+1)
             at_risk = []
             st_q = select(Student).where(Student.status == StudentStatus.ACTIVE)
             if spred is not None:
                 st_q = st_q.where(spred)
-            for st in s.scalars(st_q.limit(500)).unique():
-                st_s = analytics.student_stats(s, st)
-                if st_s["expected"] <= 0 or st_s["absent"] <= 0:
-                    continue
-                abs_pct = round(100.0 * st_s["absent"] / st_s["expected"], 1)
-                if abs_pct >= 10.0:
-                    level = "dismissal" if abs_pct >= 20.0 else ("final" if abs_pct >= 15.0 else "first")
-                    at_risk.append({
-                        "id": st.id, "student_number": st.student_number, "full_name": st.full_name,
-                        "section": st.section.name if st.section else "—",
-                        "absent": st_s["absent"], "expected": st_s["expected"],
-                        "absence_pct": abs_pct, "level": level,
-                    })
+            active_students = list(s.scalars(st_q.limit(500)).unique())
+            if active_students:
+                stu_ids = [st.id for st in active_students]
+                sec_ids = list({st.section_id for st in active_students if st.section_id})
+                held_q = (
+                    select(Lecture.section_id, func.count(Lecture.id))
+                    .where(Lecture.section_id.in_(sec_ids), Lecture.status.in_(analytics.HELD))
+                    .group_by(Lecture.section_id)
+                )
+                if lpred is not None:
+                    held_q = held_q.where(lpred)
+                held_by_sec = dict(s.execute(held_q).all()) if sec_ids else {}
+
+                att_q = (
+                    select(Attendance.student_id, Attendance.status, func.count(Attendance.id))
+                    .join(Lecture, Attendance.lecture_id == Lecture.id)
+                    .where(Attendance.student_id.in_(stu_ids))
+                    .group_by(Attendance.student_id, Attendance.status)
+                )
+                if lpred is not None:
+                    att_q = att_q.where(lpred)
+                stu_att: dict[int, dict[str, int]] = {}
+                for sid_a, st_code, cnt in s.execute(att_q).all():
+                    stu_att.setdefault(sid_a, {})[st_code] = cnt
+
+                for st in active_students:
+                    by_st = stu_att.get(st.id, {})
+                    present_c = by_st.get(AttendanceStatus.PRESENT, 0)
+                    late_c = by_st.get(AttendanceStatus.LATE, 0)
+                    excused_c = by_st.get(AttendanceStatus.EXCUSED, 0)
+                    absent_rec = by_st.get(AttendanceStatus.ABSENT, 0)
+                    attended_c = present_c + late_c
+                    held_c = held_by_sec.get(st.section_id, 0) if st.section_id else 0
+                    expected_c = max(held_c, attended_c + excused_c + absent_rec)
+                    absent_c = max(0, expected_c - attended_c - excused_c)
+                    if expected_c <= 0 or absent_c <= 0:
+                        continue
+                    abs_pct = round(100.0 * absent_c / expected_c, 1)
+                    if abs_pct >= 10.0:
+                        level = "dismissal" if abs_pct >= 20.0 else ("final" if abs_pct >= 15.0 else "first")
+                        at_risk.append({
+                            "id": st.id, "student_number": st.student_number, "full_name": st.full_name,
+                            "section": st.section.name if st.section else "—",
+                            "absent": absent_c, "expected": expected_c,
+                            "absence_pct": abs_pct, "level": level,
+                        })
             at_risk.sort(key=lambda x: -x["absence_pct"])
 
         with self.db.session() as s:
@@ -192,14 +225,17 @@ class DashboardService(BaseService):
                     select(Attendance).where(Attendance.lecture_id.in_(lec_ids_in_scope))
                 ))
                 for a in att_rows:
-                    lb = att_by_lec.setdefault(a.lecture_id, {"present": 0, "late": 0, "absent": 0})
-                    sb = att_by_student.setdefault(a.student_id, {"present": 0, "late": 0, "absent": 0})
+                    lb = att_by_lec.setdefault(a.lecture_id, {"present": 0, "late": 0, "excused": 0, "absent": 0})
+                    sb = att_by_student.setdefault(a.student_id, {"present": 0, "late": 0, "excused": 0, "absent": 0})
                     if a.status == AttendanceStatus.PRESENT:
                         lb["present"] += 1
                         sb["present"] += 1
                     elif a.status == AttendanceStatus.LATE:
                         lb["late"] += 1
                         sb["late"] += 1
+                    elif a.status == AttendanceStatus.EXCUSED:
+                        lb["excused"] += 1
+                        sb["excused"] += 1
                     elif a.status == AttendanceStatus.ABSENT:
                         lb["absent"] += 1
                         sb["absent"] += 1
@@ -220,15 +256,16 @@ class DashboardService(BaseService):
 
                     lectures_out: list[dict] = []
                     for lec in s_lectures:
-                        lc = att_by_lec.get(lec.id, {"present": 0, "late": 0, "absent": 0})
+                        lc = att_by_lec.get(lec.id, {"present": 0, "late": 0, "excused": 0, "absent": 0})
                         att_cnt = lc["present"] + lc["late"]
-                        exp_cnt = max(active_count, att_cnt + lc["absent"])
-                        abs_cnt = max(lc["absent"], max(0, exp_cnt - att_cnt)) if lec.status == LectureStatus.CLOSED else lc["absent"]
+                        exc_cnt = lc.get("excused", 0)
+                        exp_cnt = max(active_count, att_cnt + exc_cnt + lc["absent"])
+                        abs_cnt = max(lc["absent"], max(0, exp_cnt - att_cnt - exc_cnt)) if lec.status == LectureStatus.CLOSED else lc["absent"]
                         s_present += lc["present"]
                         s_late += lc["late"]
                         s_absent += abs_cnt
-                        s_expected += exp_cnt
-                        instr_name = lec.subject.instructor_name if lec.subject else ""
+                        s_expected += max(0, exp_cnt - exc_cnt)
+                        instr_name = lec.instructor_name or (lec.subject.instructor_name if lec.subject else "")
                         if not instr_name and lec.subject and lec.subject.instructor_user_id:
                             iu = user_by_id.get(lec.subject.instructor_user_id)
                             instr_name = iu.name if iu else ""

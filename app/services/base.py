@@ -99,6 +99,8 @@ class BaseService:
             details = json.dumps(details, ensure_ascii=False, default=str)
         s.add(AuditLog(
             user_id=principal.user_id if principal else None,
+            university_id=principal.university_id if principal else None,
+            college_id=principal.college_id if principal else None,
             actor=actor or (principal.username if principal else "system"),
             action=action,
             entity_type=entity_type,

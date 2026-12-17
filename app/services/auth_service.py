@@ -165,29 +165,100 @@ class AuthService(BaseService):
         principal = self.login(username, password, client=client)
         return self.ctx.tokens.get() or "", principal
 
-    def login_by_qr(self, qr_payload: str, *, client: str = "web") -> Principal:
+    def verify_credentials(self, username: str, password: str, *, client: str = "telegram") -> Principal:
+        """Verify username/password with full lockout, throttling & tenant checks (no web session)."""
+        uname = clean(username).lower()
+        if not uname or not password:
+            raise AuthenticationError("Enter both username and password.")
+        self._apply_throttle(uname)
+        max_attempts = int(self.ctx.settings.value("max_login_attempts"))
+        lockout = int(self.ctx.settings.value("lockout_minutes"))
+        now = datetime.now()
+        error: AuthenticationError | None = None
+        principal: Principal | None = None
+        with self.db.session() as s:
+            try:
+                user = s.scalar(select(User).where(User.username == uname))
+                if user is None:
+                    security.burn_verification_time(password)
+                    self._record_failure(uname)
+                    self.audit(s, "auth.login_failed", actor=uname[:64], result="failure",
+                               details={"reason": "invalid_credentials", "client": client})
+                    raise AuthenticationError("اسم المستخدم أو كلمة المرور غير صحيحة.")
+                if user.locked_until and user.locked_until > now:
+                    mins = max(1, int((user.locked_until - now).total_seconds() // 60) + 1)
+                    self.audit(s, "auth.login_failed", actor=uname, entity_type="user", entity_id=user.id,
+                               result="failure", details={"reason": "locked", "client": client})
+                    raise AuthenticationError(f"تم قفل الحساب مؤقتاً بسبب محاولات خاطئة. حاول بعد {mins} دقيقة.")
+                if not security.verify_password(user.password_hash, password):
+                    user.failed_attempts += 1
+                    reason = "invalid_credentials"
+                    if user.failed_attempts >= max_attempts:
+                        user.locked_until = now + timedelta(minutes=lockout * (2 ** min(3, user.failed_attempts // max_attempts - 1)))
+                        reason = "locked"
+                    self._record_failure(uname)
+                    self.audit(s, "auth.login_failed", actor=uname, entity_type="user", entity_id=user.id,
+                               result="failure", details={"reason": reason, "client": client})
+                    raise AuthenticationError("اسم المستخدم أو كلمة المرور غير صحيحة.")
+                if not user.is_active:
+                    raise AuthenticationError("هذا الحساب معطّل. تواصل مع الإدارة.")
+                if user.university_id is not None:
+                    uni = s.get(University, user.university_id)
+                    if uni is not None and not uni.is_active:
+                        raise AuthenticationError("تم إيقاف حساب هذه الجامعة مؤقتاً من قبل المطور.")
+                if user.college_id is not None:
+                    col = s.get(College, user.college_id)
+                    if col is not None and not col.is_active:
+                        raise AuthenticationError("تم إيقاف حساب هذه الكلية مؤقتاً من قبل إدارة الجامعة.")
+                if security.needs_rehash(user.password_hash):
+                    user.password_hash = security.hash_password(password)
+                user.failed_attempts = 0
+                user.locked_until = None
+                user.last_login_at = now
+                principal = self._principal_from(s, user, None)
+                self.audit(s, "auth.login", principal=principal, entity_type="user", entity_id=user.id,
+                           details={"client": client})
+            except AuthenticationError as exc:
+                error = exc
+        if error is not None or principal is None:
+            raise error or AuthenticationError("اسم المستخدم أو كلمة المرور غير صحيحة.")
+        self._throttle.pop(uname, None)
+        return principal
+
+    def login_by_qr(self, qr_payload: str, *, client: str = "web", create_session: bool = True) -> Principal:
         """Sign in a student directly using their signed VAI Attendance QR Code."""
         raw = (qr_payload or "").strip()
         if not raw:
             raise AuthenticationError("Scan or enter your VAI Student QR Code.")
-        self._apply_throttle("__qr_login__")
         secret = self.ctx.config.auth_secret or "VAI-QR-KEY"
         if not raw.upper().startswith("VAI:STU:"):
-            self._record_failure("__qr_login__")
             raise AuthenticationError("Invalid QR code. Please scan your official VAI Student Attendance Card.")
-        num, sig_ok = parse_student_qr(raw, secret=secret)
+        num, sig_ok = parse_student_qr(raw, secret=secret, allow_legacy_fallback=False)
+        throttle_key = f"__qr__:{(num or 'invalid').lower()}"
+        self._apply_throttle(throttle_key)
         if not num or not sig_ok:
-            self._record_failure("__qr_login__")
+            self._record_failure(throttle_key)
             raise AuthenticationError("QR signature verification failed. Please use a valid VAI card.")
 
         now = datetime.now()
         with self.db.session() as s:
             st = s.scalar(select(Student).where(func.lower(Student.student_number) == num.lower()))
             if st is None:
-                self._record_failure("__qr_login__")
+                self._record_failure(throttle_key)
                 raise AuthenticationError("Student record not found for this QR code.")
             if st.status != StudentStatus.ACTIVE:
                 raise AuthenticationError("Student account is not active.")
+
+            st_col_id = st.department.college_id if st.department else None
+            st_uni_id = None
+            if st_col_id is not None:
+                col = s.get(College, st_col_id)
+                if col is not None:
+                    st_uni_id = col.university_id
+                    if not col.is_active:
+                        raise AuthenticationError("تم إيقاف حساب هذه الكلية مؤقتاً.")
+                    if col.university and not col.university.is_active:
+                        raise AuthenticationError("تم إيقاف حساب هذه الجامعة مؤقتاً.")
 
             uname = st.student_number.strip().lower()
             stu_role = s.scalar(select(Role).where(Role.name == "Student"))
@@ -200,26 +271,40 @@ class AuthService(BaseService):
                     username=uname,
                     password_hash=security.hash_password(secrets.token_urlsafe(24)),
                     role_id=stu_role.id,
+                    university_id=st_uni_id,
+                    college_id=st_col_id,
                     is_active=True,
                 )
                 s.add(user)
                 s.flush()
-            elif not user.is_active:
-                raise AuthenticationError("This account is disabled. Contact your administrator.")
+            else:
+                if user.role_id != stu_role.id:
+                    raise AuthenticationError("QR login is only allowed for student accounts.")
+                if not user.is_active:
+                    raise AuthenticationError("This account is disabled. Contact your administrator.")
+                if st_col_id is not None and user.college_id is None:
+                    user.college_id = st_col_id
+                    user.university_id = st_uni_id
 
             user.last_login_at = now
-            token = security.new_session_token()
-            session = UserSession(
-                user_id=user.id, token_hash=security.token_digest(token),
-                client=f"{client}:qr"[:120], created_at=now, last_seen_at=now,
-                expires_at=now + timedelta(hours=12),
-            )
-            s.add(session)
-            s.flush()
-            self.audit(s, "auth.login_qr", actor=user.username, entity_type="user", entity_id=user.id,
-                       details={"student_number": st.student_number})
-            principal = self._principal_from(s, user, session.id)
-        self.ctx.tokens.set(token)
+            token: str | None = None
+            sess_id: int | None = None
+            if create_session:
+                token = security.new_session_token()
+                session = UserSession(
+                    user_id=user.id, token_hash=security.token_digest(token),
+                    client=f"{client}:qr"[:120], created_at=now, last_seen_at=now,
+                    expires_at=now + timedelta(hours=12),
+                )
+                s.add(session)
+                s.flush()
+                sess_id = session.id
+            principal = self._principal_from(s, user, sess_id)
+            self.audit(s, "auth.login_qr", principal=principal, entity_type="user", entity_id=user.id,
+                       details={"student_number": st.student_number, "client": client})
+        self._throttle.pop(throttle_key, None)
+        if token is not None:
+            self.ctx.tokens.set(token)
         return principal
 
     def issue_token_qr_login(self, qr_payload: str, *, client: str = "web") -> tuple[str, Principal]:
@@ -241,12 +326,24 @@ class AuthService(BaseService):
         self.ctx.tokens.set(None)
 
     # ---- session validation ------------------------------------------------
+    @staticmethod
+    def _is_tenant_active(s, user: User) -> bool:
+        if user.university_id is not None:
+            uni = s.get(University, user.university_id)
+            if uni is not None and not uni.is_active:
+                return False
+        if user.college_id is not None:
+            col = s.get(College, user.college_id)
+            if col is not None and not col.is_active:
+                return False
+        return True
+
     @contextlib.contextmanager
     def run_as_user(self, user_id: int):
         """Temporarily execute service calls under ``user_id`` (for Telegram / internal automation)."""
         with self.db.session() as s:
             user = s.get(User, user_id)
-            if user is None or not user.is_active:
+            if user is None or not user.is_active or not self._is_tenant_active(s, user):
                 raise AuthenticationError("Account is disabled or does not exist.")
             principal = self._principal_from(s, user, None)
         tok = self._override_principal.set(principal)
@@ -273,7 +370,8 @@ class AuthService(BaseService):
         with self.db.session() as s:
             sess = s.scalar(select(UserSession).where(UserSession.token_hash == digest))
             invalid = (sess is None or sess.revoked_at is not None or sess.expires_at <= now
-                       or not sess.user.is_active or now - sess.last_seen_at > timeout)
+                       or not sess.user.is_active or not self._is_tenant_active(s, sess.user)
+                       or now - sess.last_seen_at > timeout)
             if invalid:
                 if sess is not None and sess.revoked_at is None:
                     sess.revoked_at = now
@@ -289,8 +387,11 @@ class AuthService(BaseService):
                 self._cache.pop(digest, None)
             self.ctx.tokens.set(None)
             raise SessionExpiredError("Your session has expired. Please sign in again.")
+        now_m = time.monotonic()
         with self._lock:
-            self._cache[digest] = (time.monotonic(), principal)
+            if len(self._cache) > 512:
+                self._cache = {k: v for k, v in self._cache.items() if now_m - v[0] < self._PRINCIPAL_TTL}
+            self._cache[digest] = (now_m, principal)
         return principal
 
     def touch(self) -> None:

@@ -54,14 +54,14 @@ def export_report_to_excel(report: ReportData, destination: Path, *, university_
 
     # Banner
     ws.merge_cells(f"A1:{end_col}1")
-    ws["A1"] = f"VAI — {report.title}"
+    ws["A1"] = _safe_cell_value(f"VAI — {report.title}")
     ws["A1"].font = title_font
     ws["A1"].fill = banner_fill
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
     ws.row_dimensions[1].height = 30
 
     ws.merge_cells(f"A2:{end_col}2")
-    ws["A2"] = f"{university_name}  |  Period: {report.subtitle}  |  Generated: {datetime.now():%Y-%m-%d %H:%M}"
+    ws["A2"] = _safe_cell_value(f"{university_name}  |  Period: {report.subtitle}  |  Generated: {datetime.now():%Y-%m-%d %H:%M}")
     ws["A2"].font = sub_font
     ws["A2"].fill = banner_fill
     ws["A2"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
@@ -71,8 +71,8 @@ def export_report_to_excel(report: ReportData, destination: Path, *, university_
     row_idx = 4
     if report.summary:
         for col_i, (k, v) in enumerate(report.summary.items(), start=1):
-            c1 = ws.cell(row=row_idx, column=col_i, value=k)
-            c2 = ws.cell(row=row_idx + 1, column=col_i, value=v)
+            c1 = ws.cell(row=row_idx, column=col_i, value=_safe_cell_value(k))
+            c2 = ws.cell(row=row_idx + 1, column=col_i, value=_safe_cell_value(v))
             c1.font, c2.font = stat_label, stat_val
             c1.fill = c2.fill = stat_fill
             c1.alignment = c2.alignment = Alignment(horizontal="center", vertical="center")
@@ -139,7 +139,7 @@ def export_full_workbook(sheets: list[tuple[str, list[str], list[list]]], destin
         end_col = get_column_letter(ncols)
 
         ws.merge_cells(f"A1:{end_col}1")
-        ws["A1"] = f"VAI — {sheet_name}  |  {university_name}  |  {datetime.now():%Y-%m-%d %H:%M}"
+        ws["A1"] = _safe_cell_value(f"VAI — {sheet_name}  |  {university_name}  |  {datetime.now():%Y-%m-%d %H:%M}")
         ws["A1"].font = title_font
         ws["A1"].fill = banner_fill
         ws["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)

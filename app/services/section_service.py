@@ -100,6 +100,8 @@ class SectionService(BaseService):
     def save_section(self, section_id: int | None, name: str, department: str, subject_ids: list[int],
                      stage: str = "") -> int:
         p = self.authorize(P.MANAGE_SECTIONS)
+        if p.is_university_admin:
+            raise PermissionDeniedError("college_admin_only")
         name = v.required(name, "Section name", "name", 64)
         dept_name = v.required(department, "Department", "department", 120)
         stage_val = clean(stage)[:32]
@@ -120,12 +122,12 @@ class SectionService(BaseService):
                 sec = Section()
                 s.add(sec)
             sec.name, sec.department_id, sec.stage = name, dept.id, stage_val
-            if p.is_instructor_scoped:
-                allowed_subs = scope.subject_ids(s, p) or set()
+            allowed_subs = scope.subject_ids(s, p)
+            if allowed_subs is not None:
                 safe_sub_ids = [sid for sid in (subject_ids or []) if sid in allowed_subs]
             else:
                 safe_sub_ids = subject_ids or []
-            sec.subjects = list(s.scalars(select(Subject).where(Subject.id.in_(safe_sub_ids))))
+            sec.subjects = list(s.scalars(select(Subject).where(Subject.id.in_(safe_sub_ids)))) if safe_sub_ids else []
             s.flush()
             # Students follow their section's department (and stage when set).
             vals: dict = {"department_id": dept.id}
@@ -144,12 +146,7 @@ class SectionService(BaseService):
                 raise NotFoundError("Section not found.")
             if sec.id not in (scope.section_ids(s, p) or set()):
                 raise PermissionDeniedError("You can only manage sections in your own college.")
-            if target.id not in (scope.section_ids(s, p) or set()):
-                raise PermissionDeniedError("Target section belongs to another college.")
-            q = update(Student)
-            pred = scope.student_filter(s, p)
-            if pred is not None:
-                q = q.where(pred).where(Student.id.in_(student_ids or [-1]))
+            q = update(Student).where(Student.id.in_(student_ids or [-1]))
             pred = scope.student_filter(s, p)
             if pred is not None:
                 q = q.where(pred)

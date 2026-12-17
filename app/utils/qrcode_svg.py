@@ -223,12 +223,12 @@ def student_qr_payload(student_number: str, secret: str = "VAI-QR-KEY") -> str:
     return f"VAI:STU:{num}:{tag}"
 
 
-def parse_student_qr(raw: str, secret: str = "VAI-QR-KEY") -> tuple[str | None, bool]:
+def parse_student_qr(raw: str, secret: str = "VAI-QR-KEY", *, allow_legacy_fallback: bool = True) -> tuple[str | None, bool]:
     """Return ``(student_number, signature_ok)``.
 
     Accepts signed VAI cards (``VAI:STU:<num>:<tag>``) verified with the
-    active ``secret`` (plus legacy fallback ``VAI-QR-KEY`` for previously
-    printed cards) as well as plain university barcode/QR IDs.
+    active ``secret`` (plus optional legacy fallback ``VAI-QR-KEY`` for
+    attendance scanning of previously printed cards) as well as plain IDs.
     """
     txt = (raw or "").strip()
     if not txt:
@@ -238,7 +238,8 @@ def parse_student_qr(raw: str, secret: str = "VAI-QR-KEY") -> tuple[str | None, 
         if len(parts) != 4:
             return None, False
         num, tag = parts[2].strip(), parts[3].strip().upper()
-        for key in (secret, "VAI-QR-KEY"):
+        keys = (secret, "VAI-QR-KEY") if allow_legacy_fallback else (secret,)
+        for key in keys:
             expected = hmac.new(key.encode("utf-8"), num.encode("utf-8"), hashlib.sha256).hexdigest()[:8].upper()
             if hmac.compare_digest(tag, expected):
                 return num, True

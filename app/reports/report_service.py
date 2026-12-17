@@ -198,7 +198,7 @@ class ReportService(BaseService):
             rec_map = {
                 r.student_id: r for r in s.scalars(select(Attendance).where(Attendance.lecture_id == lec.id)).unique()
             }
-            present = late = absent = 0
+            present = late = excused = absent = 0
             rows = []
             for st in students:
                 rec = rec_map.get(st.id)
@@ -214,11 +214,14 @@ class ReportService(BaseService):
                         present += 1
                     elif rec.status == AttendanceStatus.LATE:
                         late += 1
+                    elif rec.status == AttendanceStatus.EXCUSED:
+                        excused += 1
                     else:
                         absent += 1
                 rows.append([st.student_number, st.full_name, lec.section.name, status_lbl, t_lbl, m_lbl])
             total = len(students)
             attended = present + late
+            effective_total = max(0, total - excused)
             title = f"{lec.subject.code} — {lec.section.name} ({fmt_date(lec.date)})"
             subtitle = (f"{lec.subject.name} | {fmt_time(lec.start_time)}-{fmt_time(lec.end_time)} "
                         f"| Room: {lec.room or '—'} | Instructor: {lec.instructor_name or lec.subject.instructor_name or '—'}")
@@ -227,5 +230,6 @@ class ReportService(BaseService):
                 ["Student ID", "Full Name", "Section", "Status", "Check-in Time", "Method"],
                 rows,
                 {"Enrolled": str(total), "Present": str(present), "Late": str(late),
-                 "Absent": str(absent), "Attendance Rate": fmt_percent(rate(attended, total))},
+                 "Excused": str(excused), "Absent": str(absent),
+                 "Attendance Rate": fmt_percent(rate(attended, effective_total))},
             )

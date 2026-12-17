@@ -150,11 +150,11 @@ class Principal:
 
     @property
     def is_platform_developer(self) -> bool:
-        return self.is_primary and self.university_id is None and self.college_id is None
+        return self.is_primary and self.role == ADMIN_ROLE and self.university_id is None and self.college_id is None
 
     @property
     def is_university_admin(self) -> bool:
-        return self.university_id is not None and self.college_id is None
+        return self.role == ADMIN_ROLE and self.university_id is not None and self.college_id is None
 
     def has(self, *perms: str) -> bool:
         return all(p in self.permissions for p in perms)

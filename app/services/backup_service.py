@@ -9,15 +9,22 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from app.core.exceptions import ValidationError
+from app.core.exceptions import PermissionDeniedError, ValidationError
 from app.core.permissions import P
 from app.models import Attendance, Department, Lecture, Section, Setting, Student, Subject
+from app.services import scope
 from app.services.base import BaseService
+
+_SECRET_SETTING_KEYS = frozenset({
+    "telegram_bot_token", "telegram_webhook_secret", "cloud_sync_url",
+})
 
 
 class BackupService(BaseService):
     def backup_database(self, destination: Path | None = None) -> Path:
         p = self.authorize(P.MANAGE_BACKUP)
+        if not p.is_platform_developer:
+            raise PermissionDeniedError("platform_developer_only")
         src = self.ctx.config.sqlite_path
         if src is None or not src.is_file():
             raise ValidationError("Direct database file backup is only available for SQLite. Use JSON export for cloud PostgreSQL.")
@@ -39,6 +46,8 @@ class BackupService(BaseService):
 
     def restore_database(self, source: Path) -> None:
         p = self.authorize(P.MANAGE_BACKUP)
+        if not p.is_platform_developer:
+            raise PermissionDeniedError("platform_developer_only")
         target = self.ctx.config.sqlite_path
         if target is None:
             raise ValidationError("File-level restore is only supported for local SQLite databases.")
@@ -70,29 +79,50 @@ class BackupService(BaseService):
             self.audit(s, "backup.restored", principal=p, entity_type="backup", details={"file": source.name})
 
     def export_json(self, destination: Path) -> Path:
-        """Export academic data & settings to portable JSON (excludes password hashes & sessions)."""
+        """Export tenant-scoped academic data to portable JSON (excludes secrets, hashes & sessions)."""
         p = self.authorize(P.MANAGE_BACKUP)
         with self.db.session() as s:
+            d_q = select(Department).where(scope.department_filter(s, p))
+            sec_ids = scope.section_ids(s, p)
+            sec_q = select(Section).where(Section.id.in_(sec_ids or {-1})) if sec_ids is not None else select(Section)
+            sub_q = select(Subject).where(scope.subject_tenant_filter(s, p))
+            st_q = select(Student)
+            if (stp := scope.student_filter(s, p)) is not None:
+                st_q = st_q.where(stp)
+            lec_q = select(Lecture)
+            if (lp := scope.lecture_filter(s, p)) is not None:
+                lec_q = lec_q.where(lp)
+            lecs_list = list(s.scalars(lec_q))
+            lec_ids_set = {x.id for x in lecs_list}
+            att_q = select(Attendance).where(Attendance.lecture_id.in_(lec_ids_set or {-1}))
+
+            safe_settings: dict = {}
+            if p.is_platform_developer:
+                for row in s.scalars(select(Setting)):
+                    base_k = row.key.split(":")[-1]
+                    if base_k not in _SECRET_SETTING_KEYS:
+                        safe_settings[row.key] = json.loads(row.value)
+
             payload = {
                 "format": "VAI-JSON-1",
                 "exported_at": datetime.now().isoformat(timespec="seconds"),
-                "departments": [{"id": d.id, "name": d.name, "code": d.code} for d in s.scalars(select(Department))],
+                "departments": [{"id": d.id, "name": d.name, "code": d.code} for d in s.scalars(d_q)],
                 "sections": [{"id": x.id, "name": x.name, "department_id": x.department_id,
-                              "subject_ids": [sub.id for sub in x.subjects]} for x in s.scalars(select(Section))],
+                              "subject_ids": [sub.id for sub in x.subjects]} for x in s.scalars(sec_q)],
                 "subjects": [{"id": x.id, "code": x.code, "name": x.name, "instructor_name": x.instructor_name}
-                             for x in s.scalars(select(Subject))],
+                             for x in s.scalars(sub_q)],
                 "students": [{"id": x.id, "student_number": x.student_number, "full_name": x.full_name,
                               "department_id": x.department_id, "section_id": x.section_id,
                               "phone": x.phone, "email": x.email, "fingerprint_id": x.fingerprint_id,
-                              "status": x.status} for x in s.scalars(select(Student))],
+                              "status": x.status} for x in s.scalars(st_q)],
                 "lectures": [{"id": x.id, "subject_id": x.subject_id, "section_id": x.section_id,
                               "instructor_name": x.instructor_name, "date": x.date.isoformat(),
                               "start_time": x.start_time.isoformat(), "end_time": x.end_time.isoformat(),
-                              "room": x.room, "status": x.status} for x in s.scalars(select(Lecture))],
+                              "room": x.room, "status": x.status} for x in lecs_list],
                 "attendance": [{"student_id": x.student_id, "lecture_id": x.lecture_id,
                                 "date": x.date.isoformat(), "recorded_at": x.recorded_at.isoformat(),
-                                "status": x.status, "method": x.method} for x in s.scalars(select(Attendance))],
-                "settings": {row.key: json.loads(row.value) for row in s.scalars(select(Setting))},
+                                "status": x.status, "method": x.method} for x in s.scalars(att_q)],
+                "settings": safe_settings,
             }
             self.audit(s, "backup.exported_json", principal=p, entity_type="backup",
                        details={"file": destination.name, "students": len(payload["students"])})
@@ -101,8 +131,10 @@ class BackupService(BaseService):
         return destination
 
     def import_json(self, source: Path) -> dict[str, int]:
-        """Merge academic entities from a VAI JSON export without duplicating existing keys."""
+        """Merge academic entities from a VAI JSON export scoped to the caller's tenant."""
         p = self.authorize(P.MANAGE_BACKUP)
+        if p.is_university_admin:
+            raise PermissionDeniedError("college_admin_only")
         if not source.is_file():
             raise ValidationError("Selected JSON file does not exist.")
         try:
@@ -112,13 +144,16 @@ class BackupService(BaseService):
         if data.get("format") != "VAI-JSON-1":
             raise ValidationError("Unrecognised VAI backup format.")
 
+        col_id = p.college_id
         counts = {"departments": 0, "sections": 0, "subjects": 0, "students": 0, "lectures": 0, "attendance": 0}
         with self.db.session() as s:
             dept_map: dict[int, int] = {}
             for d in data.get("departments", []):
-                obj = s.scalar(select(Department).where(Department.name == d["name"]))
+                dq = select(Department).where(Department.name == d["name"])
+                dq = dq.where(Department.college_id == col_id if col_id is not None else Department.college_id.is_(None))
+                obj = s.scalar(dq)
                 if obj is None:
-                    obj = Department(name=d["name"], code=d.get("code"))
+                    obj = Department(name=d["name"], code=d.get("code"), college_id=col_id)
                     s.add(obj)
                     s.flush()
                     counts["departments"] += 1
@@ -126,10 +161,12 @@ class BackupService(BaseService):
 
             subj_map: dict[int, Subject] = {}
             for sub in data.get("subjects", []):
-                obj = s.scalar(select(Subject).where(Subject.code == sub["code"]))
+                sq = select(Subject).where(Subject.code == sub["code"])
+                sq = sq.where(Subject.college_id == col_id if col_id is not None else Subject.college_id.is_(None))
+                obj = s.scalar(sq)
                 if obj is None:
                     obj = Subject(code=sub["code"], name=sub["name"],
-                                  instructor_name=sub.get("instructor_name") or "")
+                                  instructor_name=sub.get("instructor_name") or "", college_id=col_id)
                     s.add(obj)
                     s.flush()
                     counts["subjects"] += 1

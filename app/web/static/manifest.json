@@ -1,7 +1,7 @@
 {
   "name": "VAI — Verified Attendance Intelligence",
   "short_name": "VAI",
-  "description": "نظام الحضور الذكي للجامعات — البصمة وبطاقات QR",
+  "description": "نظام الحضور الذكي للجامعات — QR و NFC",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -15,7 +15,13 @@
       "src": "/static/vai-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/static/vai-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
     }
   ]
 }

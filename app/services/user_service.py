@@ -26,23 +26,26 @@ def _user_dict(u: User, primary_id: int | None = None) -> dict:
 
 class UserService(BaseService):
     @staticmethod
-    def _primary_admin_id(s) -> int | None:
-        """The very first Administrator created during initial setup (root owner)."""
-        return s.scalar(
-            select(User.id).join(Role).where(Role.name == ADMIN_ROLE).order_by(User.id.asc()).limit(1)
-        )
+    def _primary_admin_id(s, p=None) -> int | None:
+        """The first Administrator within the caller's exact tenant scope."""
+        q = select(User.id).join(Role).where(Role.name == ADMIN_ROLE)
+        if p is not None:
+            uni_pred = User.university_id == p.university_id if p.university_id is not None else User.university_id.is_(None)
+            col_pred = User.college_id == p.college_id if p.college_id is not None else User.college_id.is_(None)
+            q = q.where(uni_pred, col_pred)
+        return s.scalar(q.order_by(User.id.asc()).limit(1))
 
-    def _guard_primary(self, s, target_id: int, actor_id: int, *, allow_self_edit: bool = False) -> None:
-        primary_id = self._primary_admin_id(s)
+    def _guard_primary(self, s, target_id: int, p, *, allow_self_edit: bool = False) -> None:
+        primary_id = self._primary_admin_id(s, p)
         if primary_id is not None and target_id == primary_id:
-            if not (allow_self_edit and actor_id == primary_id):
+            if not (allow_self_edit and p.user_id == primary_id):
                 raise PermissionDeniedError("primary_administrator_protected")
 
     def list_users(self, search: str = "", role_id: int | None = None, status: str | None = None,
                    *, include_students: bool = False) -> list[dict]:
         p = self.authorize(P.MANAGE_USERS)
         with self.db.session() as s:
-            primary_id = self._primary_admin_id(s)
+            primary_id = self._primary_admin_id(s, p)
             q = select(User).join(Role).where(scope.user_tenant_filter(s, p)).order_by(User.id.asc())
             if not include_students:
                 q = q.where(Role.name != "Student")
@@ -106,7 +109,7 @@ class UserService(BaseService):
         if new_password:
             security.validate_password_strength(new_password)
         with self.db.session() as s:
-            self._guard_primary(s, user_id, p.user_id, allow_self_edit=True)
+            self._guard_primary(s, user_id, p, allow_self_edit=True)
             user = self._user(s, user_id, p)
             role = self._role(s, role_id)
             if s.scalar(select(User.id).where(User.username == uname, User.id != user_id)) is not None:
@@ -142,7 +145,7 @@ class UserService(BaseService):
             raise ValidationError("Passwords do not match.", field="confirm")
         security.validate_password_strength(password)
         with self.db.session() as s:
-            self._guard_primary(s, user_id, p.user_id, allow_self_edit=True)
+            self._guard_primary(s, user_id, p, allow_self_edit=True)
             user = self._user(s, user_id, p)
             user.password_hash = security.hash_password(password)
             user.password_changed_at = datetime.now()
@@ -151,11 +154,12 @@ class UserService(BaseService):
             if user.id != p.user_id:
                 self._revoke_sessions(s, user.id)
             self.audit(s, "user.password_changed", principal=p, entity_type="user", entity_id=user.id)
+        self.ctx.auth.invalidate_cache()
 
     def set_active(self, user_id: int, active: bool) -> dict:
         p = self.authorize(P.MANAGE_USERS)
         with self.db.session() as s:
-            self._guard_primary(s, user_id, p.user_id, allow_self_edit=False)
+            self._guard_primary(s, user_id, p, allow_self_edit=False)
             user = self._user(s, user_id, p)
             if not active:
                 if user.id == p.user_id:
@@ -174,7 +178,7 @@ class UserService(BaseService):
     def delete_user(self, user_id: int) -> None:
         p = self.authorize(P.MANAGE_USERS)
         with self.db.session() as s:
-            self._guard_primary(s, user_id, p.user_id, allow_self_edit=False)
+            self._guard_primary(s, user_id, p, allow_self_edit=False)
             user = self._user(s, user_id, p)
             if user.id == p.user_id:
                 raise ValidationError("You cannot delete your own account.")
@@ -188,13 +192,15 @@ class UserService(BaseService):
     # ---- helpers ---------------------------------------------------------
     def _get(self, user_id: int, p=None) -> dict:
         with self.db.session() as s:
-            return _user_dict(self._user(s, user_id, p), self._primary_admin_id(s))
+            return _user_dict(self._user(s, user_id, p), self._primary_admin_id(s, p))
 
     @staticmethod
     def _user(s, user_id: int, p=None) -> User:
         q = select(User).where(User.id == user_id)
         if p is not None:
-            q = q.where(scope.user_tenant_filter(s, p))
+            uni_pred = User.university_id == p.university_id if p.university_id is not None else User.university_id.is_(None)
+            col_pred = User.college_id == p.college_id if p.college_id is not None else User.college_id.is_(None)
+            q = q.where(uni_pred, col_pred)
         user = s.scalar(q)
         if user is None:
             raise NotFoundError("Account not found.")
@@ -218,6 +224,8 @@ class UserService(BaseService):
         q = (select(func.count(func.distinct(User.id))).join(Role).join(role_permissions).join(Permission)
              .where(Permission.code == P.MANAGE_USERS, User.is_active.is_(True), User.id != excluding))
         if p is not None:
-            q = q.where(scope.user_tenant_filter(s, p))
+            uni_pred = User.university_id == p.university_id if p.university_id is not None else User.university_id.is_(None)
+            col_pred = User.college_id == p.college_id if p.college_id is not None else User.college_id.is_(None)
+            q = q.where(uni_pred, col_pred)
         if not s.scalar(q):
             raise ValidationError("At least one active account must be able to manage users.")

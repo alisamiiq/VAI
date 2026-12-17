@@ -3,17 +3,22 @@ from __future__ import annotations
 
 from sqlalchemy import func, select
 
-from app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.permissions import ADMIN_ROLE, P
 from app.models import Permission, Role, User
+from app.services import scope
 from app.services.base import BaseService, clean
 
 
 class RoleService(BaseService):
     def list_roles(self) -> list[dict]:
-        self.authorize_any(P.MANAGE_USERS, P.MANAGE_ROLES)
+        p = self.authorize_any(P.MANAGE_USERS, P.MANAGE_ROLES)
         with self.db.session() as s:
-            counts = dict(s.execute(select(User.role_id, func.count(User.id)).group_by(User.role_id)).all())
+            counts = dict(s.execute(
+                select(User.role_id, func.count(User.id))
+                .where(scope.user_tenant_filter(s, p))
+                .group_by(User.role_id)
+            ).all())
             return [{
                 "id": r.id, "name": r.name, "description": r.description, "is_system": r.is_system,
                 "locked": r.name == ADMIN_ROLE, "permissions": sorted(r.permission_codes),
@@ -28,6 +33,8 @@ class RoleService(BaseService):
 
     def save_role(self, role_id: int | None, name: str, description: str, permissions: list[str]) -> None:
         p = self.authorize(P.MANAGE_ROLES)
+        if not p.is_platform_developer:
+            raise PermissionDeniedError("platform_developer_only")
         name = clean(name)
         if len(name) < 2:
             raise ValidationError("Role name is required.", field="name")
@@ -60,12 +67,14 @@ class RoleService(BaseService):
 
     def delete_role(self, role_id: int) -> None:
         p = self.authorize(P.MANAGE_ROLES)
+        if not p.is_platform_developer:
+            raise PermissionDeniedError("platform_developer_only")
         with self.db.session() as s:
             role = s.get(Role, role_id)
             if role is None:
                 raise NotFoundError("Role not found.")
-            if role.name == ADMIN_ROLE:
-                raise ValidationError("The Administrator role cannot be deleted.")
+            if role.name == ADMIN_ROLE or role.is_system:
+                raise ValidationError("System roles cannot be deleted.")
             if s.scalar(select(func.count(User.id)).where(User.role_id == role_id)):
                 raise ConflictError("Reassign the accounts using this role before deleting it.")
             name = role.name

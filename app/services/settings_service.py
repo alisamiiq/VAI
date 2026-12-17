@@ -8,7 +8,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.core.exceptions import ValidationError
+from app.core.exceptions import PermissionDeniedError, ValidationError
 from app.core.permissions import P
 from app.database.bootstrap import DEFAULT_SETTINGS
 from app.models import Setting
@@ -19,6 +19,27 @@ TELEGRAM_SCOPED_KEYS: frozenset[str] = frozenset({
     "telegram_webhook_secret",
     "telegram_admin_chat_id",
     "telegram_auto_send_excel",
+})
+
+COLLEGE_SCOPED_KEYS: frozenset[str] = frozenset({
+    "department_name",
+    "language",
+    "attendance_timing",
+    "late_threshold_minutes",
+    "auto_mark_absent",
+    "low_attendance_threshold",
+}) | TELEGRAM_SCOPED_KEYS
+
+DEVELOPER_ONLY_KEYS: frozenset[str] = frozenset({
+    "session_timeout_minutes",
+    "max_login_attempts",
+    "lockout_minutes",
+    "auto_backup",
+    "backup_retention",
+    "cloud_sync_url",
+    "auto_sync",
+    "university_name",
+    "college_name",
 })
 
 # key -> (type, min, max)
@@ -57,11 +78,10 @@ class SettingsService(BaseService):
     # ---- internal (trusted) access ------------------------------------
     @staticmethod
     def scoped_key(key: str, *, college_id: int | None = None, university_id: int | None = None) -> str:
-        if key in TELEGRAM_SCOPED_KEYS:
-            if college_id is not None:
-                return f"col:{college_id}:{key}"
-            if university_id is not None:
-                return f"uni:{university_id}:{key}"
+        if college_id is not None and key in COLLEGE_SCOPED_KEYS:
+            return f"col:{college_id}:{key}"
+        if university_id is not None and key in TELEGRAM_SCOPED_KEYS:
+            return f"uni:{university_id}:{key}"
         return key
 
     def _ensure_cache(self) -> dict[str, Any]:
@@ -74,20 +94,28 @@ class SettingsService(BaseService):
 
     def value_for_college(self, college_id: int | None, key: str) -> Any:
         cache = self._ensure_cache()
-        if college_id is not None and key in TELEGRAM_SCOPED_KEYS:
+        if college_id is not None and key in COLLEGE_SCOPED_KEYS:
             return cache.get(f"col:{college_id}:{key}", DEFAULT_SETTINGS.get(key))
+        return cache.get(key, DEFAULT_SETTINGS.get(key))
+
+    def value_for_university(self, university_id: int | None, key: str) -> Any:
+        cache = self._ensure_cache()
+        if university_id is not None and key in TELEGRAM_SCOPED_KEYS:
+            return cache.get(f"uni:{university_id}:{key}", DEFAULT_SETTINGS.get(key))
         return cache.get(key, DEFAULT_SETTINGS.get(key))
 
     def value(self, key: str) -> Any:
         cache = self._ensure_cache()
-        if key in TELEGRAM_SCOPED_KEYS:
+        if key in COLLEGE_SCOPED_KEYS:
             try:
                 p = self.ctx.auth.current_principal()
             except Exception:
                 p = None
-            if p is not None and (p.college_id is not None or p.university_id is not None):
-                sk = self.scoped_key(key, college_id=p.college_id, university_id=p.university_id)
-                return cache.get(sk, DEFAULT_SETTINGS.get(key))
+            if p is not None:
+                if p.college_id is not None:
+                    return cache.get(f"col:{p.college_id}:{key}", DEFAULT_SETTINGS.get(key))
+                if p.university_id is not None and key in TELEGRAM_SCOPED_KEYS:
+                    return cache.get(f"uni:{p.university_id}:{key}", DEFAULT_SETTINGS.get(key))
         return cache.get(key, DEFAULT_SETTINGS.get(key))
 
     def invalidate(self) -> None:
@@ -107,11 +135,23 @@ class SettingsService(BaseService):
         if not p.has(P.MANAGE_SETTINGS):
             out["telegram_bot_token"] = ""
             out["telegram_webhook_secret"] = ""
+            out["telegram_admin_chat_id"] = ""
+        if not p.is_platform_developer:
+            out["cloud_sync_url"] = ""
         return out
 
     def update(self, changes: dict[str, Any]) -> dict[str, Any]:
         p = self.authorize(P.MANAGE_SETTINGS)
         normalised = {k: self._coerce(k, v) for k, v in changes.items()}
+        if not p.is_platform_developer:
+            forbidden = [k for k in normalised if k in DEVELOPER_ONLY_KEYS and k not in ("university_name", "college_name")]
+            if forbidden:
+                raise PermissionDeniedError("platform_developer_only")
+            normalised = {
+                k: v for k, v in normalised.items()
+                if (p.college_id is not None and k in COLLEGE_SCOPED_KEYS)
+                or (p.university_id is not None and k in TELEGRAM_SCOPED_KEYS)
+            }
         with self.db.session() as s:
             for key, value in normalised.items():
                 db_key = self.scoped_key(key, college_id=p.college_id, university_id=p.university_id)

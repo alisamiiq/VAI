@@ -37,8 +37,10 @@ class SubjectService(BaseService):
             } for x in s.scalars(q).unique()]
 
     def save_subject(self, subject_id: int | None, code: str, name: str, instructor_name: str,
-                     instructor_user_id: int | None, section_ids: list[int]) -> int:
+                     instructor_user_id: int | None = None, section_ids: list[int] | None = None) -> int:
         p = self.authorize(P.MANAGE_SUBJECTS)
+        if p.is_university_admin:
+            raise PermissionDeniedError("college_admin_only")
         code = v.required(code, "Subject code", "code", 24).upper()
         name = v.required(name, "Subject name", "name", 160)
         with self.db.session() as s:
@@ -49,7 +51,7 @@ class SubjectService(BaseService):
                 raise ConflictError(f"Subject code {code} already exists.", field="code")
             instructor = None
             if instructor_user_id:
-                instructor = s.get(User, instructor_user_id)
+                instructor = s.scalar(select(User).where(User.id == instructor_user_id, scope.user_tenant_filter(s, p)))
                 if instructor is None:
                     raise ValidationError("Selected instructor account does not exist.", field="instructor_user_id")
             if subject_id:
@@ -62,16 +64,18 @@ class SubjectService(BaseService):
                 subj = Subject(college_id=p.college_id)
                 s.add(subj)
             subj.code, subj.name = code, name
+            allowed_secs = scope.section_ids(s, p)
             if p.is_instructor_scoped:
                 subj.instructor_user_id = p.user_id
                 subj.instructor_name = clean(instructor_name) or p.name
-                allowed_secs = scope.section_ids(s, p) or set()
-                safe_sec_ids = [sid for sid in (section_ids or []) if sid in allowed_secs]
             else:
                 subj.instructor_user_id = instructor.id if instructor else None
                 subj.instructor_name = clean(instructor_name) or (instructor.name if instructor else "")
+            if allowed_secs is not None:
+                safe_sec_ids = [sid for sid in (section_ids or []) if sid in allowed_secs]
+            else:
                 safe_sec_ids = section_ids or []
-            subj.sections = list(s.scalars(select(Section).where(Section.id.in_(safe_sec_ids))))
+            subj.sections = list(s.scalars(select(Section).where(Section.id.in_(safe_sec_ids)))) if safe_sec_ids else []
             s.flush()
             self.audit(s, "subject.edited" if subject_id else "subject.created", principal=p,
                        entity_type="subject", entity_id=subj.id, details={"code": code})
