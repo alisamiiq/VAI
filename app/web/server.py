@@ -350,9 +350,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     except SessionExpiredError:
                         pass
                     self._send_json({"has_administrator": has_admin, "user": me,
-                                     "study_mode": self._study_mode,
-                                     "biometric_device": services.biometric.device_name,
-                                     "is_mock_biometric": services.biometric.is_mock})
+                                     "study_mode": self._study_mode})
                     return
                 if method == "POST" and sub == "study-mode":
                     b = self._read_json()
@@ -762,8 +760,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     lectures = services.lectures.list_lectures()
                     records = services.attendance.list_records(limit=50000)
                     sheets = [
-                        ("Students", ["Student ID", "Full Name", "Department", "Section", "Phone", "Email", "Fingerprint ID", "Status"],
-                         [[s["student_number"], s["full_name"], s["department"], s["section"], s["phone"], s["email"], s["fingerprint_id"] or "—", s["status"]] for s in students]),
+                        ("Students", ["Student ID", "Full Name", "Department", "Section", "Phone", "Email", "NFC UID", "Status"],
+                         [[s["student_number"], s["full_name"], s["department"], s["section"], s["phone"], s["email"], s.get("nfc_uid") or "—", s["status"]] for s in students]),
                         ("Sections", ["Section", "Department", "Students", "Subjects"],
                          [[s["name"], s["department"], s["students"], s["subjects"]] for s in sections]),
                         ("Subjects", ["Code", "Subject Name", "Instructor", "Sections", "Lectures"],
@@ -994,6 +992,36 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     if len(parts) >= 4 and (cid := _parse_int(parts[3])) is not None:
                         if method == "GET" and len(parts) == 5 and parts[4] == "details":
                             self._send_json(services.platform.college_details(cid))
+                            return
+                        if method == "GET" and len(parts) == 5 and parts[4] == "excel":
+                            det = services.platform.college_details(cid)
+                            col = det["college"]
+                            banner = f"{col['university_name']} — {col['name']}" if col.get("university_name") else col["name"]
+                            sheets = [
+                                ("Departments", ["Department", "Sections", "Students", "Section Breakdown"],
+                                 [[d["name"], d["section_count"], d["student_count"],
+                                   " | ".join(f"{sc['name']} ({sc['students']})" for sc in d["sections"]) or "—"]
+                                  for d in det["departments"]]),
+                                ("Accounts", ["Name", "Username", "Role", "Status", "Created"],
+                                 [[u["name"], u["username"], u["role"], "Active" if u["is_active"] else "Disabled",
+                                   fmt_date(u["created_at"]) if u.get("created_at") else "—"]
+                                  for u in det["users"]]),
+                                ("Students", ["Student ID", "Full Name", "Department", "Section", "Stage", "Status"],
+                                 [[st["student_number"], st["full_name"], st["department"], st["section"],
+                                   st.get("stage") or "—", st["status"]]
+                                  for st in det["students"]]),
+                                ("Lectures", ["Date", "Time", "Subject", "Section", "Instructor", "Attended", "Status"],
+                                 [[l["date"], l["start_time"], f"{l['subject_code']} - {l['subject']}",
+                                   l["section"], l.get("instructor") or "—", l["attended"], l["status"]]
+                                  for l in det["lectures"]]),
+                            ]
+                            with tempfile.TemporaryDirectory() as td:
+                                out = export_full_workbook(sheets, Path(td) / f"VAI_College_{cid}.xlsx", university_name=banner)
+                                self._send_bytes(
+                                    out.read_bytes(),
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                    filename=f"VAI_College_{cid}.xlsx",
+                                )
                             return
                         if method == "POST" and len(parts) == 5 and parts[4] == "toggle":
                             b = self._read_json()

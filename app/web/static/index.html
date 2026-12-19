@@ -329,6 +329,52 @@
   tbody tr { transition: background 0.14s ease; }
   tbody tr:hover { background: rgba(56,189,248,0.06); }
 
+  /* Sleek Modern Card-Row Lists (Desktop + Mobile) */
+  .record-list { display: flex; flex-direction: column; gap: 10px; }
+  .record-row {
+    position: relative; overflow: hidden;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px 18px; flex-wrap: wrap;
+    padding: 14px 18px; padding-inline-start: 22px; border-radius: var(--radius-lg);
+    transition: transform 0.16s var(--ease-out), border-color 0.16s var(--ease-out), background 0.16s var(--ease-out), box-shadow 0.16s var(--ease-out);
+  }
+  .record-row::before {
+    content: ""; position: absolute; inset-inline-start: 6px; top: 11px; bottom: 11px; width: 3.5px; border-radius: 99px;
+    background: var(--row-accent, var(--cyan)); opacity: 0.85;
+  }
+  .record-row:hover { background: var(--glass-hover); border-color: var(--border-strong); transform: translate3d(0, -1px, 0); }
+  .record-row.st-present, .record-row.st-active { --row-accent: var(--emerald); }
+  .record-row.st-late, .record-row.st-suspended { --row-accent: var(--amber); }
+  .record-row.st-absent, .record-row.st-disabled, .record-row.st-withdrawn { --row-accent: var(--danger); }
+  .record-row.st-scheduled, .record-row.st-excused, .record-row.st-graduated { --row-accent: var(--cyan); }
+  .record-row.st-closed { --row-accent: var(--muted); }
+  .record-lead { display: flex; align-items: center; gap: 13px; min-width: 0; flex: 1 1 320px; }
+  .record-avatar {
+    width: 38px; height: 38px; border-radius: 11px; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px;
+    color: var(--cyan); background: rgba(56,189,248,0.12); border: 1px solid rgba(56,189,248,0.26);
+  }
+  .code-pill {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 5px 10px; border-radius: 10px; font-family: var(--mono); font-size: 12px; font-weight: 800;
+    color: var(--cyan); background: rgba(56,189,248,0.12); border: 1px solid rgba(56,189,248,0.26);
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .record-main { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1; text-align: start; }
+  .record-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .record-title { font-size: 14.5px; font-weight: 700; color: var(--text); line-height: 1.35; word-break: break-word; }
+  .record-meta { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; font-size: 12.2px; color: var(--muted); }
+  .meta-chip { display: inline-flex; align-items: center; gap: 5px; min-width: 0; line-height: 1.35; }
+  .meta-chip svg { flex-shrink: 0; opacity: 0.78; color: var(--cyan); }
+  .record-aside { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0; }
+  .record-stat {
+    display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 9px;
+    background: rgba(148,163,184,0.09); border: 1px solid var(--border);
+    font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--text-2); white-space: nowrap;
+  }
+  [data-theme="light"] .record-stat { background: rgba(15,23,42,0.045); }
+  .record-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .ico-inline { display: inline-flex; align-items: center; gap: 5px; }
+
   /* Calm Soft Badges (No noisy neon borders) */
   .badge { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 99px; font-size: 11px; font-weight: 700; text-transform: capitalize; border: none; white-space: nowrap; flex-shrink: 0; }
   .b-present, .b-active, .b-success { color: var(--emerald); background: rgba(52,211,153,0.13); }
@@ -515,6 +561,10 @@
     .tab-btn { flex: 1; text-align: center; min-height: 42px; padding: 8px 10px; font-size: 13px; }
     .table-card { padding: 6px 8px; -webkit-overflow-scrolling: touch; }
     th, td { white-space: nowrap; padding: 10px 10px; font-size: 12.8px; }
+    .record-row { padding: 13px 14px; padding-inline-start: 18px; gap: 11px; border-radius: 16px; }
+    .record-lead { flex: 1 1 100%; }
+    .record-aside { width: 100%; justify-content: space-between; padding-top: 10px; border-top: 1px solid var(--border); }
+    .record-actions { flex: 1; justify-content: flex-end; }
     .scanner-stage { padding: 14px; min-height: auto; }
     .scanner-ring-wrap { width: 192px; height: 192px; margin: 8px 0; }
     .scanner-ring { width: 152px; height: 152px; }
@@ -653,6 +703,17 @@ const ICONS = {
   camera: '<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.4-2h4.2l1.4 2h2A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/>',
   nfc: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M9 9.5a3.5 3.5 0 0 1 0 5"/><path d="M12 8a6 6 0 0 1 0 8"/><path d="M15 6.5a8.5 8.5 0 0 1 0 11"/>',
   shield: '<path d="M12 3l7 3v5c0 4.5-3 8.2-7 9.8C8 19.2 5 15.5 5 11V6l7-3z"/><path d="M9.5 12l1.8 1.8L15 10"/>',
+  bolt: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
+  building: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1M9 21v-3h6v3"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>',
+  pin: '<path d="M20 10c0 5-8 12-8 12s-8-7-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="2.5"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>',
 };
 function icon(name, size = 18) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
@@ -699,6 +760,7 @@ function resetSessionState() {
   window._deptsCache = [];
   window._uniRows = [];
   window._colRows = [];
+  window._colDetCache = {};
   window._matRows = [];
 }
 
@@ -760,7 +822,6 @@ function localizeMsg(msg) {
     'Administrator created. Please sign in.': 'تم إنشاء حساب المدير بنجاح. يمكنك تسجيل الدخول الآن.',
     'No active students in this section.': 'لا يوجد طلاب نشطون في هذه الشعبة.',
     'Select a lecture first.': 'يرجى اختيار محاضرة أولًا.',
-    'Selected student has no enrolled Fingerprint ID.': 'الطالب المحدد لا يملك معرف بصمة مسجّل.',
   };
   if (exact[s]) return exact[s];
   let m;
@@ -1536,7 +1597,7 @@ async function loadDashboard() {
           <div style="margin-top:6px;font-weight:700;font-size:15px">${esc(s.full_name)}</div>
           <div class="muted" style="margin-top:2px">${esc(s.student_number)} · ${esc(s.department)} · ${esc(s.section)}</div>
           <div class="muted" style="font-size:11.5px;margin-top:8px">${ar ? 'اعرض هذا الرمز مباشرةً على شاشة هاتفك لكاميرا الأستاذ لتسجيل حضورك.' : 'Show this QR code on your phone to the professor camera to check in.'}</div>
-          <button type="button" class="btn btn-sm btn-primary" style="margin-top:10px" onclick="navigator.clipboard?.writeText('${esc(card.qr_payload)}').then(()=>toast('${ar ? 'تم نسخ رمز دخول بوت تليجرام!' : 'Telegram login code copied!'}','success')).catch(()=>{})">${ar ? '🤖 نسخ رمز دخول بوت تليجرام' : '🤖 Copy Telegram Bot Login Code'}</button>
+          <button type="button" class="btn btn-sm btn-primary" style="margin-top:10px" onclick="navigator.clipboard?.writeText(${jsAttr(card.qr_payload)}).then(()=>toast(${jsAttr(ar ? 'تم نسخ رمز دخول بوت تليجرام!' : 'Telegram login code copied!')},'success')).catch(()=>{})">${icon('send', 14)} ${ar ? 'نسخ رمز دخول بوت تليجرام' : 'Copy Telegram Bot Login Code'}</button>
         </div>
         <div style="background:#fff;padding:10px;border-radius:14px;width:136px;height:136px;display:flex;align-items:center;justify-content:center;flex-shrink:0">${card.qr_svg}</div>
       </div>` : '';
@@ -1589,7 +1650,7 @@ async function loadDashboard() {
         ${instLine ? `<div class="page-sub">${esc(instLine)}</div>` : ''}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        ${d.can_record ? `<button class="btn btn-primary" onclick="quickStartLectureModal()">${ar ? '⚡ بدء محاضرة سريعة' : '⚡ Quick Start Lecture'}</button>` : ''}
+        ${d.can_record ? `<button class="btn btn-primary" onclick="quickStartLectureModal()">${icon('bolt', 15)} ${ar ? 'بدء محاضرة سريعة' : 'Quick Start Lecture'}</button>` : ''}
         <button class="btn" onclick="loadDashboard()">${ar ? 'تحديث' : 'Refresh'}</button>
       </div>
     </div>
@@ -1877,10 +1938,10 @@ function renderMaterialsCards(mats) {
           <span class="badge b-active">${esc(m.department)}</span>
         </div>
         ${m.description ? `<div class="muted" style="font-size:12.5px;line-height:1.5">${esc(m.description)}</div>` : ''}
-        <div class="muted" style="font-size:11.5px;display:flex;gap:8px;flex-wrap:wrap">
-          <span>📄 ${esc(m.filename)}</span>
+        <div class="muted" style="font-size:11.5px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <span class="ico-inline">${icon('file', 13)} ${esc(m.filename)}</span>
           <span>• ${fmtFileSize(m.file_size)}</span>
-          <span>• ⬇️ ${m.downloads_count || 0}</span>
+          <span class="ico-inline">${icon('download', 13)} ${m.downloads_count || 0}</span>
         </div>
         <div class="muted" style="font-size:11px">${ar ? 'بواسطة:' : 'By:'} ${esc(m.uploader_name)} • ${esc(String(m.created_at || '').slice(0, 10))}</div>
         <div class="entity-card-foot">
@@ -2008,14 +2069,38 @@ function renderStudentsTable(rows) {
   const host = document.getElementById('st-host'), can = hasPerm('manage_students');
   const ar = state.lang === 'ar';
   if (!rows.length) {
-    host.innerHTML = `<div class="glass empty-state">${icon('students', 38)}<div class="section-title">No Students Yet</div><div class="muted">Add your first student to begin tracking biometric attendance.</div>${can ? `<button class="btn btn-primary" onclick="editStudent()">Add Student</button>` : ''}</div>`;
+    host.innerHTML = `<div class="glass empty-state">${icon('students', 38)}<div class="section-title">${ar ? 'لا يوجد طلبة بعد' : 'No Students Yet'}</div><div class="muted">${ar ? 'أضف أول طالب لبدء تتبع الحضور ببطاقات QR و NFC.' : 'Add your first student to begin tracking QR & NFC attendance.'}</div>${can ? `<button class="btn btn-primary" onclick="editStudent(null, state.selSecId || null, state.selDeptName || '')">${ar ? 'إضافة طالب' : 'Add Student'}</button>` : ''}</div>`;
     return;
   }
-  host.innerHTML = `<div class="glass table-card"><table><thead><tr><th>Student ID</th><th>Full Name</th><th>Department</th><th>${ar ? 'المرحلة' : 'Stage'}</th><th>Section</th><th>${ar ? 'بطاقة NFC' : 'NFC UID'}</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-    ${rows.map(s => `<tr><td><b>${esc(s.student_number)}</b></td><td>${esc(s.full_name)}</td><td>${esc(s.department)}</td><td>${esc(s.stage || '—')}</td><td>${esc(s.section)}</td><td><code>${esc(s.nfc_uid || '—')}</code></td><td><span class="badge b-${s.status}">${s.status}</span></td>
-      <td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="viewProfile(${s.id})">Profile</button><button class="btn btn-ghost btn-sm" onclick="viewIdCard(${s.id})">ID Card (QR)</button>
-      ${can ? `<button class="btn btn-ghost btn-sm" onclick="transferSingleModal(${s.id},'${esc(s.full_name)}')">${ar ? 'نقل' : 'Transfer'}</button><button class="btn btn-ghost btn-sm" onclick="editStudent(${s.id})">Edit</button><button class="btn btn-danger btn-sm" onclick="delStudent(${s.id})">Delete</button>` : ''}</td></tr>`).join('')}
-  </tbody></table></div>`;
+  host.innerHTML = `<div class="record-list" role="list">
+    ${rows.map(s => {
+      const init = (s.full_name || 'S').trim().slice(0, 1).toUpperCase();
+      return `<div class="glass record-row st-${esc(s.status)}" role="listitem">
+        <div class="record-lead">
+          <div class="record-avatar">${esc(init)}</div>
+          <div class="record-main">
+            <div class="record-title-row">
+              <span class="record-title">${esc(s.full_name)}</span>
+              <code class="mono" style="font-size:11.8px;color:var(--cyan)">${esc(s.student_number)}</code>
+              <span class="badge b-${esc(s.status)}">${esc(ar ? (AR_DICT[s.status] || s.status) : s.status)}</span>
+            </div>
+            <div class="record-meta">
+              <span class="meta-chip">${icon('building', 13)} ${esc(s.department)}</span>
+              <span class="meta-chip">${icon('sections', 13)} ${esc(s.section)}${s.stage ? ` · ${esc(s.stage)}` : ''}</span>
+              ${s.nfc_uid ? `<span class="meta-chip">${icon('nfc', 13)} <code class="mono" style="font-size:11.5px">${esc(s.nfc_uid)}</code></span>` : ''}
+            </div>
+          </div>
+        </div>
+        <div class="record-aside">
+          <div class="record-actions">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="viewProfile(${s.id})">${ar ? 'الملف' : 'Profile'}</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="viewIdCard(${s.id})">${ar ? 'بطاقة QR' : 'ID Card (QR)'}</button>
+            ${can ? `<button type="button" class="btn btn-ghost btn-sm" onclick="transferSingleModal(${s.id},${jsAttr(s.full_name)})">${ar ? 'نقل' : 'Transfer'}</button><button type="button" class="btn btn-ghost btn-sm" onclick="editStudent(${s.id})">${ar ? 'تعديل' : 'Edit'}</button><button type="button" class="btn btn-danger btn-sm" onclick="delStudent(${s.id})">${ar ? 'حذف' : 'Delete'}</button>` : ''}
+          </div>
+        </div>
+      </div>`;
+    }).join('')}
+  </div>`;
 }
 
 async function transferSingleModal(studentId, studentName) {
@@ -2440,14 +2525,27 @@ async function viewProfile(id) {
 /* ---------- Subjects ---------- */
 async function loadSubjects() {
   const el = document.getElementById('page-subjects'), can = hasPerm('manage_subjects');
+  const ar = state.lang === 'ar';
   const [rows, secs] = await Promise.all([api('/subjects'), api('/sections').catch(() => [])]);
   window._subjectsCache = rows; window._sectionsCache = secs;
   el.innerHTML = `<div class="page-header"><div><div class="page-title">Subjects</div><div class="page-sub">Manage courses, instructors and section assignments</div></div>
     ${can ? `<button class="btn btn-primary" onclick="editSubject()">Add Subject</button>` : ''}</div>
-    ${rows.length ? `<div class="glass table-card"><table><thead><tr><th>Code</th><th>Subject Name</th><th>Instructor</th><th>Sections</th><th>Lectures</th><th>Actions</th></tr></thead><tbody>
-      ${rows.map(s => `<tr><td><b>${esc(s.code)}</b></td><td>${esc(s.name)}</td><td>${esc(s.instructor)}</td><td>${esc(s.sections)}</td><td>${s.lectures}</td>
-        <td><div style="display:flex;gap:6px;flex-wrap:wrap">${can ? `<button class="btn btn-ghost btn-sm" onclick="editSubject(${s.id})">Edit</button><button class="btn btn-danger btn-sm" onclick="delSubject(${s.id})">Delete</button>` : ''}</div></td></tr>`).join('')}
-    </tbody></table></div>` : `<div class="glass empty-state">${icon('subjects', 38)}<div class="section-title">No Subjects Yet</div><div class="muted">Create your first academic subject.</div>${can ? `<button class="btn btn-primary" onclick="editSubject()">Add Subject</button>` : ''}</div>`}`;
+    ${rows.length ? `<div class="card-grid">
+      ${rows.map(s => `<div class="glass glass-hover entity-card">
+        <div class="entity-card-head">
+          <div class="entity-card-title">${esc(s.name)}</div>
+          <span class="code-pill">${esc(s.code)}</span>
+        </div>
+        <div class="record-meta" style="flex-direction:column;align-items:flex-start;gap:6px">
+          <span class="meta-chip">${icon('user', 14)} ${ar ? 'الأستاذ:' : 'Instructor:'} <b style="color:var(--text)">${esc(s.instructor || (ar ? 'غير محدد' : 'Unassigned'))}</b></span>
+          <span class="meta-chip">${icon('sections', 14)} ${ar ? 'الشعب:' : 'Sections:'} <span>${esc(s.sections || (ar ? 'غير مرتبطة' : 'None'))}</span></span>
+        </div>
+        <div class="entity-card-foot">
+          <span class="record-stat">${icon('lectures', 13)} ${s.lectures} ${ar ? 'محاضرة' : 'lec.'}</span>
+          ${can ? `<div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-ghost btn-sm" onclick="editSubject(${s.id})">${ar ? 'تعديل' : 'Edit'}</button><button type="button" class="btn btn-danger btn-sm" onclick="delSubject(${s.id})">${ar ? 'حذف' : 'Delete'}</button></div>` : ''}
+        </div>
+      </div>`).join('')}
+    </div>` : `<div class="glass empty-state">${icon('subjects', 38)}<div class="section-title">No Subjects Yet</div><div class="muted">Create your first academic subject.</div>${can ? `<button class="btn btn-primary" onclick="editSubject()">Add Subject</button>` : ''}</div>`}`;
 }
 async function editSubject(id = null) {
   const ar = state.lang === 'ar';
@@ -2529,21 +2627,41 @@ async function printSectionCards(secId) {
 /* ---------- Lectures ---------- */
 async function loadLectures() {
   const el = document.getElementById('page-lectures');
+  const ar = state.lang === 'ar';
   const can = hasAny('manage_lectures','manage_assigned_lectures'), canRec = hasPerm('record_attendance');
   const [rows, subs, secs] = await Promise.all([api('/lectures'), api('/subjects').catch(()=>[]), api('/sections').catch(()=>[])]);
   window._lecturesCache = rows; window._subjectsCache = subs; window._sectionsCache = secs;
   el.innerHTML = `<div class="page-header"><div><div class="page-title">Lectures</div><div class="page-sub">Schedule lectures and open attendance sessions</div></div>
     ${can ? `<button class="btn btn-primary" onclick="editLecture()">Create Lecture</button>` : ''}</div>
-    ${rows.length ? `<div class="glass table-card"><table><thead><tr><th>Date</th><th>Time</th><th>Subject</th><th>Section</th><th>Room</th><th>Attendance</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-      ${rows.map(l => `<tr><td>${esc(l.date)}</td><td>${esc(l.start_time.slice(0,5))}-${esc(l.end_time.slice(0,5))}</td><td><b>${esc(l.subject_code)}</b> · ${esc(l.subject)}</td><td><b>${esc(l.section)}</b>${l.department ? ` <span class="muted">(${esc(l.department)})</span>` : ''}</td><td>${esc(l.room)}</td><td>${l.attended}/${l.enrolled}</td><td><span class="badge b-${l.status}">${l.status}</span></td>
-        <td><div style="display:flex;gap:6px;flex-wrap:wrap">
-          ${canRec && l.status==='scheduled' ? `<button class="btn btn-emerald btn-sm" onclick="startLecture(${l.id})">Start</button>` : ''}
-          ${canRec && l.status==='active' ? `<button class="btn btn-primary btn-sm" onclick="openScannerFor(${l.id})">Scanner</button><button class="btn btn-ghost btn-sm" onclick="closeLecture(${l.id})">Close</button>` : ''}
-          <a class="btn btn-ghost btn-sm" href="/api/lectures/${l.id}/print" target="_blank">Print / PDF</a>
-          <a class="btn btn-ghost btn-sm" href="/api/lectures/${l.id}/excel" download>Excel</a>
-          ${can ? `<button class="btn btn-danger btn-sm" onclick="delLecture(${l.id})">Delete</button>` : ''}
-        </div></td></tr>`).join('')}
-    </tbody></table></div>` : `<div class="glass empty-state">${icon('lectures', 38)}<div class="section-title">No Lectures Scheduled</div><div class="muted">Create a lecture and start its session to launch VAI Scanner.</div>${can ? `<button class="btn btn-primary" onclick="editLecture()">Create Lecture</button>` : ''}</div>`}`;
+    ${rows.length ? `<div class="record-list" role="list">
+      ${rows.map(l => `<div class="glass record-row st-${esc(l.status)}" role="listitem">
+        <div class="record-lead">
+          <span class="code-pill">${esc(l.subject_code)}</span>
+          <div class="record-main">
+            <div class="record-title-row">
+              <span class="record-title">${esc(l.subject)}</span>
+              <span class="badge b-${esc(l.status)}">${esc(ar ? (AR_DICT[l.status] || l.status) : l.status)}</span>
+            </div>
+            <div class="record-meta">
+              <span class="meta-chip">${icon('sections', 13)} <b style="color:var(--text-2)">${esc(l.section)}</b>${l.department ? ` · ${esc(l.department)}` : ''}</span>
+              <span class="meta-chip">${icon('calendar', 13)} <span class="mono">${esc(l.date)}</span></span>
+              <span class="meta-chip">${icon('clock', 13)} <span class="mono">${esc(l.start_time.slice(0,5))}–${esc(l.end_time.slice(0,5))}</span></span>
+              ${l.room && l.room !== '—' ? `<span class="meta-chip">${icon('pin', 13)} ${esc(l.room)}</span>` : ''}
+            </div>
+          </div>
+        </div>
+        <div class="record-aside">
+          <span class="record-stat" title="${ar ? 'الحاضرون من إجمالي الشعبة' : 'Attended / Enrolled'}">${icon('students', 13)} ${l.attended}/${l.enrolled}</span>
+          <div class="record-actions">
+            ${canRec && l.status==='scheduled' ? `<button type="button" class="btn btn-emerald btn-sm" onclick="startLecture(${l.id})">${ar ? 'بدء' : 'Start'}</button>` : ''}
+            ${canRec && l.status==='active' ? `<button type="button" class="btn btn-primary btn-sm" onclick="openScannerFor(${l.id})">${ar ? 'الماسح' : 'Scanner'}</button><button type="button" class="btn btn-ghost btn-sm" onclick="closeLecture(${l.id})">${ar ? 'إنهاء' : 'Close'}</button>` : ''}
+            <a class="btn btn-ghost btn-sm" href="/api/lectures/${l.id}/print" target="_blank">${ar ? 'طباعة / PDF' : 'Print / PDF'}</a>
+            <a class="btn btn-ghost btn-sm" href="/api/lectures/${l.id}/excel" download>${icon('download', 13)} ${ar ? 'إكسل' : 'Excel'}</a>
+            ${can ? `<button type="button" class="btn btn-danger btn-sm" onclick="delLecture(${l.id})">${ar ? 'حذف' : 'Delete'}</button>` : ''}
+          </div>
+        </div>
+      </div>`).join('')}
+    </div>` : `<div class="glass empty-state">${icon('lectures', 38)}<div class="section-title">No Lectures Scheduled</div><div class="muted">Create a lecture and start its session to launch VAI Scanner.</div>${can ? `<button class="btn btn-primary" onclick="editLecture()">Create Lecture</button>` : ''}</div>`}`;
 }
 function editLecture() {
   const subs = window._subjectsCache || [], secs = window._sectionsCache || [];
@@ -3004,7 +3122,7 @@ function localizeScanResult(res) {
       ? `${res.student.full_name} ينتمي إلى الشعبة ${res.student.section} وليس الشعبة ${res.lecture.section}.`
       : 'هذا الطالب مسجل في شعبة أخرى.';
   } else if (res.outcome === 'not_found') {
-    msg = msg.includes('QR') ? 'رمز QR غير صالح أو غير مرتبط بأي طالب.' : 'هذه البصمة أو البطاقة غير مرتبطة بأي طالب.';
+    msg = msg.includes('QR') ? 'رمز QR غير صالح أو غير مرتبط بأي طالب.' : 'هذه البطاقة غير مرتبطة بأي طالب.';
   } else if (res.outcome === 'no_session') {
     msg = 'ابدأ جلسة المحاضرة أولًا قبل تسجيل الحضور.';
   } else if (res.outcome === 'inactive') {
@@ -3107,14 +3225,42 @@ async function filterAttendanceRecords() {
     status: document.getElementById('ar-st')?.value || '',
   });
   const rows = await api('/attendance?' + qs.toString());
-  document.getElementById('ar-table-host').innerHTML = `<div class="glass table-card"><table><thead><tr><th>Date</th><th>Time</th><th>Student ID</th><th>Student</th><th>Subject</th><th>Section</th><th>Method</th><th>Status</th>${can?'<th>Actions</th>':''}</tr></thead><tbody>
+  const host = document.getElementById('ar-table-host');
+  if (!rows.length) {
+    host.innerHTML = `<div class="glass empty-state" style="padding:36px 20px">${icon('attendance', 34)}<div class="muted">${ar ? 'لا توجد سجلات حضور مطابقة للتصفية.' : 'No attendance records match the filters.'}</div></div>`;
+    return;
+  }
+  host.innerHTML = `<div class="record-list" role="list">
     ${rows.map(r => {
       const nxt = r.status === 'present' ? 'late' : 'present';
       const nxtLbl = ar ? (nxt === 'late' ? 'متأخر' : 'حاضر') : `Mark ${nxt}`;
-      return `<tr><td>${esc(r.date)}</td><td>${esc(String(r.time).slice(11,16))}</td><td>${esc(r.student_number)}</td><td><b>${esc(r.student)}</b></td><td>${esc(r.subject_code)}</td><td>${esc(r.section)}</td><td class="muted">${esc(ar ? (AR_DICT[r.method] || r.method) : r.method)}</td><td><span class="badge b-${r.status}">${esc(ar ? (AR_DICT[r.status] || r.status) : r.status)}</span></td>
-        ${can ? `<td><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="updateAttendanceStatus(${r.id},'${nxt}')">${esc(nxtLbl)}</button><button class="btn btn-ghost btn-sm" onclick="updateAttendanceStatus(${r.id},'excused')">${ar?'مجاز':'Excused'}</button><button class="btn btn-danger btn-sm" onclick="deleteAttendanceRecord(${r.id})">${ar?'حذف':'Delete'}</button></div></td>` : ''}</tr>`;
-    }).join('') || `<tr><td colspan="9" class="muted">${ar ? 'لا توجد سجلات حضور مطابقة للتصفية.' : 'No attendance records match the filters.'}</td></tr>`}
-  </tbody></table></div>`;
+      const init = (r.student || 'S').trim().slice(0, 1).toUpperCase();
+      const mIcon = r.method === 'nfc' ? 'nfc' : r.method === 'qr' ? 'camera' : 'attendance';
+      return `<div class="glass record-row st-${esc(r.status)}" role="listitem">
+        <div class="record-lead">
+          <div class="record-avatar">${esc(init)}</div>
+          <div class="record-main">
+            <div class="record-title-row">
+              <span class="record-title">${esc(r.student)}</span>
+              <code class="mono" style="font-size:11.8px;color:var(--cyan)">${esc(r.student_number)}</code>
+              <span class="badge b-${esc(r.status)}">${esc(ar ? (AR_DICT[r.status] || r.status) : r.status)}</span>
+            </div>
+            <div class="record-meta">
+              <span class="meta-chip">${icon('subjects', 13)} <b style="color:var(--text-2)">${esc(r.subject_code)}</b></span>
+              <span class="meta-chip">${icon('sections', 13)} ${esc(r.section)}</span>
+              <span class="meta-chip">${icon('calendar', 13)} <span class="mono">${esc(r.date)} · ${esc(String(r.time).slice(11,16))}</span></span>
+              <span class="meta-chip">${icon(mIcon, 13)} ${esc(ar ? (AR_DICT[r.method] || r.method) : r.method)}</span>
+            </div>
+          </div>
+        </div>
+        ${can ? `<div class="record-aside"><div class="record-actions">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="updateAttendanceStatus(${r.id},'${nxt}')">${esc(nxtLbl)}</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="updateAttendanceStatus(${r.id},'excused')">${ar ? 'مجاز' : 'Excused'}</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="deleteAttendanceRecord(${r.id})">${ar ? 'حذف' : 'Delete'}</button>
+        </div></div>` : ''}
+      </div>`;
+    }).join('')}
+  </div>`;
 }
 
 /* ---------- Reports Center & Excel Export ---------- */
@@ -3178,11 +3324,11 @@ window.previewInviteCode = async code => {
     const info = await api(`/platform/invite?code=${encodeURIComponent(c)}`);
     const ar = state.lang === 'ar';
     if (info.already_activated) {
-      box.textContent = ar ? '⚠️ هذا الحساب مفعّل مسبقاً — استخدم تبويب تسجيل الدخول.' : 'Already activated.';
+      box.textContent = ar ? 'هذا الحساب مفعّل مسبقاً — استخدم تبويب تسجيل الدخول.' : 'Already activated — use the Sign In tab.';
     } else if (info.type === 'university') {
-      box.textContent = ar ? `🏛️ تفعيل جامعة: ${info.name}` : `🏛️ Activating University: ${info.name}`;
+      box.textContent = ar ? `تفعيل جامعة: ${info.name}` : `Activating University: ${info.name}`;
     } else {
-      box.textContent = ar ? `🏫 تفعيل كلية: ${info.name} (${info.university_name})` : `🏫 Activating College: ${info.name} (${info.university_name})`;
+      box.textContent = ar ? `تفعيل كلية: ${info.name} (${info.university_name})` : `Activating College: ${info.name} (${info.university_name})`;
     }
   } catch (_) { box.textContent = ''; }
 };
@@ -3213,7 +3359,10 @@ async function loadUniversities() {
             <div class="entity-card-title">${esc(u.name)}</div>
             <span class="badge ${u.is_active ? 'b-present' : 'b-disabled'}">${u.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
           </div>
-          <div class="muted" style="font-size:12.5px">🏫 ${ar ? 'الكليات:' : 'Colleges:'} <b>${u.colleges}</b> · 👥 ${ar ? 'الحسابات:' : 'Users:'} <b>${u.users}</b></div>
+          <div class="muted" style="font-size:12.5px;display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+            <span class="meta-chip">${icon('building', 14)} ${ar ? 'الكليات:' : 'Colleges:'} <b>${u.colleges}</b></span>
+            <span class="meta-chip">${icon('students', 14)} ${ar ? 'الحسابات:' : 'Users:'} <b>${u.users}</b></span>
+          </div>
           <div class="muted" style="font-size:12px">${u.admin_username ? `${ar ? 'اسم المستخدم:' : 'Username:'} <code class="mono" style="color:var(--cyan)">${esc(u.admin_username)}</code>` : `${ar ? 'كود التفعيل:' : 'Invite:'} <code class="mono">${esc(u.invite_code)}</code>`}</div>
           <div class="entity-card-foot">
             <span class="muted" style="font-size:11px">${esc(String(u.created_at || '').slice(0, 10))}</span>
@@ -3332,6 +3481,8 @@ async function openCollegeDetailsModal(id) {
   try {
     const det = await api(`/platform/colleges/${id}/details`);
     const c = det.college || {}, cnt = det.counts || {};
+    window._colDetCache = window._colDetCache || {};
+    window._colDetCache[c.id] = c;
     const depts = det.departments || [], users = det.users || [], students = det.students || [], lectures = det.lectures || [];
     const tabBtn = (k, lbl) => `<button type="button" class="btn btn-sm ${k === 'depts' ? 'btn-primary' : 'btn-ghost'}" data-cdtab="${k}" onclick="switchColDetTab('${k}')">${lbl}</button>`;
     openModal(c.name || (ar ? 'تفاصيل الكلية' : 'College Details'), `
@@ -3344,6 +3495,11 @@ async function openCollegeDetailsModal(id) {
             </div>
           </div>
           <span class="badge ${c.is_active ? 'b-present' : 'b-disabled'}">${c.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <a class="btn btn-primary btn-sm" href="/api/platform/colleges/${c.id}/excel" download>${icon('download', 14)} ${ar ? 'تصدير بيانات الكلية (Excel)' : 'Export Excel (.xlsx)'}</a>
+          <button type="button" class="btn btn-sm" onclick="openEditCollegeModal(${c.id}, true)">${icon('edit', 14)} ${ar ? 'تعديل / كلمة المرور' : 'Edit / Reset Password'}</button>
+          <button type="button" class="btn btn-sm ${c.is_active ? 'btn-danger' : 'btn-emerald'}" onclick="toggleCollegeFromDetails(${c.id}, ${!c.is_active})">${icon('power', 14)} ${c.is_active ? (ar ? 'إيقاف الكلية' : 'Suspend') : (ar ? 'تفعيل الكلية' : 'Activate')}</button>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           ${tabBtn('depts', ar ? `الأقسام (${depts.length})` : `Depts (${depts.length})`)}
@@ -3412,7 +3568,10 @@ async function loadColleges() {
           <div class="entity-card-title">${esc(c.name)}</div>
           <span class="badge ${c.is_active ? 'b-present' : 'b-disabled'}">${c.is_active ? (ar ? 'مفعّلة' : 'Active') : (ar ? 'موقوفة' : 'Suspended')}</span>
         </div>
-        <div class="muted" style="font-size:12.5px">🏛️ ${ar ? 'الأقسام:' : 'Departments:'} <b>${c.departments}</b> · 🎓 ${ar ? 'الطلبة:' : 'Students:'} <b>${c.students}</b></div>
+        <div class="muted" style="font-size:12.5px;display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+          <span class="meta-chip">${icon('building', 14)} ${ar ? 'الأقسام:' : 'Departments:'} <b>${c.departments}</b></span>
+          <span class="meta-chip">${icon('students', 14)} ${ar ? 'الطلبة:' : 'Students:'} <b>${c.students}</b></span>
+        </div>
         <div class="muted" style="font-size:12px">${c.admin_username ? `${ar ? 'اسم المستخدم:' : 'Username:'} <code class="mono" style="color:var(--cyan)">${esc(c.admin_username)}</code>` : `${ar ? 'كود التفعيل:' : 'Invite:'} <code class="mono">${esc(c.invite_code)}</code>`}</div>
         <div class="entity-card-foot">
           <span class="muted" style="font-size:11px">${esc(String(c.created_at || '').slice(0, 10))}</span>
@@ -3454,9 +3613,9 @@ function openCreateCollegeModal() {
   };
 }
 
-function openEditCollegeModal(id) {
+function openEditCollegeModal(id, reopenDetails = false) {
   const ar = state.lang === 'ar';
-  const c = (window._colRows || []).find(x => x.id === id);
+  const c = (window._colRows || []).find(x => x.id === id) || (window._colDetCache || {})[id];
   if (!c) return;
   openModal(ar ? 'تعديل الكلية وإعادة تعيين كلمة المرور' : 'Edit College & Reset Password', `<form id="col-edit-form">
     <div class="field"><label class="field-lbl">${ar ? 'اسم الكلية *' : 'College Name *'}</label><input name="name" required value="${esc(c.name)}"/></div>
@@ -3481,9 +3640,23 @@ function openEditCollegeModal(id) {
       toast(fd.new_password
         ? (ar ? 'تم تحديث الكلية وتعيين كلمة المرور الجديدة ونسخها!' : 'College updated & new credentials copied!')
         : (ar ? 'تم تحديث بيانات الكلية بنجاح.' : 'College updated.'), 'success');
-      loadColleges();
+      if (state.page === 'colleges') loadColleges();
+      else if (state.page === 'universities') loadUniversities();
+      else if (state.page === 'dashboard') loadDashboard();
+      if (reopenDetails) openCollegeDetailsModal(id);
     } catch (err) { modalError(err.message); }
   };
+}
+async function toggleCollegeFromDetails(id, active) {
+  const ar = state.lang === 'ar';
+  try {
+    await api(`/platform/colleges/${id}/toggle`, { method: 'POST', body: { active } });
+    toast(active ? (ar ? 'تم تفعيل الكلية بنجاح.' : 'College activated.') : (ar ? 'تم إيقاف الكلية.' : 'College suspended.'), active ? 'success' : 'warning');
+    if (state.page === 'colleges') loadColleges();
+    else if (state.page === 'universities') loadUniversities();
+    else if (state.page === 'dashboard') loadDashboard();
+    openCollegeDetailsModal(id);
+  } catch (e) { toast(e.message, 'error'); }
 }
 async function toggleCollege(id, active) {
   try { await api(`/platform/colleges/${id}/toggle`, { method: 'POST', body: { active } }); loadColleges(); }
@@ -3701,19 +3874,43 @@ async function filterUsers() {
   });
   const users = await api('/users?' + qs.toString());
   window._usersCache = users;
-  document.getElementById('u-table-host').innerHTML = `<div class="glass table-card"><table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+  const host = document.getElementById('u-table-host');
+  if (!users.length) {
+    host.innerHTML = `<div class="glass empty-state" style="padding:36px 20px">${icon('accounts', 34)}<div class="muted">${ar ? 'لا توجد حسابات مطابقة.' : 'No accounts found.'}</div></div>`;
+    return;
+  }
+  host.innerHTML = `<div class="record-list" role="list">
     ${users.map(u => {
       const canTouch = !u.is_primary || state.user?.user_id === u.id;
-      const primTag = u.is_primary ? ` <span class="badge b-scheduled" style="font-size:10px;margin-inline-start:6px">${ar?'الحساب الرئيسي':'Primary'}</span>` : '';
-      return `<tr><td><b>${esc(u.name)}</b>${primTag}</td><td>@${esc(u.username)}</td><td>${esc(u.role)}</td><td><span class="badge b-${u.status.toLowerCase()}">${esc(ar ? (AR_DICT[u.status] || u.status) : u.status)}</span></td>
-      <td><div style="display:flex;gap:6px;flex-wrap:wrap">
-        ${canTouch ? `<button class="btn btn-ghost btn-sm" onclick="editAccountModal(${u.id})">Edit</button>
-        <button class="btn btn-emerald btn-sm" onclick="changePwModal(${u.id},${jsAttr(u.username)})">Change Password</button>` : ''}
-        ${!u.is_primary ? `<button class="btn btn-ghost btn-sm" onclick="toggleUser(${u.id},${!u.is_active})">${u.is_active?'Disable':'Enable'}</button>
-        <button class="btn btn-danger btn-sm" onclick="delUser(${u.id})">Delete</button>` : ''}
-      </div></td></tr>`;
-    }).join('') || `<tr><td colspan="5" class="muted">${ar ? 'لا توجد حسابات مطابقة.' : 'No accounts found.'}</td></tr>`}
-  </tbody></table></div>`;
+      const primTag = u.is_primary ? `<span class="badge b-scheduled">${ar ? 'الحساب الرئيسي' : 'Primary'}</span>` : '';
+      const init = (u.name || u.username || 'U').trim().slice(0, 1).toUpperCase();
+      const stCls = u.is_active ? 'active' : 'disabled';
+      return `<div class="glass record-row st-${stCls}" role="listitem">
+        <div class="record-lead">
+          <div class="record-avatar">${esc(init)}</div>
+          <div class="record-main">
+            <div class="record-title-row">
+              <span class="record-title">${esc(u.name)}</span>
+              <code class="mono" style="font-size:11.8px;color:var(--cyan)">@${esc(u.username)}</code>
+              ${primTag}
+              <span class="badge b-${stCls}">${esc(ar ? (AR_DICT[u.status] || u.status) : u.status)}</span>
+            </div>
+            <div class="record-meta">
+              <span class="meta-chip">${icon('shield', 13)} ${esc(ar ? (AR_DICT[u.role] || u.role) : u.role)}</span>
+            </div>
+          </div>
+        </div>
+        <div class="record-aside">
+          <div class="record-actions">
+            ${canTouch ? `<button type="button" class="btn btn-ghost btn-sm" onclick="editAccountModal(${u.id})">${ar ? 'تعديل' : 'Edit'}</button>
+            <button type="button" class="btn btn-emerald btn-sm" onclick="changePwModal(${u.id},${jsAttr(u.username)})">${ar ? 'تغيير الرمز' : 'Change Password'}</button>` : ''}
+            ${!u.is_primary ? `<button type="button" class="btn btn-ghost btn-sm" onclick="toggleUser(${u.id},${!u.is_active})">${u.is_active ? (ar ? 'تعطيل' : 'Disable') : (ar ? 'تفعيل' : 'Enable')}</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="delUser(${u.id})">${ar ? 'حذف' : 'Delete'}</button>` : ''}
+          </div>
+        </div>
+      </div>`;
+    }).join('')}
+  </div>`;
 }
 function editAccountModal(id = null) {
   const ar = state.lang === 'ar';
@@ -3763,7 +3960,7 @@ const AR_PERMS = {
   manage_lectures: ['إدارة جميع المحاضرات', 'إنشاء وإدارة وفتح وإغلاق كل المحاضرات في النظام'],
   manage_assigned_lectures: ['إدارة محاضرات الأستاذ', 'إنشاء وفتح وإغلاق محاضرات مواده فقط'],
   view_assigned_subjects: ['عرض المواد المسندة', 'مشاهدة مواده فقط وعزل بياناته عن بقية الأساتذة'],
-  record_attendance: ['تسجيل الحضور (الماسح)', 'استخدام ماسح VAI لتسجيل حضور الطلبة بالبصمة أو QR'],
+  record_attendance: ['تسجيل الحضور (الماسح)', 'استخدام ماسح VAI لتسجيل حضور الطلبة بالكاميرا QR أو NFC'],
   manage_attendance: ['تعديل وحذف سجلات الحضور', 'تعديل حالة الحضور أو حذف أي سجل حضور'],
   view_attendance: ['عرض سجلات الحضور', 'الاطلاع على سجلات الحضور والغياب'],
   view_reports: ['مركز التقارير', 'فتح مركز التقارير ومشاهدة الإحصائيات'],
@@ -4108,19 +4305,19 @@ const AR_DICT = {
   "Today's Lectures": "محاضرات اليوم", "Recent Check-Ins": "آخر عمليات الحضور",
   "No lectures scheduled for today.": "لا توجد محاضرات مجدولة اليوم.", "No attendance records yet.": "لا توجد سجلات حضور بعد.",
   "No attendance data yet": "لا توجد بيانات حضور بعد", "No data available": "لا توجد بيانات متاحة",
-  "Directory, biometric templates and individual profiles": "دليل الطلاب، معرفات البصمة والملفات الشخصية",
+  "Directory, QR/NFC cards and individual profiles": "دليل الطلاب، بطاقات QR و NFC والملفات الشخصية",
   "Add Student": "إضافة طالب", "Edit Student": "تعديل طالب", "Save Student": "حفظ الطالب",
   "Import Excel (.xlsx)": "استيراد من Excel", "Excel Template": "قالب Excel", "Print Cards (A4)": "بطاقات الشعبة (A4)",
   "Student ID": "الرقم الجامعي", "Student ID *": "الرقم الجامعي *", "Full Name": "الاسم الكامل", "Full Name *": "الاسم الكامل *",
   "Department": "القسم", "Department *": "القسم *", "Section": "الشعبة", "Section *": "الشعبة *",
-  "Phone": "رقم الهاتف", "Email": "البريد الإلكتروني", "Fingerprint ID": "معرف البصمة", "Enroll": "تسجيل بصمة",
+  "Phone": "رقم الهاتف", "Email": "البريد الإلكتروني",
   "Status": "الحالة", "Actions": "إجراءات", "Profile": "الملف", "ID Card (QR)": "بطاقة الحضور (QR)",
   "Copy QR Code": "نسخ رمز QR", "Print ID Card": "طباعة البطاقة", "Scan QR": "مسح QR",
   "Scanning QR Code...": "جارٍ قراءة رمز QR...", "Verifying Student ID Card": "جارٍ التحقق من بطاقة الحضور",
   "Edit": "تعديل", "Delete": "حذف", "Cancel": "إلغاء", "Close": "إغلاق",
   "All Sections": "كل الشعب", "All Subjects": "كل المواد", "All Statuses": "كل الحالات", "All Roles": "كل الأدوار",
   "Select Department": "اختر القسم", "Unassigned": "غير معيّن",
-  "No Students Yet": "لا يوجد طلاب بعد", "Add your first student to begin tracking biometric attendance.": "أضف أول طالب لبدء تتبع الحضور بالبصمة.",
+  "No Students Yet": "لا يوجد طلاب بعد", "Add your first student to begin tracking QR & NFC attendance.": "أضف أول طالب لبدء تتبع الحضور ببطاقات QR و NFC.",
   "Manage courses, instructors and section assignments": "إدارة المواد الدراسية والأساتذة والشعب المرتبطة",
   "Add Subject": "إضافة مادة", "Edit Subject": "تعديل مادة", "Save Subject": "حفظ المادة",
   "Code": "الرمز", "Subject Code *": "رمز المادة *", "Subject Name": "اسم المادة", "Subject Name *": "اسم المادة *",
@@ -4131,7 +4328,6 @@ const AR_DICT = {
   "Section Name *": "اسم أو رقم الشعبة *", "Section Name or Number *": "اسم أو رقم الشعبة *", "Linked Subjects": "المواد المرتبطة",
   "No Sections Yet": "لا توجد شعب بعد", "Create a section to group students and subjects.": "أنشئ شعبة لتنظيم الطلاب والمواد.",
   "Schedule lectures and open attendance sessions": "جدولة المحاضرات وفتح جلسات الحضور",
-  "Schedule lectures and open biometric attendance sessions": "جدولة المحاضرات وفتح جلسات الحضور",
   "Create Lecture": "إنشاء محاضرة", "Save Lecture": "حفظ المحاضرة", "Date": "التاريخ", "Date *": "التاريخ *",
   "Time": "الوقت", "Start *": "البداية *", "End *": "النهاية *", "Room": "القاعة", "Subject": "المادة", "Subject *": "المادة *",
   "Start": "بدء", "Scan": "مسح", "Scanner": "الماسح", "Start Session": "بدء الجلسة", "Close Session": "إنهاء الجلسة",
@@ -4184,7 +4380,7 @@ const AR_DICT = {
   "present": "حاضر", "late": "متأخر", "absent": "غائب", "excused": "مجاز", "scheduled": "مجدولة", "closed": "مغلقة",
   "success": "ناجح", "failure": "فشل", "suspended": "موقوف", "graduated": "متخرج", "withdrawn": "منسحب",
   "Present": "حاضر", "Late": "متأخر", "Absent": "غائب", "Excused": "مجاز بعذر", "Monthly Attendance": "الحضور الشهري", "Rate": "النسبة",
-  "Method": "الطريقة", "biometric": "بصمة", "qr": "QR", "nfc": "NFC", "manual": "يدوي", "system": "تلقائي",
+  "Method": "الطريقة", "qr": "QR", "nfc": "NFC", "manual": "يدوي", "system": "تلقائي",
   "Absence Warnings & Critical Alerts": "تنبيهات الغياب والإنذارات الحرجة",
   "First Warning (10%+)": "إنذار أول (10%+)", "Final Warning (15%+)": "إنذار نهائي (15%+)", "Dismissal Risk (20%+)": "حرمان بالغياب (20%+)",
   "Default Camera (Laptop / USB)": "الكاميرا الافتراضية (لابتوب / USB)",
@@ -4195,7 +4391,7 @@ const AR_DICT = {
 const AR_PLACEHOLDERS = {
   "Full Name": "الاسم الكامل", "e.g. admin": "مثال: admin", "Min 8 chars, mixed": "8 أحرف على الأقل (أحرف وأرقام)",
   "Repeat password": "أعد إدخال كلمة المرور", "Enter username": "أدخل اسم المستخدم", "Enter password": "أدخل كلمة المرور",
-  "Search name, Student ID or fingerprint...": "ابحث بالاسم أو الرقم الجامعي أو البصمة...",
+  "Search name, Student ID or NFC...": "ابحث بالاسم أو الرقم الجامعي أو بطاقة NFC...",
   "Search student, ID or subject...": "ابحث بالطالب أو الرقم أو المادة...",
   "Search by name or username...": "ابحث بالاسم أو اسم المستخدم...",
   "Auto-filled if section selected": "يُملأ تلقائيًا عند اختيار الشعبة",

@@ -1381,6 +1381,46 @@ class TestVAICore(unittest.TestCase):
             with op.open(Request(f"http://127.0.0.1:{port}/api/materials/{mat_resp['id']}/download")) as dl:
                 self.assertEqual(dl.read(), pdf)
                 self.assertIn("filename*=UTF-8''", dl.headers.get("Content-Disposition", ""))
+            # Auth status should not expose legacy biometric hardware keys
+            st_payload = json.loads(op.open(Request(f"http://127.0.0.1:{port}/api/auth/status")).read())
+            self.assertNotIn("biometric_device", st_payload)
+            self.assertNotIn("is_mock_biometric", st_payload)
+            # College Details Excel export: allowed for Developer & owning University Admin, 403 for other University Admin
+            uni_a = json.loads(op.open(Request(
+                f"http://127.0.0.1:{port}/api/platform/universities",
+                data=json.dumps({"name": "Uni A", "admin_name": "UA", "admin_username": "uni_a", "admin_password": "UniAPass123"}).encode(),
+                headers={"Content-Type": "application/json", "X-VAI-CSRF": "1"}, method="POST",
+            )).read())
+            uni_b = json.loads(op.open(Request(
+                f"http://127.0.0.1:{port}/api/platform/universities",
+                data=json.dumps({"name": "Uni B", "admin_name": "UB", "admin_username": "uni_b", "admin_password": "UniBPass123"}).encode(),
+                headers={"Content-Type": "application/json", "X-VAI-CSRF": "1"}, method="POST",
+            )).read())
+            col_a = json.loads(op.open(Request(
+                f"http://127.0.0.1:{port}/api/platform/colleges",
+                data=json.dumps({"name": "Col A", "university_id": uni_a["id"], "admin_name": "CA", "admin_username": "col_a", "admin_password": "ColAPass123"}).encode(),
+                headers={"Content-Type": "application/json", "X-VAI-CSRF": "1"}, method="POST",
+            )).read())
+            dev_xlsx = op.open(Request(f"http://127.0.0.1:{port}/api/platform/colleges/{col_a['id']}/excel")).read()
+            self.assertTrue(dev_xlsx.startswith(b"PK\x03\x04"))
+            self.assertGreater(len(dev_xlsx), 500)
+            op_ua = build_opener(HTTPCookieProcessor(CookieJar()))
+            op_ua.open(Request(
+                f"http://127.0.0.1:{port}/api/auth/login",
+                data=json.dumps({"username": "uni_a", "password": "UniAPass123"}).encode(),
+                headers={"Content-Type": "application/json", "X-VAI-CSRF": "1"}, method="POST",
+            )).read()
+            ua_xlsx = op_ua.open(Request(f"http://127.0.0.1:{port}/api/platform/colleges/{col_a['id']}/excel")).read()
+            self.assertTrue(ua_xlsx.startswith(b"PK\x03\x04"))
+            op_ub = build_opener(HTTPCookieProcessor(CookieJar()))
+            op_ub.open(Request(
+                f"http://127.0.0.1:{port}/api/auth/login",
+                data=json.dumps({"username": "uni_b", "password": "UniBPass123"}).encode(),
+                headers={"Content-Type": "application/json", "X-VAI-CSRF": "1"}, method="POST",
+            )).read()
+            with self.assertRaises(HTTPError) as ctx_xls:
+                op_ub.open(Request(f"http://127.0.0.1:{port}/api/platform/colleges/{col_a['id']}/excel"))
+            self.assertEqual(ctx_xls.exception.code, 403)
         finally:
             httpd.shutdown()
             httpd.server_close()
