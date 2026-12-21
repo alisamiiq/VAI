@@ -179,7 +179,7 @@ class SettingsPage(BasePage):
         tl = QVBoxLayout(team_card)
         tl.setContentsMargins(20, 18, 20, 18)
         tl.setSpacing(6)
-        tt = QLabel("فريق التطوير والهندسة")
+        tt = QLabel("فريق العمل")
         tt.setProperty("role", "section")
         t1 = QLabel("مطور ومصمم النظام: علي سامي مهنا الحسيني")
         t2 = QLabel("المساهمون في العمل: محمد وسام خميس · زيد عباس محمد")
