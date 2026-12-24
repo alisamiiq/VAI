@@ -2053,14 +2053,29 @@ const STAGES_AR = ['المرحلة الأولى', 'المرحلة الثانية
 async function openStudentTelegramBot(btn) {
   const ar = state.lang === 'ar';
   const orig = btn ? btn.innerHTML : '';
-  if (btn) { btn.disabled = true; btn.textContent = ar ? 'جارٍ فتح البوت...' : 'Opening bot...'; }
+  if (btn) { btn.disabled = true; btn.textContent = ar ? 'جارٍ التجهيز...' : 'Preparing...'; }
   try {
     const res = await api('/telegram/student-link', { method: 'POST', body: {} });
-    if (res && res.url) {
-      window.location.href = res.url;
+    if (!res || !res.url) {
+      throw new Error(ar ? 'تعذّر إنشاء رابط بوت تيليجرام.' : 'Could not create Telegram bot link.');
     }
+    const safeUrl = esc(res.url);
+    const botLbl = res.bot_username ? `@${esc(res.bot_username)}` : 'VAI System';
+    openModal(ar ? 'ربط حسابك ببوت تيليجرام' : 'Connect Telegram Bot', `
+      <div style="text-align:center;padding:8px 4px">
+        <div class="muted" style="margin-bottom:14px;line-height:1.6">
+          ${ar
+            ? `اضغط على الزر أدناه لفتح بوت <b>${botLbl}</b> في تيليجرام، ثم اضغط <b>Start</b> ليُربط حسابك تلقائياً.`
+            : `Tap below to open <b>${botLbl}</b> in Telegram, then tap <b>Start</b> to link your account automatically.`}
+        </div>
+        <a class="btn btn-primary" style="width:100%;height:44px;justify-content:center;text-decoration:none" href="${safeUrl}" target="_blank" rel="noopener" onclick="setTimeout(closeModal,600)">
+          ${icon('send', 16)} <span>${ar ? 'فتح تيليجرام الآن' : 'Open Telegram Now'}</span>
+        </a>
+      </div>
+    `);
+    try { window.location.href = res.url; } catch (_) {}
   } catch (err) {
-    toast(err.message, 'error');
+    toast(err.message || (ar ? 'حدث خطأ أثناء الاتصال بالخادم.' : 'Server error'), 'error');
   } finally {
     if (btn) { btn.disabled = false; btn.innerHTML = orig; }
   }
