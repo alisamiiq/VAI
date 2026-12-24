@@ -227,7 +227,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             return payload
 
         def _send_json(self, data, status: int = 200, *, set_cookie: str | None = None,
-                       clear_cookie: bool = False, set_study_mode: str | None = None) -> None:
+                       clear_cookie: bool = False, set_study_mode: str | None = None,
+                       cookie_max_age: int | None = None) -> None:
             body = json.dumps(data, ensure_ascii=False, default=_json_default).encode("utf-8")
             self.send_response(status)
             self._send_security_headers()
@@ -236,7 +237,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             self.send_header("Cache-Control", "no-store")
             sec_flag = "; Secure" if self._is_https() else ""
             if set_cookie is not None:
-                self.send_header("Set-Cookie", f"{COOKIE_NAME}={set_cookie}; HttpOnly; SameSite=Strict; Path=/{sec_flag}")
+                age_flag = f"; Max-Age={int(cookie_max_age)}" if cookie_max_age else ""
+                self.send_header("Set-Cookie", f"{COOKIE_NAME}={set_cookie}; HttpOnly; SameSite=Strict; Path=/{age_flag}{sec_flag}")
             elif clear_cookie:
                 self.send_header("Set-Cookie", f"{COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{sec_flag}")
             if set_study_mode is not None:
@@ -382,21 +384,23 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     return
                 if method == "POST" and sub == "login-qr":
                     b = self._read_json()
+                    remember = bool(b.get("remember_me"))
                     mode = normalise_study_mode(b.get("study_mode") or self._study_mode)
                     svc = _get_services(mode)
                     try:
-                        token, p = svc.auth.issue_token_qr_login(b.get("qr_payload", ""), client="web")
+                        token, p = svc.auth.issue_token_qr_login(b.get("qr_payload", ""), client="web", remember_me=remember)
                     except AuthenticationError:
                         if not isinstance(services_or_registry, StudyModeRegistry):
                             raise
                         other = "evening" if mode == "morning" else "morning"
                         svc = _get_services(other)
-                        token, p = svc.auth.issue_token_qr_login(b.get("qr_payload", ""), client="web")
+                        token, p = svc.auth.issue_token_qr_login(b.get("qr_payload", ""), client="web", remember_me=remember)
                         mode = other
                     self._send_json({
                         "study_mode": mode,
                         "user": _principal_json(p),
-                    }, set_cookie=token, set_study_mode=mode)
+                    }, set_cookie=token, set_study_mode=mode,
+                        cookie_max_age=(30 * 86400 if remember else None))
                     return
                 if method == "POST" and sub == "logout":
                     services.auth.logout()
@@ -470,8 +474,40 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     uni = str(cfg.get("university_name") or "VAI")
                     col = str(cfg.get("college_name") or "")
                     banner = f"{uni} — {col}" if col else uni
+                    from app.models import Attendance as _Att
+                    from sqlalchemy import select as _sel
+                    warn_rows: list[list] = []
+                    row_ids = [r["id"] for r in rows]
+                    if row_ids:
+                        with services.db.session() as _s:
+                            att_all = list(_s.scalars(_sel(_Att).where(_Att.student_id.in_(row_ids))))
+                            agg: dict[int, tuple[int, int]] = {}
+                            for a in att_all:
+                                ab, ex = agg.get(a.student_id, (0, 0))
+                                agg[a.student_id] = (ab + (1 if a.status == "absent" else 0), ex + 1)
+                        w_idx = 0
+                        for r in rows:
+                            ab, ex = agg.get(r["id"], (0, 0))
+                            if ex == 0:
+                                continue
+                            pct = round(100.0 * ab / ex, 1)
+                            if pct >= 10.0:
+                                w_idx += 1
+                                lvl = "خطر حرمان (20%+)" if pct >= 20.0 else ("إنذار نهائي (15%+)" if pct >= 15.0 else "إنذار أول (10%+)")
+                                warn_rows.append([
+                                    w_idx, r.get("student_number") or "", r.get("full_name") or "",
+                                    r.get("department") or "", r.get("section") or "",
+                                    ab, ex, f"{pct}%", lvl,
+                                ])
+                    sheets = [("الطلاب", cols, data_rows)]
+                    if warn_rows:
+                        sheets.append((
+                            "المنذرون بالغياب",
+                            ["التسلسل", "الرقم الجامعي", "اسم الطالب", "القسم", "الشعبة", "عدد الغياب", "إجمالي المحاضرات", "نسبة الغياب", "مستوى الإنذار"],
+                            warn_rows,
+                        ))
                     with tempfile.TemporaryDirectory() as td:
-                        out = export_full_workbook([("الطلاب", cols, data_rows)], Path(td) / "VAI_All_Students.xlsx", university_name=banner)
+                        out = export_full_workbook(sheets, Path(td) / "VAI_All_Students.xlsx", university_name=banner)
                         payload = out.read_bytes()
                     self._send_bytes(
                         payload,

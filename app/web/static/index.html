@@ -1261,6 +1261,10 @@ async function showAuth() {
           <div class="field"><label class="field-lbl">${ar ? 'أو الصق رمز البطاقة / قارئ USB' : 'Or paste / scan QR payload'}</label>
             <input id="qr-login-in" name="qr_payload" required autocomplete="off" placeholder="VAI:STU:..."/>
           </div>
+          <label class="check-row" style="margin:2px 0 10px;padding:6px 2px;background:transparent;border:none;font-size:13px">
+            <input type="checkbox" id="qr-remember" checked/>
+            <span>${ar ? 'تذكر هذا الجهاز (إبقاء تسجيل الدخول 30 يوماً)' : 'Remember this device (keep signed in for 30 days)'}</span>
+          </label>
           <button class="btn btn-primary" id="qr-login-btn" style="width:100%;height:42px" type="submit">${ar ? 'دخول الطالب' : 'Sign In as Student'}</button>
         </form>
       </div>`}`;
@@ -1389,9 +1393,10 @@ async function scanAuthQrFromImage(input) {
 async function submitQrLogin(payload) {
   const card = document.getElementById('auth-card'), btn = document.getElementById('qr-login-btn'), errEl = document.getElementById('auth-err');
   const ar = state.lang === 'ar';
+  const rememberMe = document.getElementById('qr-remember')?.checked !== false;
   if (btn) { btn.disabled = true; btn.textContent = ar ? 'جارٍ التحقق...' : 'Verifying...'; }
   try {
-    const res = await api('/auth/login-qr', { method: 'POST', body: { qr_payload: payload, study_mode: state.studyMode || 'morning' } });
+    const res = await api('/auth/login-qr', { method: 'POST', body: { qr_payload: payload, study_mode: state.studyMode || 'morning', remember_me: rememberMe } });
     if (res.study_mode) state.studyMode = res.study_mode;
     stopAuthQrCam();
     enterApp(res.user);
@@ -1495,7 +1500,11 @@ async function loadDashboard() {
     const ar = state.lang === 'ar';
     let profHTML = `<div class="glass" style="padding:28px"><div class="section-title">${ar ? 'حضورك الشخصي' : 'Your Attendance'}</div><p class="muted" style="margin-top:6px">${ar ? 'افتح قسم الحضور من القائمة الجانبية لعرض سجلاتك.' : 'Open the Attendance tab in the sidebar to view your attendance history.'}</p></div>`;
     try {
-      const p = await api('/students/me/profile'), s = p.student, st = p.stats;
+      const [p, mats] = await Promise.all([
+        api('/students/me/profile'),
+        api('/materials').catch(() => []),
+      ]);
+      const s = p.student, st = p.stats;
       const card = await api(`/students/${s.id}/id-card`).catch(() => null);
       const absPct = st.expected > 0 ? Math.round((1000 * st.absent) / st.expected) / 10 : 0;
       const warnHTML = absPct >= 10 ? `<div class="glass" style="padding:14px 18px;border-color:${absPct>=20?'var(--danger)':absPct>=15?'var(--amber)':'var(--cyan)'}">
@@ -1513,6 +1522,27 @@ async function loadDashboard() {
         </div>
         <div style="background:#fff;padding:10px;border-radius:14px;width:136px;height:136px;display:flex;align-items:center;justify-content:center;flex-shrink:0">${card.qr_svg}</div>
       </div>` : '';
+      const subjRows = (p.by_subject || []).map(b => {
+        const rate = b.rate ?? 0;
+        const barCol = b.absence_pct >= 20 ? 'var(--danger)' : b.absence_pct >= 10 ? 'var(--amber)' : 'var(--emerald)';
+        return `<div class="feed-row" style="flex-direction:column;align-items:stretch;gap:6px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <div><b>${esc(b.subject_code)}</b> — ${esc(b.subject)}</div>
+            <div style="display:flex;align-items:center;gap:8px">
+              ${b.absence_pct >= 10 ? `<span class="badge ${b.absence_pct>=20?'b-error':'b-warning'}">${ar ? `غياب ${b.absence_pct}%` : `Abs ${b.absence_pct}%`}</span>` : ''}
+              <b style="color:${barCol}">${rate}%</b>
+            </div>
+          </div>
+          <div style="height:6px;border-radius:99px;background:rgba(148,163,184,0.18);overflow:hidden">
+            <div style="height:100%;width:${Math.min(100, Math.max(0, rate))}%;background:${barCol};border-radius:99px"></div>
+          </div>
+          <div class="muted" style="font-size:11.5px">${ar ? `حاضر: ${b.present} · متأخر: ${b.late} · مجاز: ${b.excused} · غائب: ${b.absent}` : `Present: ${b.present} · Late: ${b.late} · Excused: ${b.excused} · Absent: ${b.absent}`}</div>
+        </div>`;
+      }).join('') || `<div class="muted">${ar ? 'لا توجد مواد مسجلة بعد.' : 'No subject records yet.'}</div>`;
+      const matItems = (mats || []).slice(0, 6).map(m => `<div class="feed-row">
+        <div style="min-width:0"><b>${esc(m.title)}</b><div class="muted" style="font-size:11.5px">${esc(m.filename || '')}${m.description ? ` · ${esc(m.description)}` : ''}</div></div>
+        <a class="btn btn-primary btn-sm" href="/api/materials/${m.id}/download" download>${icon('download', 14)} ${ar ? 'تحميل' : 'Download'}</a>
+      </div>`).join('') || `<div class="muted">${ar ? 'لا توجد ملفات مرفوعة لقسمك حالياً.' : 'No handouts uploaded for your department yet.'}</div>`;
       const recRows = (p.records || []).slice(0, 15).map(r => `<tr>
         <td>${esc(r.date)}</td><td>${esc(r.subject_code)} — ${esc(r.subject)}</td><td>${esc(r.room || '—')}</td>
         <td><span class="badge b-${r.status}">${esc(ar ? (AR_DICT[r.status] || r.status) : r.status)}</span></td>
@@ -1526,6 +1556,19 @@ async function loadDashboard() {
           <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'متأخر' : 'Late'}</div><div class="kpi-val" style="color:var(--amber)">${st.late}</div></div>
           <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'مجاز بعذر' : 'Excused'}</div><div class="kpi-val">${st.excused || 0}</div></div>
           <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'غائب' : 'Absent'}</div><div class="kpi-val" style="color:var(--danger)">${st.absent}</div></div>
+        </div>
+        <div class="split-2">
+          <div class="glass" style="padding:18px 20px">
+            <div class="section-title" style="margin-bottom:10px">${ar ? 'نسبة حضورك حسب المادة' : 'Attendance by Subject'}</div>
+            ${subjRows}
+          </div>
+          <div class="glass" style="padding:18px 20px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+              <div class="section-title">${ar ? 'آخر الملفات والملازم لقسمك' : 'Latest Department Handouts'}</div>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="navigate('materials')">${ar ? 'عرض الكل' : 'View All'}</button>
+            </div>
+            ${matItems}
+          </div>
         </div>
         <div class="split-2">
           <div class="glass chart-card"><div class="section-title">${ar ? 'حضورك الشهري' : 'Monthly Attendance'}</div>
@@ -2213,6 +2256,9 @@ async function transferSingleModal(studentId, studentName) {
       toast(ar ? 'تم نقل الطالب مع جميع بياناته.' : 'Student transferred.', 'success');
       refreshNavDeptTree();
       if (state.page === 'students') loadStudents(); else loadDepartments();
+      if (data.skipped_rows && data.skipped_rows.length) {
+        showImportReportModal(data);
+      }
     } catch (err) { modalError(err.message); }
   };
 }
@@ -2332,6 +2378,26 @@ async function enrollNfcUid() {
   }
   if (inp) { inp.focus(); toast(ar ? 'وجّه البطاقة لقارئ NFC أو أدخل المعرف يدويًا.' : 'Tap card on USB NFC reader or type UID.', 'info'); }
 }
+function showImportReportModal(data) {
+  const ar = state.lang === 'ar';
+  const dist = data.by_section && Object.keys(data.by_section).length
+    ? Object.entries(data.by_section).map(([k, v]) => `<span class="meta-chip">${ar ? 'شعبة' : 'Sec'} ${esc(k)}: <b>${v}</b></span>`).join(' ')
+    : '';
+  const rows = (data.skipped_rows || []).map(r => `<tr>
+    <td class="mono">${esc(r.row)}</td>
+    <td>${esc(r.name || '—')}</td>
+    <td style="color:var(--amber)">${esc(r.reason || '')}</td>
+  </tr>`).join('');
+  openModal(ar ? 'تقرير استيراد ملف Excel' : 'Excel Import Report', `
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+      <span class="badge b-present" style="font-size:13px;padding:6px 12px">${ar ? `تمت الإضافة: ${data.added}` : `Added: ${data.added}`}</span>
+      <span class="badge b-warning" style="font-size:13px;padding:6px 12px">${ar ? `تم التخطي: ${data.skipped}` : `Skipped: ${data.skipped}`}</span>
+    </div>
+    ${dist ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${dist}</div>` : ''}
+    ${rows ? `<div style="max-height:280px;overflow-y:auto"><table><thead><tr><th>${ar ? 'الصف' : 'Row'}</th><th>${ar ? 'اسم الطالب' : 'Student'}</th><th>${ar ? 'سبب التخطي' : 'Reason'}</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+    <div style="display:flex;justify-content:flex-end;margin-top:14px"><button type="button" class="btn btn-primary" onclick="closeModal()">${ar ? 'إغلاق' : 'Close'}</button></div>
+  `);
+}
 async function openImportStudentsModal(defaultDept = '', defaultSecId = null) {
   const ar = state.lang === 'ar';
   const secs = await api('/sections').catch(() => window._sectionsCache || []);
@@ -2397,6 +2463,9 @@ async function openImportStudentsModal(defaultDept = '', defaultSecId = null) {
       toast(ar ? `تم استيراد ${data.added} طالب بنجاح${dist ? ' (' + dist + ')' : ''}${data.skipped ? ' — تم تخطي ' + data.skipped + ' مكرر' : ''}.` : `Imported ${data.added} student(s)${dist ? ' (' + dist + ')' : ''} (${data.skipped} skipped).`, 'success');
       refreshNavDeptTree();
       if (state.page === 'students') loadStudents(); else loadDepartments();
+      if (data.skipped_rows && data.skipped_rows.length) {
+        showImportReportModal(data);
+      }
     } catch (err) {
       modalError(err.message);
       if (btn) { btn.disabled = false; btn.textContent = ar ? 'استيراد الطلبة الآن' : 'Import Now'; }
@@ -2424,6 +2493,9 @@ async function importStudentsExcel(input, defaultDept = '', defaultSecId = null)
     toast(ar ? `تم استيراد ${data.added} طالب بنجاح (${data.skipped} مكرر).` : `Imported ${data.added} student(s) (${data.skipped} skipped).`, 'success');
     refreshNavDeptTree();
     if (state.page === 'students') loadStudents(); else loadDepartments();
+    if (data.skipped_rows && data.skipped_rows.length) {
+      showImportReportModal(data);
+    }
   } catch (err) { toast(err.message, 'error'); }
   input.value = '';
 }
@@ -3028,8 +3100,10 @@ async function renderScanner() {
         ${openLecs.length ? openLecs.map(l => `<option value="${l.id}" ${l.id===state.activeLectureId?'selected':''}>${l.status==='active'?(ar?'[مباشر] ':'[LIVE] '):''}${esc(l.label)}</option>`).join('') : `<option value="">${ar ? 'لا توجد محاضرات مفتوحة' : 'No open lectures'}</option>`}
       </select>
       ${snap && !isLive ? `<button class="btn btn-emerald" onclick="startLecture(${snap.lecture.id})">Start Session</button>` : ''}
+      ${isLive ? `<button class="btn" onclick="openRemainingModal(${snap.lecture.id})">${icon('students', 15)}<span>${ar ? 'الغائبون / المتبقون' : 'Remaining / Absent'}</span></button>` : ''}
       ${isLive ? `<button class="btn btn-danger" onclick="closeLecture(${snap.lecture.id}).then(()=>renderScanner())">Close Session</button>` : ''}
       ${snap ? `<a class="btn" href="/api/lectures/${snap.lecture.id}/excel" download>Export Lecture Excel</a>` : ''}
+      <button type="button" class="btn btn-ghost btn-sm" id="sc-offline-badge" style="display:none;border-color:rgba(245,158,11,0.5);color:var(--amber)" onclick="flushOfflineScanQueue(true)"></button>
     </div>
     <div class="scanner-layout">
       <div class="glass scanner-stage">
@@ -3095,6 +3169,163 @@ async function renderScanner() {
     </div>`;
   if (mode === 'nfc' && isLive) setTimeout(() => document.getElementById('nfc-scan-in')?.focus(), 80);
   if (mode === 'camera') populateCameraList();
+  _updateOfflineBadge();
+  if (navigator.onLine && _getOfflineQueue().length) flushOfflineScanQueue(false);
+}
+
+const _OFFLINE_SCAN_KEY = 'vai_offline_scans_v1';
+function _getOfflineQueue() {
+  try { return JSON.parse(localStorage.getItem(_OFFLINE_SCAN_KEY) || '[]') || []; } catch (_) { return []; }
+}
+function _saveOfflineQueue(q) {
+  try { localStorage.setItem(_OFFLINE_SCAN_KEY, JSON.stringify(q)); } catch (_) {}
+  _updateOfflineBadge();
+}
+function _updateOfflineBadge() {
+  const b = document.getElementById('sc-offline-badge');
+  if (!b) return;
+  const n = _getOfflineQueue().length;
+  const ar = state.lang === 'ar';
+  if (n > 0) {
+    b.style.display = 'inline-flex';
+    b.textContent = ar ? `بانتظار المزامنة: ${n} — اضغط للإرسال` : `Offline queue: ${n} — Sync`;
+  } else {
+    b.style.display = 'none';
+  }
+}
+function _enqueueOfflineScan(item) {
+  const q = _getOfflineQueue();
+  q.push({ ...item, at: new Date().toISOString() });
+  _saveOfflineQueue(q);
+  const ar = state.lang === 'ar';
+  playScanTone('warning');
+  const ring = document.getElementById('scanner-ring'), head = document.getElementById('sc-head'), sub = document.getElementById('sc-sub'), box = document.getElementById('sc-result');
+  setRingState(ring, 'state-warning');
+  if (head) { head.textContent = ar ? 'حُفظ محلياً (لا يوجد إنترنت)' : 'Saved Offline'; head.style.color = 'var(--amber)'; }
+  if (sub) sub.textContent = ar ? `سيُرفع تلقائياً عند عودة الشبكة (${q.length} بالانتظار)` : `Will sync automatically (${q.length} queued)`;
+  if (box) box.innerHTML = `<b style="color:var(--amber)">${ar ? 'وضع عدم الاتصال' : 'Offline Mode'}</b> — ${ar ? 'تم حفظ البطاقة بأمان في الجهاز.' : 'Scan queued locally.'}`;
+}
+function _isNetworkError(err) {
+  if (!navigator.onLine) return true;
+  const m = String(err?.message || '').toLowerCase();
+  return err?.name === 'TypeError' || m.includes('failed to fetch') || m.includes('network') || m.includes('unable to reach');
+}
+let _flushingOffline = false;
+async function flushOfflineScanQueue(manual = false) {
+  if (_flushingOffline) return;
+  const q = _getOfflineQueue();
+  if (!q.length) { _updateOfflineBadge(); return; }
+  if (!navigator.onLine) {
+    if (manual) toast(state.lang === 'ar' ? 'لا يوجد اتصال بالإنترنت حالياً.' : 'Currently offline.', 'warning');
+    return;
+  }
+  _flushingOffline = true;
+  const remaining = [];
+  let synced = 0;
+  for (const item of q) {
+    try {
+      const endpoint = item.method === 'nfc' ? '/attendance/scan-nfc' : '/attendance/scan-qr';
+      const body = item.method === 'nfc'
+        ? { lecture_id: item.lecture_id, nfc_uid: item.nfc_uid || '', qr_payload: item.qr_payload || '' }
+        : { lecture_id: item.lecture_id, qr_payload: item.qr_payload || '' };
+      await api(endpoint, { method: 'POST', body });
+      synced++;
+    } catch (err) {
+      if (_isNetworkError(err)) {
+        remaining.push(item);
+      }
+    }
+  }
+  _saveOfflineQueue(remaining);
+  _flushingOffline = false;
+  if (synced > 0) {
+    const ar = state.lang === 'ar';
+    toast(ar ? `تمت مزامنة ${synced} عملية حضور محفوظة محلياً بنجاح.` : `Synced ${synced} offline scan(s).`, 'success');
+    if (state.activeLectureId && state.page === 'attendance' && state.attTab === 'scanner') {
+      const snap = await api(`/attendance/session/${state.activeLectureId}`).catch(() => null);
+      if (snap) {
+        window._scanSnap = {
+          lecture_id: snap.lecture?.id, present: Number(snap.present || 0),
+          late: Number(snap.late || 0), remaining: Number(snap.remaining || 0),
+          enrolled: Number(snap.enrolled || 0), feed: Array.isArray(snap.feed) ? snap.feed.slice() : [],
+        };
+        _renderScanStatsAndFeed();
+      }
+    }
+  }
+}
+window.addEventListener('online', () => { flushOfflineScanQueue(false); });
+
+async function openRemainingModal(lectureId) {
+  const ar = state.lang === 'ar';
+  let data;
+  try {
+    data = await api(`/attendance/roster/${lectureId}`);
+  } catch (err) { toast(err.message, 'error'); return; }
+  const rows = (data.roster || []).filter(r => r.status === 'unmarked' || r.status === 'absent');
+  const unmarkedCount = rows.filter(r => r.status === 'unmarked').length;
+  const renderRows = () => rows.length ? rows.map(r => `
+    <div class="feed-row" id="rem-row-${r.student_id}" style="gap:8px;flex-wrap:wrap">
+      <div style="min-width:160px;flex:1"><b>${esc(r.full_name)}</b> <span class="muted mono" style="font-size:11.5px">${esc(r.student_number)}</span>
+        <div><span class="badge ${r.status==='absent'?'b-absent':'b-idle'}" id="rem-st-${r.student_id}">${esc(ar ? (r.status==='absent'?'غائب':'لم يُسجَّل بعد') : r.status)}</span></div>
+      </div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        <button type="button" class="btn btn-sm btn-emerald" onclick="quickConfirmRem(${lectureId},${r.student_id},'present')">${ar ? 'حاضر' : 'Present'}</button>
+        <button type="button" class="btn btn-sm" onclick="quickConfirmRem(${lectureId},${r.student_id},'late')">${ar ? 'متأخر' : 'Late'}</button>
+        <button type="button" class="btn btn-sm btn-ghost" onclick="quickConfirmRem(${lectureId},${r.student_id},'excused')">${ar ? 'مجاز' : 'Excused'}</button>
+        <button type="button" class="btn btn-sm btn-danger" onclick="quickConfirmRem(${lectureId},${r.student_id},'absent')">${ar ? 'غائب' : 'Absent'}</button>
+      </div>
+    </div>`).join('') : `<div class="muted" style="text-align:center;padding:18px">${ar ? 'تم تسجيل حضور جميع طلبة الشعبة بالكامل!' : 'All students in this section are already checked in!'}</div>`;
+  openModal(ar ? `الغائبون والمتبقون (${rows.length})` : `Remaining / Absent (${rows.length})`, `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+      <span class="muted">${ar ? `لم يُسجَّلوا بعد: ${unmarkedCount} · الغائبون: ${rows.length - unmarkedCount}` : `Unmarked: ${unmarkedCount} · Absent: ${rows.length - unmarkedCount}`}</span>
+      ${unmarkedCount > 0 ? `<button type="button" class="btn btn-danger btn-sm" id="rem-mark-all-btn" onclick="markAllRemainingAbsent(${lectureId})">${ar ? 'تأكيد كل المتبقين غائباً' : 'Mark All Remaining Absent'}</button>` : ''}
+    </div>
+    <div style="max-height:380px;overflow-y:auto" id="rem-list-host">${renderRows()}</div>
+    <div style="display:flex;justify-content:flex-end;margin-top:12px"><button type="button" class="btn btn-primary" onclick="closeModal()">${ar ? 'إغلاق' : 'Done'}</button></div>
+  `);
+  window._remRowsCache = rows;
+}
+async function quickConfirmRem(lectureId, studentId, status) {
+  const ar = state.lang === 'ar';
+  try {
+    await api('/attendance/mark', { method: 'POST', body: { lecture_id: lectureId, student_id: studentId, status } });
+    const rowEl = document.getElementById(`rem-row-${studentId}`);
+    if (status === 'present' || status === 'late' || status === 'excused') {
+      if (rowEl) rowEl.remove();
+    } else {
+      const stEl = document.getElementById(`rem-st-${studentId}`);
+      if (stEl) { stEl.className = 'badge b-absent'; stEl.textContent = ar ? 'غائب' : 'absent'; }
+    }
+    const snap = await api(`/attendance/session/${lectureId}`).catch(() => null);
+    if (snap) {
+      window._scanSnap = {
+        lecture_id: snap.lecture?.id, present: Number(snap.present || 0),
+        late: Number(snap.late || 0), remaining: Number(snap.remaining || 0),
+        enrolled: Number(snap.enrolled || 0), feed: Array.isArray(snap.feed) ? snap.feed.slice() : [],
+      };
+      _renderScanStatsAndFeed();
+    }
+    playScanTone('success');
+  } catch (err) { toast(err.message, 'error'); }
+}
+async function markAllRemainingAbsent(lectureId) {
+  const ar = state.lang === 'ar';
+  const rows = (window._remRowsCache || []).filter(r => r.status === 'unmarked');
+  if (!rows.length) return;
+  const btn = document.getElementById('rem-mark-all-btn');
+  if (btn) { btn.disabled = true; btn.textContent = ar ? 'جارٍ التأكيد...' : 'Marking...'; }
+  try {
+    for (const r of rows) {
+      await api('/attendance/mark', { method: 'POST', body: { lecture_id: lectureId, student_id: r.student_id, status: 'absent' } });
+    }
+    toast(ar ? `تم تأكيد ${rows.length} طالب كغائبين.` : `Marked ${rows.length} student(s) absent.`, 'success');
+    closeModal();
+    renderScanner();
+  } catch (err) {
+    toast(err.message, 'error');
+    if (btn) btn.disabled = false;
+  }
 }
 function setScanMode(mode) {
   stopQrCamera();
@@ -3206,7 +3437,14 @@ function triggerNfcScan(forcedUid = null, forcedPayload = '') {
   const lid = state.activeLectureId;
   api('/attendance/scan-nfc', { method: 'POST', body: { lecture_id: lid, nfc_uid: uid, qr_payload: payload } })
     .then(res => showScanOutcome(res, lid))
-    .catch(err => { _recentScans.delete(dedupKey); toast(err.message, 'error'); });
+    .catch(err => {
+      if (_isNetworkError(err)) {
+        _enqueueOfflineScan({ method: 'nfc', lecture_id: lid, nfc_uid: uid, qr_payload: payload });
+      } else {
+        _recentScans.delete(dedupKey);
+        toast(err.message, 'error');
+      }
+    });
 }
 
 let _camStream = null, _camLoopId = null, _qrDetector = null;
@@ -3351,7 +3589,14 @@ function triggerQrScan(forcedCode = null, dedupKey = null) {
   const key = dedupKey || `qr:${code}`;
   api('/attendance/scan-qr', { method: 'POST', body: { lecture_id: lid, qr_payload: code } })
     .then(res => showScanOutcome(res, lid))
-    .catch(err => { _recentScans.delete(key); toast(err.message, 'error'); });
+    .catch(err => {
+      if (_isNetworkError(err)) {
+        _enqueueOfflineScan({ method: 'qr', lecture_id: lid, qr_payload: code });
+      } else {
+        _recentScans.delete(key);
+        toast(err.message, 'error');
+      }
+    });
 }
 
 function setRingState(el, st) {

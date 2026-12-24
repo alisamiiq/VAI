@@ -234,7 +234,35 @@ class StudentService(BaseService):
                 "subject": r.lecture.subject.name, "subject_code": r.lecture.subject.code,
                 "room": r.lecture.room,
             } for r in recent]
-            return {"student": student_dict(st), "stats": stats, "monthly": months, "records": records}
+            # Per-subject attendance breakdown for the Student Portal
+            all_stu_recs = list(s.scalars(select(Attendance).where(Attendance.student_id == st.id)).unique())
+            subj_agg: dict[int, dict] = {}
+            for r in all_stu_recs:
+                subj = r.lecture.subject if r.lecture else None
+                if subj is None:
+                    continue
+                bucket = subj_agg.setdefault(subj.id, {
+                    "subject_id": subj.id, "subject_code": subj.code, "subject": subj.name,
+                    "present": 0, "late": 0, "excused": 0, "absent": 0, "expected": 0,
+                })
+                bucket["expected"] += 1
+                if r.status == "present":
+                    bucket["present"] += 1
+                elif r.status == "late":
+                    bucket["late"] += 1
+                elif r.status == "excused":
+                    bucket["excused"] += 1
+                elif r.status == "absent":
+                    bucket["absent"] += 1
+            by_subject = []
+            for b in subj_agg.values():
+                exp = b["expected"]
+                attended = b["present"] + b["late"] + b["excused"]
+                b["rate"] = round(100.0 * attended / exp, 1) if exp else None
+                b["absence_pct"] = round(100.0 * b["absent"] / exp, 1) if exp else 0.0
+                by_subject.append(b)
+            by_subject.sort(key=lambda x: (-x["absence_pct"], x["subject_code"]))
+            return {"student": student_dict(st), "stats": stats, "monthly": months, "records": records, "by_subject": by_subject}
 
     def find_by_fingerprint(self, s, fingerprint_id: str) -> Student | None:
         return s.scalar(select(Student).where(Student.fingerprint_id == fingerprint_id))
@@ -455,6 +483,7 @@ class StudentService(BaseService):
 
         added = skipped = 0
         by_section: dict[str, int] = {}
+        skipped_rows: list[dict] = []
         with self.db.session() as s:
             def_sec = s.get(Section, default_section_id) if default_section_id else None
             if default_section_id and def_sec is None:
@@ -484,7 +513,7 @@ class StudentService(BaseService):
                 return sec_cache[dept_id]
 
             auto_seq = 0
-            for row in rows[header_idx + 1:]:
+            for excel_row_num, row in enumerate(rows[header_idx + 1:], start=header_idx + 2):
                 if not row:
                     continue
                 name = self._cell_text(row[col_map["full_name"]]) if col_map["full_name"] < len(row) else ""
@@ -535,6 +564,8 @@ class StudentService(BaseService):
                         dup_q = dup_q.where(Student.department_id == dept.id)
                     if s.scalar(dup_q) is not None:
                         skipped += 1
+                        if len(skipped_rows) < 100:
+                            skipped_rows.append({"row": excel_row_num, "name": name[:80], "reason": "الاسم مكرر في نفس الشعبة"})
                         continue
                     candidate = f"{sec_tag}-{seq_token}"
                     suffix = 1
@@ -544,6 +575,8 @@ class StudentService(BaseService):
                     num = candidate
                 elif s.scalar(select(Student.id).where(func.lower(Student.student_number) == num.lower())) is not None:
                     skipped += 1
+                    if len(skipped_rows) < 100:
+                        skipped_rows.append({"row": excel_row_num, "name": name[:80], "reason": f"الرقم الجامعي مسجل مسبقاً ({num})"})
                     continue
 
                 st_new = Student(
@@ -568,4 +601,10 @@ class StudentService(BaseService):
                 by_section[sec_lbl] = by_section.get(sec_lbl, 0) + 1
             self.audit(s, "student.imported_excel", principal=p, entity_type="student",
                        details={"added": added, "skipped": skipped, "columns": sorted(col_map.keys()), "by_section": by_section})
-        return {"added": added, "skipped": skipped, "detected_columns": sorted(col_map.keys()), "by_section": by_section}
+        return {
+            "added": added,
+            "skipped": skipped,
+            "detected_columns": sorted(col_map.keys()),
+            "by_section": by_section,
+            "skipped_rows": skipped_rows,
+        }

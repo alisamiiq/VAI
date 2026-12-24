@@ -225,7 +225,8 @@ class AuthService(BaseService):
         self._throttle.pop(uname, None)
         return principal
 
-    def login_by_qr(self, qr_payload: str, *, client: str = "web", create_session: bool = True) -> Principal:
+    def login_by_qr(self, qr_payload: str, *, client: str = "web", create_session: bool = True,
+                    remember_me: bool = False) -> Principal:
         """Sign in a student directly using their signed VAI Attendance QR Code."""
         raw = (qr_payload or "").strip()
         if not raw:
@@ -291,10 +292,11 @@ class AuthService(BaseService):
             sess_id: int | None = None
             if create_session:
                 token = security.new_session_token()
+                ttl = timedelta(days=30) if remember_me else timedelta(hours=12)
                 session = UserSession(
                     user_id=user.id, token_hash=security.token_digest(token),
                     client=f"{client}:qr"[:120], created_at=now, last_seen_at=now,
-                    expires_at=now + timedelta(hours=12),
+                    expires_at=now + ttl,
                 )
                 s.add(session)
                 s.flush()
@@ -307,8 +309,9 @@ class AuthService(BaseService):
             self.ctx.tokens.set(token)
         return principal
 
-    def issue_token_qr_login(self, qr_payload: str, *, client: str = "web") -> tuple[str, Principal]:
-        principal = self.login_by_qr(qr_payload, client=client)
+    def issue_token_qr_login(self, qr_payload: str, *, client: str = "web",
+                             remember_me: bool = False) -> tuple[str, Principal]:
+        principal = self.login_by_qr(qr_payload, client=client, remember_me=remember_me)
         return self.ctx.tokens.get() or "", principal
 
     def logout(self) -> None:
