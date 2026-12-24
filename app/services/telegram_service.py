@@ -21,7 +21,7 @@ from sqlalchemy import select
 from app.core import security
 from app.core.exceptions import AuthenticationError, VAIError
 from app.core.permissions import ADMIN_ROLE, P
-from app.models import College, Lecture, Role, Student, TelegramLink, University, User
+from app.models import College, Lecture, Role, Student, TelegramLink, User
 from app.reports import export_full_workbook, export_report_to_excel
 from app.services import scope
 from app.services.base import BaseService, clean
@@ -32,7 +32,6 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger("vai.telegram")
 _college_ctx: contextvars.ContextVar[int | None] = contextvars.ContextVar("vai_telegram_college_id", default=None)
-_university_ctx: contextvars.ContextVar[int | None] = contextvars.ContextVar("vai_telegram_university_id", default=None)
 
 _COMMANDS = [
     {"command": "start", "description": "القائمة الرئيسية / تسجيل الدخول"},
@@ -63,38 +62,23 @@ class TelegramService(BaseService):
     @contextlib.contextmanager
     def run_for_college(self, college_id: int | None):
         token = _college_ctx.set(college_id)
-        uni_tok = _university_ctx.set(None)
         try:
             yield
         finally:
             _college_ctx.reset(token)
-            _university_ctx.reset(uni_tok)
-
-    @contextlib.contextmanager
-    def run_for_university(self, university_id: int | None):
-        token = _university_ctx.set(university_id)
-        col_tok = _college_ctx.set(None)
-        try:
-            yield
-        finally:
-            _university_ctx.reset(token)
-            _college_ctx.reset(col_tok)
 
     def _setting(self, key: str) -> Any:
         col_id = _college_ctx.get()
         if col_id is not None:
             return self.ctx.settings.value_for_college(col_id, key)
-        uni_id = _university_ctx.get()
-        if uni_id is not None:
-            return self.ctx.settings.value_for_university(uni_id, key)
         return self.ctx.settings.value(key)
 
     def _is_college_scoped(self) -> bool:
-        if _college_ctx.get() is not None or _university_ctx.get() is not None:
+        if _college_ctx.get() is not None:
             return True
         try:
             p = self.ctx.auth.current_principal()
-            return p.college_id is not None or p.university_id is not None
+            return p.college_id is not None
         except Exception:
             return False
 
@@ -292,8 +276,6 @@ class TelegramService(BaseService):
         study_mode = getattr(self.ctx.config, "study_mode", "morning")
         if p.college_id is not None:
             webhook_url = f"{base}/api/telegram/webhook/{study_mode}/college/{p.college_id}"
-        elif p.university_id is not None:
-            webhook_url = f"{base}/api/telegram/webhook/{study_mode}/university/{p.university_id}"
         else:
             webhook_url = f"{base}/api/telegram/webhook/{study_mode}"
         res = self._api("setWebhook", {
@@ -631,7 +613,7 @@ class TelegramService(BaseService):
                 uname = str(state_data.get("username") or "")
                 self._perform_login(chat_id, 0, uname, text)
                 return
-            if link.state in ("plat_uni_apass", "plat_col_apass"):
+            if link.state == "plat_col_apass":
                 self._try_delete(chat_id, user_msg_id)
 
         if not link.user_id:
@@ -677,11 +659,8 @@ class TelegramService(BaseService):
         try:
             principal = self._app.auth.login_by_qr(qr_payload, client="telegram", create_session=False)
             col_id = _college_ctx.get()
-            uni_id = _university_ctx.get()
             if col_id is not None and principal.college_id != col_id:
                 raise AuthenticationError("هذا الحساب لا ينتمي إلى هذه الكلية.")
-            if uni_id is not None and principal.university_id != uni_id:
-                raise AuthenticationError("هذا الحساب لا ينتمي إلى هذه الجامعة.")
             self._set_state(chat_id, "", {}, user_id=principal.user_id)
             self._show_main_menu(chat_id, msg_id, principal.user_id, banner="✅ <b>تم تسجيل دخول الطالب بنجاح!</b>\n\n")
         except VAIError as exc:
@@ -694,11 +673,8 @@ class TelegramService(BaseService):
         try:
             principal = self._app.auth.verify_credentials(username, password, client="telegram")
             col_id = _college_ctx.get()
-            uni_id = _university_ctx.get()
             if col_id is not None and principal.college_id != col_id:
                 raise AuthenticationError("هذا الحساب لا ينتمي إلى هذه الكلية.")
-            if uni_id is not None and principal.university_id != uni_id:
-                raise AuthenticationError("هذا الحساب لا ينتمي إلى هذه الجامعة.")
             self._set_state(chat_id, "", {}, user_id=principal.user_id)
             self._show_main_menu(chat_id, msg_id, principal.user_id, banner="✅ <b>تم تسجيل الدخول بنجاح!</b>\n\n")
         except VAIError as exc:
@@ -710,10 +686,7 @@ class TelegramService(BaseService):
         try:
             with self.ctx.auth.run_as_user(user_id) as principal:
                 col_id = _college_ctx.get()
-                uni_id = _university_ctx.get()
                 if col_id is not None and principal.college_id != col_id:
-                    raise AuthenticationError("tenant_mismatch")
-                if uni_id is not None and principal.university_id != uni_id:
                     raise AuthenticationError("tenant_mismatch")
                 fn(principal)
         except AuthenticationError:
@@ -768,31 +741,25 @@ class TelegramService(BaseService):
             self._reply(chat_id, msg_id, text, btns)
             return
 
-        if p.is_university_admin:
-            cfg = self.ctx.settings.get_all()
-            uni_name = _esc(cfg.get("university_name") or "الجامعة")
-            text = (
-                f"{banner}🏛️ <b>لوحة مدير الجامعة — {uni_name}</b>\n"
-                f"👤 مرحباً <b>{_esc(p.name)}</b> (<code>{_esc(p.username)}</code>)\n"
-                f"إدارة الكليات ومتابعة الأقسام والحسابات:"
-            )
-            btns = [
-                [{"text": "📊 إحصائيات الجامعة", "callback_data": "plat:uni_overview"},
-                 {"text": "🏫 كليات الجامعة", "callback_data": "plat:cols"}],
-                [{"text": "➕ إضافة كلية جديدة", "callback_data": "plat:add_col"}],
-                [{"text": "⚙️ الإعدادات", "callback_data": "set:menu"},
-                 {"text": "🚪 تسجيل الخروج", "callback_data": "auth:logout"}],
-            ]
-            self._reply(chat_id, msg_id, text, btns)
-            return
-
+        cfg = self.ctx.settings.get_all()
+        inst_parts = [x for x in (cfg.get("university_name"), cfg.get("college_name")) if x]
+        inst_line = f"🏫 <b>{_esc(' — '.join(inst_parts))}</b>\n" if inst_parts else ""
+        needs_naming = (
+            p.college_id is not None
+            and p.has(P.MANAGE_SETTINGS)
+            and not self.ctx.settings.raw_college_value(p.college_id, "college_name")
+        )
         role_label = "المشرف الرئيسي" if p.is_primary else _esc(p.role)
         text = (
             f"{banner}🛡️ <b>لوحة تحكم VAI — {role_label}</b>\n"
+            f"{inst_line}"
             f"👤 مرحباً <b>{_esc(p.name)}</b> (<code>{_esc(p.username)}</code>)\n"
-            f"اختر العملية المطلوبة من الأزرار أدناه:"
+            + ("💡 يمكنك تسمية كليتك الآن من الزر أدناه لتظهر في التقارير والبطاقات." if needs_naming else "اختر العملية المطلوبة من الأزرار أدناه:")
         )
-        rows: list[list[dict[str, str]]] = [
+        rows: list[list[dict[str, str]]] = []
+        if needs_naming:
+            rows.append([{"text": "✏️ تسمية كليتك الآن", "callback_data": "set:college_name"}])
+        rows.extend([
             [{"text": "📊 لوحة التحكم", "callback_data": "nav:dashboard"},
              {"text": "⚡ محاضرة سريعة", "callback_data": "quick:start"}],
             [{"text": "📅 المحاضرات والحضور", "callback_data": "lec:list:0"},
@@ -801,7 +768,7 @@ class TelegramService(BaseService):
              {"text": "📚 المواد الدراسية", "callback_data": "subj:list"}],
             [{"text": "📄 الملفات والملازم", "callback_data": "mat:menu"},
              {"text": "📈 التقارير و Excel", "callback_data": "rep:menu"}],
-        ]
+        ])
         admin_row: list[dict[str, str]] = []
         if p.is_primary:
             admin_row.append({"text": "👁️ متابعة المشرف", "callback_data": "nav:master"})
@@ -829,10 +796,6 @@ class TelegramService(BaseService):
             self._handle_platform(chat_id, msg_id, p, parts[1:])
         elif ns == "set":
             self._handle_settings(chat_id, msg_id, p, parts[1:])
-        elif p.is_university_admin and (ns in (
-            "quick", "lec", "att", "dept", "mat", "sec", "stu", "subj", "rep"
-        ) or data == "nav:master"):
-            self._handle_platform(chat_id, msg_id, p, ["uni_overview"])
         elif data == "nav:master":
             self._render_master(chat_id, msg_id, p)
         elif ns == "quick":
@@ -856,16 +819,16 @@ class TelegramService(BaseService):
         elif ns == "acc":
             self._handle_accounts(chat_id, msg_id, p, parts[1:])
 
-    # ---- Platform Hierarchy (Developer -> University -> College) -------
+    # ---- Platform Console (Developer -> Isolated College Accounts) -----
     def _handle_platform(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
-        act = args[0] if args else ("overview" if p.is_platform_developer else "uni_overview")
+        act = args[0] if args else "overview"
 
         if act == "overview":
             ov = self._app.platform.developer_overview()
             t = ov["totals"]
             text = (
                 "📊 <b>إحصائيات المنصة الشاملة — VAI</b>\n\n"
-                f"🏫 الحسابات / الكليات: <b>{t['colleges']}</b>\n"
+                f"🏫 الحسابات / الكليات: <b>{t['colleges']}</b> (المفعّلة: {t.get('active_colleges', t['colleges'])})\n"
                 f"🏢 الأقسام والشعب: <b>{t['departments']}</b> / <b>{t['sections']}</b>\n"
                 f"🎓 الطلبة: <b>{t['students']}</b> | 👥 المستخدمون: <b>{t['users']}</b>\n"
                 f"📅 المحاضرات: <b>{t['lectures']}</b> | ✅ سجلات الحضور: <b>{t['attendance']}</b>\n"
@@ -879,73 +842,14 @@ class TelegramService(BaseService):
             ])
             return
 
-        if act == "uni_overview":
-            cols = self._app.platform.list_colleges()
-            cfg = self.ctx.settings.get_all()
-            uni_name = _esc(cfg.get("university_name") or "الجامعة")
-            tot_depts = sum(c.get("departments", 0) for c in cols)
-            tot_stu = sum(c.get("students", 0) for c in cols)
-            tot_usr = sum(c.get("users", 0) for c in cols)
-            text = (
-                f"📊 <b>إحصائيات جامعة {uni_name}</b>\n\n"
-                f"🏫 الكليات: <b>{len(cols)}</b>\n"
-                f"🏛️ الأقسام: <b>{tot_depts}</b>\n"
-                f"🎓 الطلبة: <b>{tot_stu}</b>\n"
-                f"👥 الكوادر والحسابات: <b>{tot_usr}</b>"
-            )
-            self._reply(chat_id, msg_id, text, [
-                [{"text": "🏫 كليات الجامعة", "callback_data": "plat:cols"},
-                 {"text": "➕ إضافة كلية", "callback_data": "plat:add_col"}],
-                [{"text": "🔄 تحديث", "callback_data": "plat:uni_overview"},
-                 {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
-            ])
-            return
-
-        if act == "unis":
-            unis = self._app.platform.list_universities()
-            btns = [[{"text": f"{'🟢' if u['is_active'] else '🔴'} {u['name']} ({u['colleges']} كلية)",
-                      "callback_data": f"plat:uni:{u['id']}"}] for u in unis[:15]]
-            btns.append([{"text": "➕ إضافة جامعة", "callback_data": "plat:add_uni"},
-                         {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
-            self._reply(chat_id, msg_id, f"🏛️ <b>الجامعات المسجلة ({len(unis)})</b>\nاضغط على أي جامعة لعرض كلياتها وتفاصيلها:", btns)
-            return
-
-        if act == "uni_toggle" and len(args) >= 2:
-            uid = int(args[1])
-            det = self._app.platform.university_details(uid)
-            self._app.platform.set_university_active(uid, not det["university"]["is_active"])
-            act = "uni"
-
-        if act == "uni" and len(args) >= 2:
-            uid = int(args[1])
-            det = self._app.platform.university_details(uid)
-            u = det["university"]
-            cols = det["colleges"]
-            st_lbl = "🟢 مفعّلة" if u["is_active"] else "🔴 موقوفة"
-            text = (
-                f"🏛️ <b>{_esc(u['name'])}</b> ({st_lbl})\n"
-                f"👤 المسؤول: {_esc(u.get('admin_name') or '—')} (<code>@{_esc(u.get('admin_username') or '—')}</code>)\n"
-                f"🏫 الكليات: <b>{u['colleges']}</b> | 👥 إجمالي الحسابات: <b>{u['users']}</b>\n\n"
-                "اضغط على أي كلية للاطلاع على تفاصيلها:"
-            )
-            btns = [[{"text": f"{'🟢' if c['is_active'] else '🔴'} {c['name']} ({c['students']} طالب)",
-                      "callback_data": f"plat:col:{c['id']}"}] for c in cols[:12]]
-            tog_lbl = "⏸️ إيقاف الجامعة" if u["is_active"] else "▶️ تفعيل الجامعة"
-            btns.append([{"text": "➕ إضافة كلية", "callback_data": f"plat:add_col:{uid}"},
-                         {"text": tog_lbl, "callback_data": f"plat:uni_toggle:{uid}"}])
-            btns.append([{"text": "🔙 الجامعات", "callback_data": "plat:unis"},
-                         {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
-            self._reply(chat_id, msg_id, text, btns)
-            return
-
         if act == "cols":
             cols = self._app.platform.list_colleges()
             btns = [[{"text": f"{'🟢' if c['is_active'] else '🔴'} {c['name']} ({c['students']} طالب)",
                       "callback_data": f"plat:col:{c['id']}"}] for c in cols[:15]]
-            back_row = [{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}]
-            if p.is_platform_developer or p.is_university_admin:
-                back_row.insert(0, {"text": "➕ إنشاء حساب جديد", "callback_data": "plat:add_col"})
-            btns.append(back_row)
+            btns.append([
+                {"text": "➕ إنشاء حساب جديد", "callback_data": "plat:add_col"},
+                {"text": "🏠 الرئيسية", "callback_data": "nav:menu"},
+            ])
             self._reply(chat_id, msg_id, f"🏫 <b>الحسابات والكليات ({len(cols)})</b>\nاختر حساباً لعرض أقسامه ومستخدميه وطلبته:", btns)
             return
 
@@ -954,6 +858,39 @@ class TelegramService(BaseService):
             det = self._app.platform.college_details(cid)
             self._app.platform.set_college_active(cid, not det["college"]["is_active"])
             act = "col"
+
+        if act == "col_excel" and len(args) >= 2:
+            cid = int(args[1])
+            det = self._app.platform.college_details(cid)
+            banner, sheets = self._app.platform.build_college_excel_sheets(det)
+            with tempfile.TemporaryDirectory() as td:
+                fname = f"VAI_College_{cid}.xlsx"
+                out = export_full_workbook(sheets, Path(td) / fname, university_name=banner)
+                self._send_document(chat_id, fname, out.read_bytes(), f"📥 <b>ملف Excel الشامل — {_esc(det['college']['name'])}</b>")
+            return
+
+        if act == "col_del" and len(args) >= 2:
+            cid = int(args[1])
+            det = self._app.platform.college_details(cid)
+            cname = _esc(det["college"]["name"])
+            self._reply(
+                chat_id, msg_id,
+                f"⚠️ <b>تأكيد حذف الحساب</b>\n\nهل أنت متأكد من حذف <b>{cname}</b> وجميع أقسامها وطلبتها نهائياً؟",
+                [[{"text": "🗑️ نعم، احذف نهائياً", "callback_data": f"plat:col_del_ok:{cid}"},
+                  {"text": "❌ إلغاء", "callback_data": f"plat:col:{cid}"}]],
+            )
+            return
+
+        if act == "col_del_ok" and len(args) >= 2:
+            cid = int(args[1])
+            self._app.platform.delete_college(cid)
+            cols = self._app.platform.list_colleges()
+            btns = [[{"text": f"{'🟢' if c['is_active'] else '🔴'} {c['name']} ({c['students']} طالب)",
+                      "callback_data": f"plat:col:{c['id']}"}] for c in cols[:15]]
+            btns.append([{"text": "➕ إنشاء حساب جديد", "callback_data": "plat:add_col"},
+                         {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}])
+            self._reply(chat_id, msg_id, f"✅ تم حذف الحساب بنجاح.\n\n🏫 <b>الحسابات والكليات ({len(cols)})</b>", btns)
+            return
 
         if act == "col" and len(args) >= 2:
             cid = int(args[1])
@@ -976,7 +913,9 @@ class TelegramService(BaseService):
                  {"text": f"🏛️ الأقسام ({cnt['departments']})", "callback_data": f"plat:col_depts:{cid}"}],
                 [{"text": f"🎓 الطلبة ({cnt['students']})", "callback_data": f"plat:col_students:{cid}"},
                  {"text": f"📅 المحاضرات ({cnt['lectures']})", "callback_data": f"plat:col_lecs:{cid}"}],
-                [{"text": tog_lbl, "callback_data": f"plat:col_toggle:{cid}"}],
+                [{"text": "📥 تصدير Excel", "callback_data": f"plat:col_excel:{cid}"},
+                 {"text": tog_lbl, "callback_data": f"plat:col_toggle:{cid}"}],
+                [{"text": "🗑️ حذف الحساب", "callback_data": f"plat:col_del:{cid}"}],
                 [{"text": "🔙 الحسابات والكليات", "callback_data": "plat:cols"},
                  {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
             ])
@@ -1018,19 +957,13 @@ class TelegramService(BaseService):
                 if not items:
                     lines.append("لا توجد محاضرات بعد.")
             self._reply(chat_id, msg_id, "\n".join(lines), [
-                [{"text": "🔙 تفاصيل الكلية", "callback_data": f"plat:col:{cid}"},
+                [{"text": "🔙 تفاصيل الحساب", "callback_data": f"plat:col:{cid}"},
                  {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
             ])
             return
 
-        if act == "add_uni":
-            self._set_state(chat_id, "plat_uni_name", {})
-            self._reply(chat_id, msg_id, "🏛️ <b>إضافة جامعة جديدة</b>\n\n1️⃣ أرسل <b>اسم الجامعة</b>:")
-            return
-
         if act == "add_col":
-            uid = int(args[1]) if len(args) >= 2 else None
-            self._set_state(chat_id, "plat_col_aname", {"university_id": uid, "name": ""})
+            self._set_state(chat_id, "plat_col_aname", {})
             self._reply(chat_id, msg_id, "🏫 <b>إنشاء حساب جديد</b>\n\n1️⃣ أرسل <b>الاسم الكامل للمسؤول</b> (يمكنه تسمية كليته من داخل الحساب):")
             return
 
@@ -1038,9 +971,6 @@ class TelegramService(BaseService):
     def _render_dashboard(self, chat_id: str, msg_id: int, p) -> None:
         if p.is_platform_developer:
             self._handle_platform(chat_id, msg_id, p, ["overview"])
-            return
-        if p.is_university_admin:
-            self._handle_platform(chat_id, msg_id, p, ["uni_overview"])
             return
         ov = self._app.dashboard.overview()
         k = ov["kpis"]
@@ -1606,6 +1536,22 @@ class TelegramService(BaseService):
 
     def _handle_settings(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
         act = args[0] if args else "menu"
+        if act == "college_name":
+            self._set_state(chat_id, "set_college_name", {})
+            self._reply(
+                chat_id, msg_id,
+                "✏️ <b>تسمية / تعديل اسم الكلية</b>\n\nأرسل الآن <b>اسم الكلية</b> ليظهر على بطاقات الطلبة والتقارير:",
+                [[{"text": "إلغاء", "callback_data": "set:menu"}]],
+            )
+            return
+        if act == "university_name":
+            self._set_state(chat_id, "set_university_name", {})
+            self._reply(
+                chat_id, msg_id,
+                "🏛️ <b>تعديل اسم الجامعة (اختياري)</b>\n\nأرسل <b>اسم الجامعة</b>، أو أرسل <code>-</code> لمسحه:",
+                [[{"text": "إلغاء", "callback_data": "set:menu"}]],
+            )
+            return
         if act == "toggle" and len(args) >= 2:
             key = args[1]
             if key in ("auto_mark_absent", "telegram_auto_send_excel"):
@@ -1614,14 +1560,19 @@ class TelegramService(BaseService):
         s = self.ctx.settings.get_all()
         abs_ico = "✅" if s.get("auto_mark_absent") else "❌"
         tg_ico = "✅" if s.get("telegram_auto_send_excel") else "❌"
+        col_lbl = _esc(s.get("college_name") or "غير محددة")
+        uni_lbl = _esc(s.get("university_name") or "غير محددة")
         text = (
             f"⚙️ <b>إعدادات النظام</b>\n"
-            f"🏛️ الجامعة: {_esc(s.get('university_name'))}\n"
+            f"🏫 الكلية: <b>{col_lbl}</b>\n"
+            f"🏛️ الجامعة: {uni_lbl}\n"
             f"⏱️ حد التأخير: <b>{s.get('late_threshold_minutes')} دقيقة</b>\n"
             f"📌 الغياب التلقائي عند الإغلاق: {abs_ico}\n"
             f"📤 إرسال Excel تلقائياً عبر تليجرام: {tg_ico}"
         )
         btns = [
+            [{"text": "✏️ تعديل اسم الكلية", "callback_data": "set:college_name"},
+             {"text": "🏛️ تعديل اسم الجامعة", "callback_data": "set:university_name"}],
             [{"text": f"{abs_ico} تبديل الغياب التلقائي", "callback_data": "set:toggle:auto_mark_absent"}],
             [{"text": f"{tg_ico} تبديل الإرسال التلقائي لـ Excel", "callback_data": "set:toggle:telegram_auto_send_excel"}],
             [{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
@@ -1716,41 +1667,27 @@ class TelegramService(BaseService):
             )
             return
 
-        if state == "plat_uni_name":
-            self._set_state(chat_id, "plat_uni_aname", {"name": text})
-            self._send(chat_id, "2️⃣ أرسل <b>الاسم الكامل لمسؤول الجامعة</b>:")
-            return
-
-        if state == "plat_uni_aname":
-            self._set_state(chat_id, "plat_uni_auser", {**state_data, "admin_name": text})
-            self._send(chat_id, "3️⃣ أرسل <b>اسم المستخدم (Username)</b> لحساب الجامعة:")
-            return
-
-        if state == "plat_uni_auser":
-            self._set_state(chat_id, "plat_uni_apass", {**state_data, "admin_username": text})
-            self._send(chat_id, "4️⃣ أرسل <b>كلمة المرور</b> (8 أحرف على الأقل تشمل حروفاً وأرقاماً):")
-            return
-
-        if state == "plat_uni_apass":
+        if state == "set_college_name":
             self._set_state(chat_id, "", {})
-            res = self._app.platform.create_university(
-                state_data["name"],
-                admin_name=state_data["admin_name"],
-                admin_username=state_data["admin_username"],
-                admin_password=text,
-            )
+            self.ctx.settings.update({"college_name": text})
             self._send(
                 chat_id,
-                f"✅ تم إنشاء جامعة <b>{_esc(res['name'])}</b> بنجاح!\n"
-                f"👤 اسم المستخدم: <code>{_esc(res.get('admin_username') or '')}</code>",
-                [[{"text": "🏛️ عرض الجامعة", "callback_data": f"plat:uni:{res['id']}"}],
-                 [{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}]],
+                f"✅ تم حفظ اسم الكلية بنجاح: <b>{_esc(text)}</b>",
+                [[{"text": "⚙️ الإعدادات", "callback_data": "set:menu"},
+                  {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}]],
             )
             return
 
-        if state == "plat_col_name":
-            self._set_state(chat_id, "plat_col_aname", {**state_data, "name": text})
-            self._send(chat_id, "2️⃣ أرسل <b>الاسم الكامل لمشرف الكلية</b>:")
+        if state == "set_university_name":
+            self._set_state(chat_id, "", {})
+            val = "" if text.strip() == "-" else text
+            self.ctx.settings.update({"university_name": val})
+            msg = f"✅ تم حفظ اسم الجامعة: <b>{_esc(val)}</b>" if val else "✅ تم مسح اسم الجامعة."
+            self._send(
+                chat_id, msg,
+                [[{"text": "⚙️ الإعدادات", "callback_data": "set:menu"},
+                  {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}]],
+            )
             return
 
         if state == "plat_col_aname":
@@ -1766,8 +1703,7 @@ class TelegramService(BaseService):
         if state == "plat_col_apass":
             self._set_state(chat_id, "", {})
             res = self._app.platform.create_college(
-                state_data.get("name", ""),
-                university_id=state_data.get("university_id"),
+                "",
                 admin_name=state_data["admin_name"],
                 admin_username=state_data["admin_username"],
                 admin_password=text,

@@ -897,51 +897,38 @@ class TestVAICore(unittest.TestCase):
             httpd.server_close()
             registry.shutdown()
 
-    def test_multi_university_and_college_saas_isolation(self) -> None:
+    def test_multi_college_saas_isolation(self) -> None:
         self._setup_admin()
         p_dev = self.svc.auth.login("admin", "AdminPass123")
         self.assertTrue(p_dev.is_platform_developer)
         self.svc.settings.update({"university_name": "Root Global Uni", "college_name": "Root Global Col"})
 
-        # 1. Developer creates University A (activation code) & University B (direct admin)
-        uni_a = self.svc.platform.create_university("University of Baghdad")
-        self.assertTrue(uni_a["invite_code"].startswith("VAI-UNI-"))
-        uni_b = self.svc.platform.create_university(
-            "Al-Nahrain University",
-            admin_name="Nahrain Admin", admin_username="nahrain_admin", admin_password="NahrainPass123",
+        # 1. Developer creates two isolated College Accounts directly
+        col_1 = self.svc.platform.create_college(
+            "College of Engineering",
+            admin_name="Eng Admin", admin_username="eng_admin", admin_password="EngPass123",
         )
-        self.assertEqual(len(self.svc.platform.list_universities()), 2)
-        self.svc.auth.logout()
-
-        # 2. University A activates via invite code and creates College 1 & College 2
-        info = self.svc.platform.inspect_invite(uni_a["invite_code"])
-        self.assertEqual(info["type"], "university")
-        self.assertFalse(info["already_activated"])
-        _, p_ua = self.svc.platform.activate_invite(
-            uni_a["invite_code"], "Baghdad Admin", "uob_admin", "BaghdadPass123", "BaghdadPass123"
+        col_2 = self.svc.platform.create_college(
+            "College of Science",
+            admin_name="Sci Admin", admin_username="sci_admin", admin_password="SciPass123",
         )
-        self.assertTrue(p_ua.is_university_admin)
-        self.assertFalse(p_ua.is_platform_developer)
-        with self.assertRaises(PermissionDeniedError):
-            self.svc.platform.list_universities()
-
-        col_1 = self.svc.platform.create_college("College of Engineering")
-        col_2 = self.svc.platform.create_college("College of Science")
         self.assertEqual(len(self.svc.platform.list_colleges()), 2)
         self.svc.auth.logout()
 
-        # 3. College 1 activates and creates CS dept + CS101 + student; sees ONLY its own University & College names
-        self.svc.platform.activate_invite(col_1["invite_code"], "Eng Admin", "eng_admin", "EngPass123", "EngPass123")
+        # 2. College 1 creates CS dept + CS101 + student; sees ONLY its own College name (no global leakage)
+        self.svc.auth.login("eng_admin", "EngPass123")
         ov_col1 = self.svc.dashboard.overview()
-        self.assertEqual(ov_col1["university_name"], "University of Baghdad")
+        self.assertEqual(ov_col1["university_name"], "")
         self.assertEqual(ov_col1["college_name"], "College of Engineering")
         sec1 = self.svc.sections.save_section(None, "A", "Computer Science", [])
         self.svc.subjects.save_subject(None, "CS101", "Intro CS", "Dr. One", None, [sec1])
         self.svc.students.save_student(None, {"student_number": "2026701", "full_name": "Eng Student", "section_id": sec1})
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.platform.list_colleges()
         self.svc.auth.logout()
 
-        # 4. College 2 activates: can use SAME dept name & subject code, sees ZERO data from College 1
-        self.svc.platform.activate_invite(col_2["invite_code"], "Sci Admin", "sci_admin", "SciPass123", "SciPass123")
+        # 3. College 2 can use SAME dept name & subject code, sees ZERO data from College 1
+        self.svc.auth.login("sci_admin", "SciPass123")
         self.assertEqual(self.svc.sections.list_departments(), [])
         self.assertEqual(self.svc.students.list_students(), [])
         sec2 = self.svc.sections.save_section(None, "A", "Computer Science", [])
@@ -949,26 +936,20 @@ class TestVAICore(unittest.TestCase):
         self.assertEqual(len(self.svc.sections.list_departments()), 1)
         self.svc.auth.logout()
 
-        # 5. University B cannot see University A's colleges
-        self.svc.auth.login("nahrain_admin", "NahrainPass123")
-        self.assertEqual(self.svc.platform.list_colleges(), [])
-        self.svc.auth.logout()
-
-        # 6. Developer overview shows global counts & suspends University A -> College 1 Admin blocked
+        # 4. Developer overview shows global counts & suspends College 1 -> College 1 Admin blocked
         self.svc.auth.login("admin", "AdminPass123")
         ov = self.svc.platform.developer_overview()
-        self.assertEqual(ov["totals"]["universities"], 2)
         self.assertEqual(ov["totals"]["colleges"], 2)
         self.assertEqual(ov["totals"]["students"], 1)
-        self.svc.platform.set_university_active(uni_a["id"], False)
+        self.svc.platform.set_college_active(col_1["id"], False)
         self.svc.auth.logout()
         with self.assertRaises(AuthenticationError):
             self.svc.auth.login("eng_admin", "EngPass123")
 
-        # 7. Deleting University A cascades cleanly across colleges, sections, subjects, students, lectures
+        # 5. Deleting College 1 cascades cleanly across departments, sections, subjects, students, lectures
         self.svc.auth.login("admin", "AdminPass123")
-        self.svc.platform.delete_university(uni_a["id"])
-        self.assertEqual(len(self.svc.platform.list_universities()), 1)
+        self.svc.platform.delete_college(col_1["id"])
+        self.assertEqual(len(self.svc.platform.list_colleges()), 1)
         self.assertEqual(self.svc.platform.developer_overview()["totals"]["students"], 0)
 
     def test_full_http_api_smoke_all_functions(self) -> None:
@@ -1009,38 +990,35 @@ class TestVAICore(unittest.TestCase):
                 return r.read()
 
         try:
-            # 1. Developer creates University -> suspends -> activates
+            # 1. Developer creates College Accounts directly (Morning & Evening) -> toggles -> activates
             c_dev = new_client()
             st = req_json(c_dev, "GET", "/api/auth/status")
             self.assertTrue(st["has_administrator"])
             me = req_json(c_dev, "POST", "/api/auth/login", {"username": "admin", "password": "AdminPass123"})
             self.assertTrue(me["user"]["is_platform_developer"])
-            uni = req_json(c_dev, "POST", "/api/platform/universities", {
-                "name": "Baghdad Tech Uni", "admin_name": "Uni Admin",
-                "admin_username": "uni_mgr", "admin_password": "UniPass1234",
-            })
-            req_json(c_dev, "POST", f"/api/platform/universities/{uni['id']}/toggle", {"active": False})
-            req_json(c_dev, "POST", f"/api/platform/universities/{uni['id']}/toggle", {"active": True})
-            self.assertEqual(req_json(c_dev, "GET", "/api/platform/overview")["totals"]["universities"], 1)
-
-            # 2. University Admin creates College (Morning & Evening)
-            c_uni = new_client()
-            u_me = req_json(c_uni, "POST", "/api/auth/login", {"username": "uni_mgr", "password": "UniPass1234"})
-            self.assertTrue(u_me["user"]["is_university_admin"])
-            col = req_json(c_uni, "POST", "/api/platform/colleges", {
-                "name": "Engineering Morning", "admin_name": "Col Admin",
+            col = req_json(c_dev, "POST", "/api/platform/colleges", {
+                "name": "", "admin_name": "Col Admin",
                 "admin_username": "col_mgr", "admin_password": "ColPass1234",
             })
-            col_ev = req_json(c_uni, "POST", "/api/platform/colleges", {
+            col_ev = req_json(c_dev, "POST", "/api/platform/colleges", {
                 "name": "Engineering Evening", "admin_name": "Ev Admin",
                 "admin_username": "col_ev", "admin_password": "ColPass1234",
             })
-            self.assertEqual(len(req_json(c_uni, "GET", "/api/platform/colleges")), 2)
+            req_json(c_dev, "POST", f"/api/platform/colleges/{col['id']}/toggle", {"active": False})
+            req_json(c_dev, "POST", f"/api/platform/colleges/{col['id']}/toggle", {"active": True})
+            self.assertEqual(len(req_json(c_dev, "GET", "/api/platform/colleges")), 2)
 
-            # 3. College Admin exercises EVERY endpoint (Depts, Sections, Subjects, Users, Students, Materials, Lectures, Attendance, Reports, Excel, Backup)
+            # 2. College Admin logs in, names their own College & University, and exercises EVERY endpoint
             c_col = new_client()
             req_json(c_col, "POST", "/api/auth/login", {"username": "col_mgr", "password": "ColPass1234"})
+            dash0 = req_json(c_col, "GET", "/api/dashboard")
+            self.assertFalse(dash0["college_named"])
+            req_json(c_col, "PUT", "/api/settings", {
+                "college_name": "Engineering Morning",
+                "university_name": "Baghdad Tech Uni",
+            })
             dash = req_json(c_col, "GET", "/api/dashboard")
+            self.assertTrue(dash["college_named"])
             self.assertEqual(dash["university_name"], "Baghdad Tech Uni")
             self.assertEqual(dash["college_name"], "Engineering Morning")
             req_json(c_col, "GET", "/api/master-overview")
@@ -1088,7 +1066,7 @@ class TestVAICore(unittest.TestCase):
             req_json(c_col, "GET", "/api/settings")
             self.assertIn(b"students", req_bytes(c_col, "/api/backup/json"))
 
-            # 4. Doctor & Student QR logins over HTTP
+            # 3. Doctor & Student QR logins over HTTP
             c_doc = new_client()
             req_json(c_doc, "POST", "/api/auth/login", {"username": "drzaid", "password": "DoctorPass123"})
             self.assertEqual(len(req_json(c_doc, "GET", "/api/lectures")), 1)
@@ -1098,36 +1076,20 @@ class TestVAICore(unittest.TestCase):
             req_json(c_stu, "GET", "/api/students/me/profile")
             self.assertEqual(len(req_json(c_stu, "GET", "/api/materials")), 1)
 
-            # 5. Cascade delete College & University cleanly with all data intact
-            req_json(c_uni, "DELETE", f"/api/platform/colleges/{col['id']}")
-            req_json(c_dev, "DELETE", f"/api/platform/universities/{uni['id']}")
+            # 4. Cascade delete both College Accounts cleanly -> all developer totals zero
+            req_json(c_dev, "DELETE", f"/api/platform/colleges/{col['id']}")
+            req_json(c_dev, "DELETE", f"/api/platform/colleges/{col_ev['id']}")
             dev_tot = req_json(c_dev, "GET", "/api/platform/overview")["totals"]
-            for k_stat in ("universities", "colleges", "departments", "sections", "subjects", "students", "users", "lectures", "attendance", "materials"):
-                self.assertEqual(dev_tot[k_stat], 0, f"Expected {k_stat}==0 after university deletion, got {dev_tot[k_stat]}")
-            self.assertEqual(col_ev["name"], "Engineering Evening")
+            for k_stat in ("colleges", "departments", "sections", "subjects", "students", "users", "lectures", "attendance", "materials"):
+                self.assertEqual(dev_tot[k_stat], 0, f"Expected {k_stat}==0 after deletion, got {dev_tot[k_stat]}")
         finally:
             httpd.shutdown()
             httpd.server_close()
             web_svc.shutdown()
 
-    def test_edit_university_college_and_isolated_telegram_bots(self) -> None:
+    def test_edit_college_and_isolated_telegram_bots(self) -> None:
         self.svc.auth.create_initial_administrator("Dev Admin", "admin", "AdminPass123", "AdminPass123")
         self.svc.auth.login("admin", "AdminPass123")
-        uni = self.svc.platform.create_university(
-            "Old Uni", admin_name="Old Uni Admin", admin_username="old_uni", admin_password="OldUniPass123"
-        )
-        # Update university name & reset password
-        updated_uni = self.svc.platform.update_university(
-            uni["id"], name="New Uni", admin_name="New Uni Admin", admin_username="new_uni", new_password="NewUniPass123"
-        )
-        self.assertEqual(updated_uni["name"], "New Uni")
-        self.assertEqual(updated_uni["admin_username"], "new_uni")
-        self.svc.auth.logout()
-
-        with self.assertRaises(AuthenticationError):
-            self.svc.auth.login("old_uni", "OldUniPass123")
-        self.svc.auth.login("new_uni", "NewUniPass123")
-
         col1 = self.svc.platform.create_college(
             "College A", admin_name="Admin A", admin_username="col_a", admin_password="ColAPass123"
         )
@@ -1139,6 +1101,9 @@ class TestVAICore(unittest.TestCase):
         )
         self.assertEqual(updated_col["name"], "College A Updated")
         self.svc.auth.logout()
+
+        with self.assertRaises(AuthenticationError):
+            self.svc.auth.login("col_a", "ColAPass123")
 
         # Per-college isolated Telegram Bot settings
         self.svc.auth.login("col_a2", "ColA2Pass123")
@@ -1169,21 +1134,11 @@ class TestVAICore(unittest.TestCase):
             self.assertEqual(self.svc.telegram.bot_token(), "222:TOKEN_B")
             self.assertEqual(self.svc.telegram.webhook_secret(), "secret_b")
 
-    def test_hierarchical_oversight_and_telegram_dev_uni_bot(self) -> None:
+    def test_developer_oversight_and_telegram_bot_full_flow(self) -> None:
         self.svc.auth.create_initial_administrator("Dev Admin", "admin", "AdminPass123", "AdminPass123")
         self.svc.auth.login("admin", "AdminPass123")
-        uni_a = self.svc.platform.create_university(
-            "Uni A", admin_name="Uni A Mgr", admin_username="uni_a", admin_password="UniAPass123"
-        )
-        uni_b = self.svc.platform.create_university(
-            "Uni B", admin_name="Uni B Mgr", admin_username="uni_b", admin_password="UniBPass123"
-        )
-        self.svc.auth.logout()
-
-        # Uni A creates College A and populates dept/section/student
-        self.svc.auth.login("uni_a", "UniAPass123")
         col_a = self.svc.platform.create_college(
-            "Col A", admin_name="Col A Mgr", admin_username="col_a", admin_password="ColAPass123"
+            "", admin_name="Col A Mgr", admin_username="col_a", admin_password="ColAPass123"
         )
         self.svc.auth.logout()
 
@@ -1193,47 +1148,54 @@ class TestVAICore(unittest.TestCase):
         self.svc.students.save_student(None, {"student_number": "2026555", "full_name": "Zaid", "section_id": sec_id})
         self.svc.auth.logout()
 
-        # Developer can inspect university_details & college_details
+        # Developer can inspect college_details, non-developer is forbidden
         self.svc.auth.login("admin", "AdminPass123")
-        u_det = self.svc.platform.university_details(uni_a["id"])
-        self.assertEqual(u_det["university"]["name"], "Uni A")
-        self.assertEqual(len(u_det["colleges"]), 1)
         c_det = self.svc.platform.college_details(col_a["id"])
         self.assertEqual(c_det["counts"]["departments"], 1)
         self.assertEqual(c_det["counts"]["students"], 1)
         self.assertEqual(c_det["users"][0]["username"], "col_a")
         self.svc.auth.logout()
 
-        # Uni A can inspect Col A details, but Uni B is forbidden
-        self.svc.auth.login("uni_a", "UniAPass123")
-        self.assertEqual(self.svc.platform.college_details(col_a["id"])["college"]["name"], "Col A")
-        with self.assertRaises(PermissionDeniedError):
-            self.svc.platform.university_details(uni_a["id"])
-        self.svc.auth.logout()
-
-        self.svc.auth.login("uni_b", "UniBPass123")
+        self.svc.auth.login("col_a", "ColAPass123")
         with self.assertRaises(PermissionDeniedError):
             self.svc.platform.college_details(col_a["id"])
         self.svc.auth.logout()
 
-        # Telegram Bot hierarchical login & drill-down for Developer & University Admin
+        # Telegram Bot: College Admin names their college & university via Bot Settings; Developer inspects, exports Excel & deletes
         sent_msgs: list[tuple[str, dict]] = []
+        sent_docs: list[tuple[str, str, bytes]] = []
         orig_api = self.svc.telegram._api
+        orig_doc = self.svc.telegram._send_document
         self.svc.telegram._api = lambda m, payload=None, **kw: (sent_msgs.append((m, payload or {})) or {"ok": True, "result": {}})
+        self.svc.telegram._send_document = lambda cid, fn, data, *a, **kw: (sent_docs.append((str(cid), fn, data)) or {"ok": True})
         try:
+            # College Admin logs in -> sees naming button -> renames college & university in Bot
+            self.svc.telegram.handle_update({"message": {"chat": {"id": 9002}, "text": "/login col_a ColAPass123", "from": {"first_name": "Col"}}})
+            self.assertIn("تسمية كليتك", sent_msgs[-1][1]["text"])
+            self.svc.telegram.handle_update({"callback_query": {"id": "c1", "data": "set:college_name", "message": {"chat": {"id": 9002}, "message_id": 11}, "from": {"first_name": "Col"}}})
+            self.svc.telegram.handle_update({"message": {"chat": {"id": 9002}, "text": "كلية التقنيات الذكية", "from": {"first_name": "Col"}}})
+            self.svc.telegram.handle_update({"callback_query": {"id": "c2", "data": "set:university_name", "message": {"chat": {"id": 9002}, "message_id": 12}, "from": {"first_name": "Col"}}})
+            self.svc.telegram.handle_update({"message": {"chat": {"id": 9002}, "text": "جامعة بابل", "from": {"first_name": "Col"}}})
+
+            # Developer logs in -> inspects college details, students, exports Excel, deletes account
             self.svc.telegram.handle_update({"message": {"chat": {"id": 9001}, "text": "/login admin AdminPass123", "from": {"first_name": "Dev"}}})
             self.assertIn("لوحة مطور المنصة", sent_msgs[-1][1]["text"])
-            self.svc.telegram.handle_update({"callback_query": {"id": "1", "data": f"plat:uni:{uni_a['id']}", "message": {"chat": {"id": 9001}, "message_id": 10}, "from": {"first_name": "Dev"}}})
-            self.assertIn("Uni A", sent_msgs[-1][1]["text"])
+            self.svc.telegram.handle_update({"callback_query": {"id": "1", "data": f"plat:col:{col_a['id']}", "message": {"chat": {"id": 9001}, "message_id": 10}, "from": {"first_name": "Dev"}}})
+            self.assertIn("كلية التقنيات الذكية", sent_msgs[-1][1]["text"])
+            self.assertIn("جامعة بابل", sent_msgs[-1][1]["text"])
             self.svc.telegram.handle_update({"callback_query": {"id": "2", "data": f"plat:col_students:{col_a['id']}", "message": {"chat": {"id": 9001}, "message_id": 10}, "from": {"first_name": "Dev"}}})
             self.assertIn("Zaid", sent_msgs[-1][1]["text"])
-
-            self.svc.telegram.handle_update({"message": {"chat": {"id": 9002}, "text": "/login uni_a UniAPass123", "from": {"first_name": "Uni"}}})
-            self.assertIn("لوحة مدير الجامعة", sent_msgs[-1][1]["text"])
-            self.svc.telegram.handle_update({"callback_query": {"id": "3", "data": f"plat:col:{col_a['id']}", "message": {"chat": {"id": 9002}, "message_id": 11}, "from": {"first_name": "Uni"}}})
-            self.assertIn("Col A", sent_msgs[-1][1]["text"])
+            self.svc.telegram.handle_update({"callback_query": {"id": "3", "data": f"plat:col_excel:{col_a['id']}", "message": {"chat": {"id": 9001}, "message_id": 10}, "from": {"first_name": "Dev"}}})
+            self.assertTrue(any(d[2].startswith(b"PK\x03\x04") for d in sent_docs))
+            self.svc.telegram.handle_update({"callback_query": {"id": "4", "data": f"plat:col_del_ok:{col_a['id']}", "message": {"chat": {"id": 9001}, "message_id": 10}, "from": {"first_name": "Dev"}}})
+            self.assertIn("تم حذف الحساب", sent_msgs[-1][1]["text"])
         finally:
             self.svc.telegram._api = orig_api
+            self.svc.telegram._send_document = orig_doc
+
+        self.svc.auth.login("admin", "AdminPass123")
+        self.assertEqual(self.svc.platform.list_colleges(), [])
+        self.svc.auth.logout()
 
     def test_security_audit_and_hardening_regressions(self) -> None:
         import json
@@ -1246,12 +1208,11 @@ class TestVAICore(unittest.TestCase):
         from app.utils.qrcode_svg import student_qr_payload
         from app.web.server import make_handler
 
-        # 1. Setup Developer + University + 2 Colleges
+        # 1. Setup Developer + 2 Isolated Colleges directly
         self.svc.auth.create_initial_administrator("Dev Admin", "admin", "AdminPass123", "AdminPass123")
         self.svc.auth.login("admin", "AdminPass123")
-        uni = self.svc.platform.create_university("Tech Uni", admin_name="U1", admin_username="uni1", admin_password="Uni1Pass123")
-        col1 = self.svc.platform.create_college("Col 1", university_id=uni["id"], admin_name="C1", admin_username="col1", admin_password="Col1Pass123")
-        col2 = self.svc.platform.create_college("Col 2", university_id=uni["id"], admin_name="C2", admin_username="col2", admin_password="Col2Pass123")
+        col1 = self.svc.platform.create_college("Col 1", admin_name="C1", admin_username="col1", admin_password="Col1Pass123")
+        col2 = self.svc.platform.create_college("Col 2", admin_name="C2", admin_username="col2", admin_password="Col2Pass123")
         self.svc.auth.logout()
 
         # 2. Col1 populates dept, 2 sections, student, subject, active+closed lecture & Telegram settings
@@ -1292,11 +1253,7 @@ class TestVAICore(unittest.TestCase):
         self.assertIn("100.0%", sent_docs[0]["caption"])
         self.svc.auth.logout()
 
-        # 3. Verify Telegram att_scan does NOT hijack a logged-in admin into student account
-        self.svc.auth.login("admin", "AdminPass123")
-        self.svc.auth.logout()
-
-        # 4. Col2 sees ZERO Col1 students/audit logs and cannot unlink Col1 or edit global roles
+        # 3. Col2 sees ZERO Col1 students/audit logs and cannot edit global roles
         self.svc.auth.login("col2", "Col2Pass123")
         jpath2 = self.svc.backup.export_json(self.tmp_dir / "col2_backup.json")
         self.assertEqual(len(json.loads(jpath2.read_text(encoding="utf-8"))["students"]), 0)
@@ -1305,7 +1262,7 @@ class TestVAICore(unittest.TestCase):
             self.svc.roles.save_role(None, "HackedRole", "bad", ["manage_users"])
         self.svc.auth.logout()
 
-        # 5. Platform Developer can inspect college_details WITH lectures (no AttributeError), toggle & delete college (cleaning col:<id>:* settings)
+        # 4. Platform Developer can inspect college_details WITH lectures, toggle & delete college (cleaning col:<id>:* settings)
         self.svc.auth.login("admin", "AdminPass123")
         det = self.svc.platform.college_details(col1["id"])
         self.assertEqual(det["counts"]["lectures"], 1)
@@ -1317,7 +1274,7 @@ class TestVAICore(unittest.TestCase):
             self.assertEqual(self.svc.telegram.bot_token(), "")
         self.svc.auth.logout()
 
-        # 6. HTTP checks: Arabic PDF filename download (no UnicodeEncodeError), non-numeric PUT returns 404, fail-closed webhook returns 403
+        # 5. HTTP checks: Arabic PDF download, non-numeric PUT -> 404, fail-closed webhook -> 403, College Excel RBAC
         web_svc = ServiceContainer(AppConfig(
             data_dir=Path(self._tmp.name),
             database_url=f"sqlite:///{(Path(self._tmp.name) / 'sec_reg.db').as_posix()}",
@@ -1385,41 +1342,23 @@ class TestVAICore(unittest.TestCase):
             st_payload = json.loads(op.open(Request(f"http://127.0.0.1:{port}/api/auth/status")).read())
             self.assertNotIn("biometric_device", st_payload)
             self.assertNotIn("is_mock_biometric", st_payload)
-            # College Details Excel export: allowed for Developer & owning University Admin, 403 for other University Admin
-            uni_a = json.loads(op.open(Request(
-                f"http://127.0.0.1:{port}/api/platform/universities",
-                data=json.dumps({"name": "Uni A", "admin_name": "UA", "admin_username": "uni_a", "admin_password": "UniAPass123"}).encode(),
-                headers={"Content-Type": "application/json", "X-VAI-CSRF": "1"}, method="POST",
-            )).read())
-            uni_b = json.loads(op.open(Request(
-                f"http://127.0.0.1:{port}/api/platform/universities",
-                data=json.dumps({"name": "Uni B", "admin_name": "UB", "admin_username": "uni_b", "admin_password": "UniBPass123"}).encode(),
-                headers={"Content-Type": "application/json", "X-VAI-CSRF": "1"}, method="POST",
-            )).read())
+            # College Details Excel export: allowed for Developer (200), forbidden for College Admin (403)
             col_a = json.loads(op.open(Request(
                 f"http://127.0.0.1:{port}/api/platform/colleges",
-                data=json.dumps({"name": "Col A", "university_id": uni_a["id"], "admin_name": "CA", "admin_username": "col_a", "admin_password": "ColAPass123"}).encode(),
+                data=json.dumps({"name": "Col A", "admin_name": "CA", "admin_username": "col_a", "admin_password": "ColAPass123"}).encode(),
                 headers={"Content-Type": "application/json", "X-VAI-CSRF": "1"}, method="POST",
             )).read())
             dev_xlsx = op.open(Request(f"http://127.0.0.1:{port}/api/platform/colleges/{col_a['id']}/excel")).read()
             self.assertTrue(dev_xlsx.startswith(b"PK\x03\x04"))
             self.assertGreater(len(dev_xlsx), 500)
-            op_ua = build_opener(HTTPCookieProcessor(CookieJar()))
-            op_ua.open(Request(
+            op_ca = build_opener(HTTPCookieProcessor(CookieJar()))
+            op_ca.open(Request(
                 f"http://127.0.0.1:{port}/api/auth/login",
-                data=json.dumps({"username": "uni_a", "password": "UniAPass123"}).encode(),
-                headers={"Content-Type": "application/json", "X-VAI-CSRF": "1"}, method="POST",
-            )).read()
-            ua_xlsx = op_ua.open(Request(f"http://127.0.0.1:{port}/api/platform/colleges/{col_a['id']}/excel")).read()
-            self.assertTrue(ua_xlsx.startswith(b"PK\x03\x04"))
-            op_ub = build_opener(HTTPCookieProcessor(CookieJar()))
-            op_ub.open(Request(
-                f"http://127.0.0.1:{port}/api/auth/login",
-                data=json.dumps({"username": "uni_b", "password": "UniBPass123"}).encode(),
+                data=json.dumps({"username": "col_a", "password": "ColAPass123"}).encode(),
                 headers={"Content-Type": "application/json", "X-VAI-CSRF": "1"}, method="POST",
             )).read()
             with self.assertRaises(HTTPError) as ctx_xls:
-                op_ub.open(Request(f"http://127.0.0.1:{port}/api/platform/colleges/{col_a['id']}/excel"))
+                op_ca.open(Request(f"http://127.0.0.1:{port}/api/platform/colleges/{col_a['id']}/excel"))
             self.assertEqual(ctx_xls.exception.code, 403)
         finally:
             httpd.shutdown()
@@ -1429,7 +1368,6 @@ class TestVAICore(unittest.TestCase):
     def test_direct_college_account_creation_and_self_naming(self) -> None:
         self._setup_admin()
         self.svc.auth.login("admin", "AdminPass123")
-        # Developer creates two isolated college accounts DIRECTLY without creating any university first
         acc1 = self.svc.platform.create_college(
             "",
             admin_name="Dr. Ali",
@@ -1442,10 +1380,7 @@ class TestVAICore(unittest.TestCase):
             admin_username="mona_col",
             admin_password="MonaColPass123",
         )
-        # Internal default university container must never appear in visible universities list
-        self.assertEqual(self.svc.platform.list_universities(), [])
         ov_dev = self.svc.platform.developer_overview()
-        self.assertEqual(ov_dev["totals"]["universities"], 0)
         self.assertEqual(ov_dev["totals"]["colleges"], 2)
         self.svc.auth.logout()
 
@@ -1490,7 +1425,7 @@ class TestVAICore(unittest.TestCase):
         self.assertEqual(det1["college"]["university_name"], "جامعة الفرات الأوسط")
         self.assertEqual(det1["counts"]["students"], 1)
 
-        # Telegram Developer Bot: creates an account directly in 3 steps (no university step)
+        # Telegram Developer Bot: creates an account directly in 3 steps
         sent: list[tuple[str, dict]] = []
         orig_api = self.svc.telegram._api
         self.svc.telegram._api = lambda m, payload=None, **kw: (sent.append((m, payload or {})) or {"ok": True, "result": {}})

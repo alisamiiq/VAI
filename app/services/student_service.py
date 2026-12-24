@@ -101,8 +101,6 @@ class StudentService(BaseService):
 
     def save_student(self, student_id: int | None, data: dict) -> int:
         p = self.authorize(P.MANAGE_STUDENTS)
-        if p.is_university_admin:
-            raise PermissionDeniedError("college_admin_only")
         number = v.required(data.get("student_number"), "Student ID", "student_number", 32)
         name = v.required(data.get("full_name"), "Full name", "full_name", 160)
         email = v.email(data.get("email"))

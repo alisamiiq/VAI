@@ -100,8 +100,6 @@ class SectionService(BaseService):
     def save_section(self, section_id: int | None, name: str, department: str, subject_ids: list[int],
                      stage: str = "") -> int:
         p = self.authorize(P.MANAGE_SECTIONS)
-        if p.is_university_admin:
-            raise PermissionDeniedError("college_admin_only")
         name = v.required(name, "Section name", "name", 64)
         dept_name = v.required(department, "Department", "department", 120)
         stage_val = clean(stage)[:32]

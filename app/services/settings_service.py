@@ -77,11 +77,9 @@ class SettingsService(BaseService):
 
     # ---- internal (trusted) access ------------------------------------
     @staticmethod
-    def scoped_key(key: str, *, college_id: int | None = None, university_id: int | None = None) -> str:
+    def scoped_key(key: str, *, college_id: int | None = None) -> str:
         if college_id is not None and key in COLLEGE_SCOPED_KEYS:
             return f"col:{college_id}:{key}"
-        if university_id is not None and key in TELEGRAM_SCOPED_KEYS:
-            return f"uni:{university_id}:{key}"
         return key
 
     def _ensure_cache(self) -> dict[str, Any]:
@@ -105,12 +103,6 @@ class SettingsService(BaseService):
             return cache.get(f"col:{college_id}:{key}", DEFAULT_SETTINGS.get(key))
         return cache.get(key, DEFAULT_SETTINGS.get(key))
 
-    def value_for_university(self, university_id: int | None, key: str) -> Any:
-        cache = self._ensure_cache()
-        if university_id is not None and key in TELEGRAM_SCOPED_KEYS:
-            return cache.get(f"uni:{university_id}:{key}", DEFAULT_SETTINGS.get(key))
-        return cache.get(key, DEFAULT_SETTINGS.get(key))
-
     def value(self, key: str) -> Any:
         cache = self._ensure_cache()
         if key in COLLEGE_SCOPED_KEYS:
@@ -118,11 +110,8 @@ class SettingsService(BaseService):
                 p = self.ctx.auth.current_principal()
             except Exception:
                 p = None
-            if p is not None:
-                if p.college_id is not None:
-                    return cache.get(f"col:{p.college_id}:{key}", DEFAULT_SETTINGS.get(key))
-                if p.university_id is not None and key in TELEGRAM_SCOPED_KEYS:
-                    return cache.get(f"uni:{p.university_id}:{key}", DEFAULT_SETTINGS.get(key))
+            if p is not None and p.college_id is not None:
+                return cache.get(f"col:{p.college_id}:{key}", DEFAULT_SETTINGS.get(key))
         return cache.get(key, DEFAULT_SETTINGS.get(key))
 
     def invalidate(self) -> None:
@@ -133,7 +122,7 @@ class SettingsService(BaseService):
     def get_all(self) -> dict[str, Any]:
         p = self.principal()  # any authenticated user may read
         out = {k: self.value(k) for k in _SCHEMA}
-        if p.college_id is not None or p.university_id is not None:
+        if p.college_id is not None:
             from app.services import scope
             with self.db.session() as s:
                 uni_name, col_name = scope.tenant_institution_names(s, p, self)
@@ -151,17 +140,16 @@ class SettingsService(BaseService):
         p = self.authorize(P.MANAGE_SETTINGS)
         normalised = {k: self._coerce(k, v) for k, v in changes.items()}
         if not p.is_platform_developer:
-            forbidden = [k for k in normalised if k in DEVELOPER_ONLY_KEYS and k not in ("university_name", "college_name")]
+            forbidden = [k for k in normalised if k in DEVELOPER_ONLY_KEYS]
             if forbidden:
                 raise PermissionDeniedError("platform_developer_only")
             normalised = {
                 k: v for k, v in normalised.items()
-                if (p.college_id is not None and k in COLLEGE_SCOPED_KEYS)
-                or (p.university_id is not None and k in TELEGRAM_SCOPED_KEYS)
+                if p.college_id is not None and k in COLLEGE_SCOPED_KEYS
             }
         with self.db.session() as s:
             for key, value in normalised.items():
-                db_key = self.scoped_key(key, college_id=p.college_id, university_id=p.university_id)
+                db_key = self.scoped_key(key, college_id=p.college_id)
                 row = s.get(Setting, db_key)
                 if row is None:
                     s.add(Setting(key=db_key, value=json.dumps(value)))

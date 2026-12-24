@@ -13,7 +13,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.permissions import Principal
-from app.models import College, Department, Lecture, Section, Student, Subject, University, User, section_subjects
+from app.models import College, Department, Lecture, Section, Student, Subject, User, section_subjects
 
 
 def tenant_institution_names(s: Session, p: Principal, settings) -> tuple[str, str]:
@@ -29,10 +29,6 @@ def tenant_institution_names(s: Session, p: Principal, settings) -> tuple[str, s
             else:
                 uni_name = ""
             return uni_name, col.name
-    if p.university_id is not None:
-        uni = s.get(University, p.university_id)
-        if uni is not None:
-            return uni.name, ""
     return str(settings.value("university_name") or ""), str(settings.value("college_name") or "")
 
 
@@ -40,9 +36,6 @@ def department_filter(s: Session, p: Principal):
     """SQL predicate restricting ``Department`` rows to the caller's tenant."""
     if p.college_id is not None:
         return Department.college_id == p.college_id
-    if p.university_id is not None:
-        col_ids = select(College.id).where(College.university_id == p.university_id)
-        return Department.college_id.in_(col_ids)
     return Department.college_id.is_(None)
 
 
@@ -50,9 +43,6 @@ def subject_tenant_filter(s: Session, p: Principal):
     """SQL predicate restricting ``Subject`` rows to the caller's tenant."""
     if p.college_id is not None:
         return Subject.college_id == p.college_id
-    if p.university_id is not None:
-        col_ids = select(College.id).where(College.university_id == p.university_id)
-        return Subject.college_id.in_(col_ids)
     return Subject.college_id.is_(None)
 
 
@@ -60,9 +50,7 @@ def user_tenant_filter(s: Session, p: Principal):
     """SQL predicate restricting ``User`` rows to the caller's tenant."""
     if p.college_id is not None:
         return User.college_id == p.college_id
-    if p.university_id is not None:
-        return User.university_id == p.university_id
-    return User.university_id.is_(None)
+    return User.college_id.is_(None)
 
 
 def own_student(s: Session, p: Principal) -> Student | None:
@@ -71,9 +59,7 @@ def own_student(s: Session, p: Principal) -> Student | None:
 
 def subject_ids(s: Session, p: Principal) -> set[int] | None:
     if p.has_global_scope:
-        if p.college_id is not None or p.university_id is not None:
-            return set(s.scalars(select(Subject.id).where(subject_tenant_filter(s, p))))
-        return set(s.scalars(select(Subject.id).where(Subject.college_id.is_(None))))
+        return set(s.scalars(select(Subject.id).where(subject_tenant_filter(s, p))))
     if p.is_instructor_scoped:
         ids = set(s.scalars(select(Subject.id).where(Subject.instructor_user_id == p.user_id)))
         ids |= set(s.scalars(select(Lecture.subject_id).where(Lecture.instructor_user_id == p.user_id)))

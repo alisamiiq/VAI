@@ -77,8 +77,6 @@ def _principal_json(p) -> dict:
         "role": p.role,
         "is_primary": p.is_primary,
         "is_platform_developer": p.is_platform_developer,
-        "is_university_admin": p.is_university_admin,
-        "university_id": p.university_id,
         "college_id": p.college_id,
         "permissions": sorted(p.permissions),
     }
@@ -919,71 +917,20 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         self._send_json({"ok": True})
                         return
 
-            # ---- Multi-University & College Platform ----
+            # ---- College Accounts Platform (Developer Console) ----
             if res == "platform":
                 sub = parts[2] if len(parts) > 2 else ""
-                if method == "GET" and sub == "invite":
-                    self._send_json(services.platform.inspect_invite(qs.get("code", "")))
-                    return
-                if method == "POST" and sub == "activate":
-                    b = self._read_json()
-                    token, p = services.platform.activate_invite(
-                        b.get("invite_code", ""), b.get("name", ""), b.get("username", ""),
-                        b.get("password", ""), b.get("confirm", ""),
-                    )
-                    self._send_json({"study_mode": self._study_mode, "user": _principal_json(p)},
-                                    status=201, set_cookie=token, set_study_mode=self._study_mode)
-                    return
                 if method == "GET" and sub == "overview":
                     self._send_json(services.platform.developer_overview())
                     return
-                if sub == "universities":
-                    if method == "GET" and len(parts) == 3:
-                        self._send_json(services.platform.list_universities())
-                        return
-                    if method == "POST" and len(parts) == 3:
-                        b = self._read_json()
-                        self._send_json(services.platform.create_university(
-                            b.get("name", ""),
-                            admin_name=b.get("admin_name", ""),
-                            admin_username=b.get("admin_username", ""),
-                            admin_password=b.get("admin_password", ""),
-                        ), status=201)
-                        return
-                    if len(parts) >= 4 and (uid := _parse_int(parts[3])) is not None:
-                        if method == "GET" and len(parts) == 5 and parts[4] == "details":
-                            self._send_json(services.platform.university_details(uid))
-                            return
-                        if method == "POST" and len(parts) == 5 and parts[4] == "toggle":
-                            b = self._read_json()
-                            self._send_json(services.platform.set_university_active(uid, bool(b.get("active", True))))
-                            return
-                        if method == "POST" and len(parts) == 5 and parts[4] == "reset-code":
-                            self._send_json(services.platform.regenerate_university_code(uid))
-                            return
-                        if method == "PUT" and len(parts) == 4:
-                            b = self._read_json()
-                            self._send_json(services.platform.update_university(
-                                uid,
-                                name=b.get("name", ""),
-                                admin_name=b.get("admin_name", ""),
-                                admin_username=b.get("admin_username", ""),
-                                new_password=b.get("new_password", ""),
-                            ))
-                            return
-                        if method == "DELETE" and len(parts) == 4:
-                            services.platform.delete_university(uid)
-                            self._send_json({"ok": True})
-                            return
                 if sub == "colleges":
                     if method == "GET" and len(parts) == 3:
-                        self._send_json(services.platform.list_colleges(_parse_int(qs.get("university_id"))))
+                        self._send_json(services.platform.list_colleges())
                         return
                     if method == "POST" and len(parts) == 3:
                         b = self._read_json()
                         self._send_json(services.platform.create_college(
                             b.get("name", ""),
-                            university_id=_parse_int(str(b.get("university_id"))) if b.get("university_id") else None,
                             admin_name=b.get("admin_name", ""),
                             admin_username=b.get("admin_username", ""),
                             admin_password=b.get("admin_password", ""),
@@ -995,26 +942,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                             return
                         if method == "GET" and len(parts) == 5 and parts[4] == "excel":
                             det = services.platform.college_details(cid)
-                            col = det["college"]
-                            banner = f"{col['university_name']} — {col['name']}" if col.get("university_name") else col["name"]
-                            sheets = [
-                                ("Departments", ["Department", "Sections", "Students", "Section Breakdown"],
-                                 [[d["name"], d["section_count"], d["student_count"],
-                                   " | ".join(f"{sc['name']} ({sc['students']})" for sc in d["sections"]) or "—"]
-                                  for d in det["departments"]]),
-                                ("Accounts", ["Name", "Username", "Role", "Status", "Created"],
-                                 [[u["name"], u["username"], u["role"], "Active" if u["is_active"] else "Disabled",
-                                   fmt_date(u["created_at"]) if u.get("created_at") else "—"]
-                                  for u in det["users"]]),
-                                ("Students", ["Student ID", "Full Name", "Department", "Section", "Stage", "Status"],
-                                 [[st["student_number"], st["full_name"], st["department"], st["section"],
-                                   st.get("stage") or "—", st["status"]]
-                                  for st in det["students"]]),
-                                ("Lectures", ["Date", "Time", "Subject", "Section", "Instructor", "Attended", "Status"],
-                                 [[l["date"], l["start_time"], f"{l['subject_code']} - {l['subject']}",
-                                   l["section"], l.get("instructor") or "—", l["attended"], l["status"]]
-                                  for l in det["lectures"]]),
-                            ]
+                            banner, sheets = services.platform.build_college_excel_sheets(det)
                             with tempfile.TemporaryDirectory() as td:
                                 out = export_full_workbook(sheets, Path(td) / f"VAI_College_{cid}.xlsx", university_name=banner)
                                 self._send_bytes(
@@ -1049,17 +977,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     if tail and tail[0] in ("morning", "evening"):
                         tail = tail[1:]
                     col_id = _parse_int(tail[1]) if len(tail) >= 2 and tail[0] == "college" else None
-                    uni_id = _parse_int(tail[1]) if len(tail) >= 2 and tail[0] == "university" else None
                     if tail and tail[0] == "college" and col_id is None:
                         raise PermissionDeniedError("Invalid Telegram webhook college target.")
-                    if tail and tail[0] == "university" and uni_id is None:
-                        raise PermissionDeniedError("Invalid Telegram webhook university target.")
-                    ctx_mgr = (
-                        services.telegram.run_for_college(col_id) if col_id is not None
-                        else (services.telegram.run_for_university(uni_id) if uni_id is not None
-                              else services.telegram.run_for_college(None))
-                    )
-                    with ctx_mgr:
+                    with services.telegram.run_for_college(col_id):
                         if not services.telegram.is_configured():
                             raise PermissionDeniedError("Telegram webhook is not configured for this target.")
                         expected = services.telegram.webhook_secret()

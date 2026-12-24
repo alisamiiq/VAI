@@ -72,7 +72,7 @@ PERMISSION_DESCRIPTIONS_AR: dict[str, tuple[str, str]] = {
     P.MANAGE_LECTURES: ("إدارة جميع المحاضرات", "إنشاء وإدارة وفتح وإغلاق جميع المحاضرات في النظام"),
     P.MANAGE_ASSIGNED_LECTURES: ("إدارة محاضرات الأستاذ", "إنشاء وفتح وإغلاق محاضرات المواد الخاصة به فقط"),
     P.VIEW_ASSIGNED_SUBJECTS: ("عرض المواد المسندة", "مشاهدة المواد المخصصة للأستاذ فقط (عزل البيانات)"),
-    P.RECORD_ATTENDANCE: ("تسجيل الحضور (الماسح)", "فتح ماسح VAI وتسجيل حضور الطلبة بالبصمة أو QR"),
+    P.RECORD_ATTENDANCE: ("تسجيل الحضور (الماسح)", "فتح ماسح VAI وتسجيل حضور الطلبة بالكاميرا QR أو NFC"),
     P.MANAGE_ATTENDANCE: ("تعديل وحذف سجلات الحضور", "تعديل حالة الحضور أو حذف أي سجل حضور في النظام"),
     P.VIEW_ATTENDANCE: ("عرض سجلات الحضور", "الاطلاع على سجلات الحضور والغياب"),
     P.VIEW_REPORTS: ("مركز التقارير", "فتح مركز التقارير ومشاهدة الإحصائيات"),
@@ -150,11 +150,7 @@ class Principal:
 
     @property
     def is_platform_developer(self) -> bool:
-        return self.is_primary and self.role == ADMIN_ROLE and self.university_id is None and self.college_id is None
-
-    @property
-    def is_university_admin(self) -> bool:
-        return self.role == ADMIN_ROLE and self.university_id is not None and self.college_id is None
+        return self.is_primary and self.role == ADMIN_ROLE and self.college_id is None
 
     def has(self, *perms: str) -> bool:
         return all(p in self.permissions for p in perms)

@@ -133,8 +133,6 @@ class BackupService(BaseService):
     def import_json(self, source: Path) -> dict[str, int]:
         """Merge academic entities from a VAI JSON export scoped to the caller's tenant."""
         p = self.authorize(P.MANAGE_BACKUP)
-        if p.is_university_admin:
-            raise PermissionDeniedError("college_admin_only")
         if not source.is_file():
             raise ValidationError("Selected JSON file does not exist.")
         try:

@@ -39,8 +39,6 @@ class SubjectService(BaseService):
     def save_subject(self, subject_id: int | None, code: str, name: str, instructor_name: str,
                      instructor_user_id: int | None = None, section_ids: list[int] | None = None) -> int:
         p = self.authorize(P.MANAGE_SUBJECTS)
-        if p.is_university_admin:
-            raise PermissionDeniedError("college_admin_only")
         code = v.required(code, "Subject code", "code", 24).upper()
         name = v.required(name, "Subject name", "name", 160)
         with self.db.session() as s:
