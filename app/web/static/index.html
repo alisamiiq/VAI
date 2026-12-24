@@ -1722,7 +1722,7 @@ async function loadDepartments() {
           <div class="muted" style="font-size:12.5px">${ar ? `عدد الطلبة المسجلين: ${d.students}` : `Enrolled students: ${d.students}`}</div>
           <div class="entity-card-foot">
             <span style="font-size:12.5px;font-weight:700;color:var(--cyan)">${ar ? 'فتح الشعب ←' : 'Open Sections →'}</span>
-            ${canSec && d.sections === 0 ? `<button class="btn btn-danger btn-sm" onclick="event.stopPropagation();delDepartment(${d.id})">${ar ? 'حذف' : 'Delete'}</button>` : ''}
+            ${canSec ? `<button type="button" class="btn btn-danger btn-sm" onclick="event.stopPropagation();delDepartment(${d.id},${d.sections || 0})">${ar ? 'حذف' : 'Delete'}</button>` : ''}
           </div>
         </div>`).join('')}
       </div>` : `<div class="glass empty-state">${icon('sections', 38)}<div class="section-title">${ar ? 'لا توجد أقسام بعد' : 'No Departments Yet'}</div><div class="muted">${ar ? 'أضف أول قسم ثم أضف بداخله الشعب والطلاب.' : 'Create your first department to organize sections and students.'}</div>${canSec ? `<button class="btn btn-primary" onclick="addDepartmentModal()">${ar ? 'إضافة قسم' : 'Add Department'}</button>` : ''}</div>`}`;
@@ -1839,10 +1839,18 @@ function addDepartmentModal() {
     catch (err) { modalError(err.message); }
   };
 }
-async function delDepartment(id) {
-  if (!(await vaiConfirm(state.lang === 'ar' ? 'هل أنت متأكد من حذف هذا القسم؟' : 'Delete this department?'))) return;
-  try { await api(`/departments/${id}`, { method: 'DELETE' }); toast(state.lang === 'ar' ? 'تم حذف القسم.' : 'Department deleted.', 'warning'); refreshNavDeptTree(); loadDepartments(); }
-  catch (e) { toast(e.message, 'error'); }
+async function delDepartment(id, secCount = 0) {
+  const ar = state.lang === 'ar';
+  const msg = secCount > 0
+    ? (ar ? `يحتوي هذا القسم على ${secCount} شعبة. هل تريد حذف القسم وجميع شعبه وطلبته نهائياً؟` : `This department has ${secCount} section(s). Delete the department and all its sections and students?`)
+    : (ar ? 'هل أنت متأكد من حذف هذا القسم؟' : 'Delete this department?');
+  if (!(await vaiConfirm(msg))) return;
+  try {
+    await api(`/departments/${id}${secCount > 0 ? '?force=1' : ''}`, { method: 'DELETE' });
+    toast(ar ? 'تم حذف القسم بنجاح.' : 'Department deleted.', 'warning');
+    refreshNavDeptTree();
+    loadDepartments();
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 /* ---------- Department Materials & PDF Handouts ---------- */

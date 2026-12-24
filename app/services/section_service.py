@@ -1,11 +1,14 @@
 """Departments and sections."""
 from __future__ import annotations
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError
 from app.core.permissions import P
-from app.models import Department, Lecture, Section, Student, Subject
+from app.models import (
+    Attendance, Department, DepartmentMaterial, Lecture, Role, Section, Student, Subject,
+    TelegramLink, User, UserSession, section_subjects,
+)
 from app.services import scope
 from app.services.base import BaseService, clean
 from app.utils import validators as v
@@ -48,18 +51,58 @@ class SectionService(BaseService):
                        details={"name": name})
             return {"id": dept.id, "name": dept.name, "code": dept.code, "sections": 0, "students": 0}
 
-    def delete_department(self, department_id: int) -> None:
+    def delete_department(self, department_id: int, *, force: bool = False) -> None:
         p = self.authorize(P.MANAGE_SECTIONS)
         with self.db.session() as s:
             dept = s.scalar(select(Department).where(Department.id == department_id, scope.department_filter(s, p)))
             if dept is None:
                 raise NotFoundError("Department not found.")
-            if s.scalar(select(func.count(Section.id)).where(Section.department_id == department_id)):
+            sec_ids = list(s.scalars(select(Section.id).where(Section.department_id == department_id)))
+            if sec_ids and not force:
                 raise ConflictError("This department has sections. Delete its sections first.")
             name = dept.name
+            if force:
+                lec_ids = list(s.scalars(select(Lecture.id).where(Lecture.section_id.in_(sec_ids)))) if sec_ids else []
+                stu_conds = [Student.department_id == department_id]
+                if sec_ids:
+                    stu_conds.append(Student.section_id.in_(sec_ids))
+                stu_ids = list(s.scalars(select(Student.id).where(or_(*stu_conds))))
+                att_conds = []
+                if lec_ids:
+                    att_conds.append(Attendance.lecture_id.in_(lec_ids))
+                if stu_ids:
+                    att_conds.append(Attendance.student_id.in_(stu_ids))
+                if att_conds:
+                    s.execute(delete(Attendance).where(or_(*att_conds)))
+                if lec_ids:
+                    s.execute(delete(Lecture).where(Lecture.id.in_(lec_ids)))
+                if sec_ids:
+                    s.execute(delete(section_subjects).where(section_subjects.c.section_id.in_(sec_ids)))
+                s.execute(delete(DepartmentMaterial).where(DepartmentMaterial.department_id == department_id))
+                stu_unames = [
+                    n.strip().lower()
+                    for n in (s.scalars(select(Student.student_number).where(Student.id.in_(stu_ids))) if stu_ids else [])
+                    if n
+                ]
+                if stu_ids:
+                    s.execute(delete(Student).where(Student.id.in_(stu_ids)))
+                if sec_ids:
+                    s.execute(delete(Section).where(Section.id.in_(sec_ids)))
+                stu_role_id = s.scalar(select(Role.id).where(Role.name == "Student"))
+                if stu_unames and stu_role_id is not None:
+                    u_q = select(User.id).where(User.role_id == stu_role_id, func.lower(User.username).in_(stu_unames))
+                    if p.college_id is not None:
+                        u_q = u_q.where(User.college_id == p.college_id)
+                    u_ids = list(s.scalars(u_q))
+                    if u_ids:
+                        s.execute(delete(UserSession).where(UserSession.user_id.in_(u_ids)))
+                        s.execute(delete(TelegramLink).where(TelegramLink.user_id.in_(u_ids)))
+                        s.execute(delete(User).where(User.id.in_(u_ids)))
             s.delete(dept)
             self.audit(s, "department.deleted", principal=p, entity_type="department", entity_id=department_id,
-                       details={"name": name})
+                       details={"name": name, "force": force})
+        if force:
+            self.ctx.auth.invalidate_cache()
 
     @staticmethod
     def resolve_department(s, name: str | None, *, college_id: int | None = None) -> Department | None:

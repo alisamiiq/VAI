@@ -511,7 +511,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     self._send_json(services.sections.create_department(b.get("name", "")), status=201)
                     return
                 if method == "DELETE" and len(parts) == 3 and (did := _parse_int(parts[2])) is not None:
-                    services.sections.delete_department(did)
+                    services.sections.delete_department(did, force=(qs.get("force") == "1"))
                     self._send_json({"ok": True})
                     return
 
