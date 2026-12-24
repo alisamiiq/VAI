@@ -266,11 +266,41 @@ class StudentService(BaseService):
                                "attended": ms["attended"], "expected": ms["expected"]})
             recent = s.scalars(select(Attendance).where(Attendance.student_id == st.id)
                                .order_by(Attendance.recorded_at.desc()).limit(25)).unique()
+            def _lec_instructor_name(lec) -> str:
+                if lec is None:
+                    return "—"
+                if lec.instructor_user_id:
+                    u = s.get(User, lec.instructor_user_id)
+                    if u and u.name:
+                        return u.name
+                if lec.subject and lec.subject.instructor_name:
+                    return lec.subject.instructor_name
+                return "—"
+
             records = [{
                 "date": r.date, "time": r.recorded_at, "status": r.status,
                 "subject": r.lecture.subject.name, "subject_code": r.lecture.subject.code,
                 "room": r.lecture.room,
+                "instructor": _lec_instructor_name(r.lecture),
             } for r in recent]
+            cutoff = today - timedelta(days=14)
+            recent_absences = [
+                {
+                    "date": r.date,
+                    "start_time": r.lecture.start_time.strftime("%H:%M") if r.lecture and r.lecture.start_time else "",
+                    "subject": r.lecture.subject.name if r.lecture and r.lecture.subject else "—",
+                    "subject_code": r.lecture.subject.code if r.lecture and r.lecture.subject else "",
+                    "instructor": _lec_instructor_name(r.lecture),
+                    "room": r.lecture.room if r.lecture else "",
+                }
+                for r in s.scalars(
+                    select(Attendance).where(
+                        Attendance.student_id == st.id,
+                        Attendance.status == "absent",
+                        Attendance.date >= cutoff,
+                    ).order_by(Attendance.date.desc(), Attendance.recorded_at.desc()).limit(10)
+                ).unique()
+            ]
             # Per-subject attendance breakdown for the Student Portal
             all_stu_recs = list(s.scalars(select(Attendance).where(Attendance.student_id == st.id)).unique())
             subj_agg: dict[int, dict] = {}
@@ -299,7 +329,10 @@ class StudentService(BaseService):
                 b["absence_pct"] = round(100.0 * b["absent"] / exp, 1) if exp else 0.0
                 by_subject.append(b)
             by_subject.sort(key=lambda x: (-x["absence_pct"], x["subject_code"]))
-            return {"student": student_dict(st), "stats": stats, "monthly": months, "records": records, "by_subject": by_subject}
+            return {
+                "student": student_dict(st), "stats": stats, "monthly": months,
+                "records": records, "by_subject": by_subject, "recent_absences": recent_absences,
+            }
 
     def find_by_fingerprint(self, s, fingerprint_id: str) -> Student | None:
         return s.scalar(select(Student).where(Student.fingerprint_id == fingerprint_id))

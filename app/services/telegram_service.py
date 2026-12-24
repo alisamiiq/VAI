@@ -433,18 +433,101 @@ class TelegramService(BaseService):
                 self.audit(s, "telegram.unlinked", principal=p, entity_type="telegram",
                            entity_id=str(chat_id))
 
+    # ---- Automatic Absent Student Notification (via MAIN VAI Bot) ------
+    def _notify_absent_students(self, lecture_id: int) -> int:
+        """Send an instant Arabic absence alert via the MAIN VAI System bot to each absent student."""
+        if not self._root_bot_token():
+            return 0
+        from sqlalchemy import func
+        from app.models import Attendance, AttendanceStatus, Student
+        alerts: list[tuple[str, str]] = []
+        with self.db.session() as s:
+            lec = s.get(Lecture, lecture_id)
+            if lec is None or lec.subject is None:
+                return 0
+            subj_lbl = f"{lec.subject.code} — {lec.subject.name}"
+            inst_user = s.get(User, lec.instructor_user_id) if lec.instructor_user_id else None
+            inst_name = (
+                (inst_user.name if inst_user else "")
+                or (lec.subject.instructor_name or "")
+                or "—"
+            )
+            sec_name = lec.section.name if lec.section else "—"
+            lec_date = fmt_date(lec.date)
+            lec_time = fmt_time(lec.start_time)
+
+            abs_recs = list(s.scalars(
+                select(Attendance).where(
+                    Attendance.lecture_id == lecture_id,
+                    Attendance.status == AttendanceStatus.ABSENT,
+                )
+            ))
+            if not abs_recs:
+                return 0
+            stu_role_id = s.scalar(select(Role.id).where(Role.name == "Student"))
+            if stu_role_id is None:
+                return 0
+            st_map = {
+                st.id: st
+                for st in s.scalars(select(Student).where(Student.id.in_([r.student_id for r in abs_recs])))
+            }
+            usernames = [st.student_number.strip().lower() for st in st_map.values() if st.student_number]
+            if not usernames:
+                return 0
+            user_by_uname = {
+                u.username.lower(): u.id
+                for u in s.scalars(select(User).where(func.lower(User.username).in_(usernames), User.role_id == stu_role_id))
+            }
+            uids = list(user_by_uname.values())
+            if not uids:
+                return 0
+            cids_by_uid: dict[int, list[str]] = {}
+            for lk in s.scalars(select(TelegramLink).where(TelegramLink.user_id.in_(uids))):
+                if lk.user_id and lk.chat_id:
+                    cids_by_uid.setdefault(lk.user_id, []).append(str(lk.chat_id))
+            for st in st_map.values():
+                uid = user_by_uname.get((st.student_number or "").strip().lower())
+                if not uid:
+                    continue
+                for cid in cids_by_uid.get(uid, []):
+                    msg = (
+                        f"⚠️ <b>إشعار غياب — VAI System</b>\n\n"
+                        f"عزيزي الطالب <b>{_esc(st.full_name)}</b>،\n"
+                        f"نود إعلامك بأنه تم تسجيلك <b>غائباً</b> في المحاضرة التالية:\n\n"
+                        f"📚 <b>المادة:</b> {_esc(subj_lbl)}\n"
+                        f"👨‍🏫 <b>التدريسي:</b> {_esc(inst_name)}\n"
+                        f"🏫 <b>الشعبة:</b> {_esc(sec_name)}\n"
+                        f"📅 <b>التاريخ:</b> {lec_date}\n"
+                        f"⏰ <b>الوقت:</b> {lec_time}\n\n"
+                        "يرجى متابعة سجل حضورك عبر بوابة الطالب."
+                    )
+                    alerts.append((cid, msg))
+
+        sent = 0
+        with self.run_for_college(None):
+            for cid, msg in alerts:
+                res = self._send(cid, msg)
+                if res.get("ok"):
+                    sent += 1
+        return sent
+
     # ---- Automatic Excel Dispatch when Lecture Closes ------------------
     def notify_lecture_closed(self, lecture_id: int, *, closed_by_user_id: int | None = None) -> dict[str, Any]:
-        """Generate lecture Excel and send it to the Primary Admin and the Doctor who ended the lecture."""
+        """Notify absent students via MAIN bot AND send lecture Excel to Primary Admin / Doctor."""
         try:
+            absent_notified = 0
+            try:
+                absent_notified = self._notify_absent_students(lecture_id)
+            except Exception as exc:
+                _log.warning("_notify_absent_students(%s) failed: %s", lecture_id, exc)
             with self.db.session() as s:
                 lec = s.get(Lecture, lecture_id)
                 if lec is None:
-                    return {"sent": 0, "error": "lecture_not_found"}
+                    return {"sent": 0, "absent_notified": absent_notified, "error": "lecture_not_found"}
                 lec_col_id = lec.subject.college_id if lec.subject else None
             with self.run_for_college(lec_col_id):
                 if not self.is_configured() or not bool(self._setting("telegram_auto_send_excel")):
-                    return {"sent": 0, "skipped": True}
+                    return {"sent": 0, "absent_notified": absent_notified, "skipped": True}
                 with self.db.session() as s:
                     lec = s.get(Lecture, lecture_id)
                     if lec is None:

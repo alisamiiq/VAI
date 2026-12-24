@@ -1559,9 +1559,20 @@ async function loadDashboard() {
         <td>${esc(r.date)}</td><td>${esc(r.subject_code)} — ${esc(r.subject)}</td><td>${esc(r.room || '—')}</td>
         <td><span class="badge b-${r.status}">${esc(ar ? (AR_DICT[r.status] || r.status) : r.status)}</span></td>
       </tr>`).join('') || `<tr><td colspan="4" class="muted">${ar ? 'لا توجد سجلات حضور بعد.' : 'No attendance records yet.'}</td></tr>`;
+      const recAbsHTML = (p.recent_absences && p.recent_absences.length) ? `<div class="glass" style="padding:16px 18px;border-color:rgba(244,63,94,0.38)">
+        <div class="section-title" style="color:var(--danger);margin-bottom:8px">${ar ? `إشعارات الغياب الأخيرة (${p.recent_absences.length})` : `Recent Absence Alerts (${p.recent_absences.length})`}</div>
+        ${p.recent_absences.map(a => `<div class="feed-row" style="gap:8px;flex-wrap:wrap">
+          <div>
+            <b>${ar ? 'تغيّبت عن محاضرة:' : 'Absent:'} ${esc(a.subject_code)} — ${esc(a.subject)}</b>
+            <div class="muted" style="font-size:12px;margin-top:2px">${ar ? `التدريسي: ${esc(a.instructor)} · التاريخ: ${esc(a.date)}${a.start_time ? ` · الوقت: ${esc(a.start_time)}` : ''}` : `Instructor: ${esc(a.instructor)} · Date: ${esc(a.date)}${a.start_time ? ` · ${esc(a.start_time)}` : ''}`}</div>
+          </div>
+          <span class="badge b-absent">${ar ? 'غائب' : 'Absent'}</span>
+        </div>`).join('')}
+      </div>` : '';
       profHTML = `
         ${warnHTML}
         ${qrCardHTML}
+        ${recAbsHTML}
         <div class="kpi-grid">
           <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'نسبة الحضور' : 'Attendance Rate'}</div><div class="kpi-val" style="color:var(--cyan)">${st.rate ?? '—'}%</div></div>
           <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'حاضر' : 'Present'}</div><div class="kpi-val" style="color:var(--emerald)">${st.present}</div></div>
