@@ -14,6 +14,7 @@ from app.models import (
 from app.services import scope
 from app.services.base import BaseService, clean
 from app.utils import validators as v
+from app.utils.formatting import iraq_now
 
 
 def lecture_dict(l: Lecture, attended: int = 0, enrolled: int = 0) -> dict:
@@ -74,7 +75,7 @@ class LectureService(BaseService):
         section_id = v.to_int(data.get("section_id"), "Section", "section_id")
         instant = bool(data.get("instant") or data.get("ignore_time"))
         if instant:
-            now_dt = datetime.now().replace(second=0, microsecond=0)
+            now_dt = iraq_now().replace(second=0, microsecond=0)
             day = v.to_date(data.get("date")) if data.get("date") else now_dt.date()
             start = now_dt.time()
             end_dt = now_dt + timedelta(minutes=90)
@@ -160,7 +161,7 @@ class LectureService(BaseService):
         timing = clean(data.get("attendance_timing"))
         if timing not in ("start", "end"):
             timing = str(self.ctx.settings.value("attendance_timing") or "start")
-        now_dt = datetime.now().replace(second=0, microsecond=0)
+        now_dt = iraq_now().replace(second=0, microsecond=0)
         start_t = now_dt.time()
         end_dt = now_dt + timedelta(minutes=90)
         end_t = time(23, 59) if end_dt.date() > now_dt.date() else end_dt.time()
@@ -226,7 +227,7 @@ class LectureService(BaseService):
                 raise ConflictError("This lecture session is already closed.")
             if lec.status != LectureStatus.ACTIVE:
                 lec.status = LectureStatus.ACTIVE
-                lec.opened_at = datetime.now().replace(microsecond=0)
+                lec.opened_at = iraq_now().replace(microsecond=0)
                 self.audit(s, "lecture.session_started", principal=p, entity_type="lecture", entity_id=lec.id)
         return self.get(lecture_id)
 
@@ -241,7 +242,7 @@ class LectureService(BaseService):
             if lec.status != LectureStatus.ACTIVE:
                 raise ConflictError("This lecture session is not active.")
             lec.status = LectureStatus.CLOSED
-            lec.closed_at = datetime.now().replace(microsecond=0)
+            lec.closed_at = iraq_now().replace(microsecond=0)
             marked = 0
             if auto_absent:
                 recorded = set(s.scalars(select(Attendance.student_id).where(Attendance.lecture_id == lec.id)))

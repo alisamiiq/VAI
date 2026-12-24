@@ -284,10 +284,11 @@ class StudentService(BaseService):
                 "instructor": _lec_instructor_name(r.lecture),
             } for r in recent]
             cutoff = today - timedelta(days=14)
+            from app.utils.formatting import fmt_time
             recent_absences = [
                 {
                     "date": r.date,
-                    "start_time": r.lecture.start_time.strftime("%H:%M") if r.lecture and r.lecture.start_time else "",
+                    "start_time": fmt_time(r.lecture.start_time) if r.lecture and r.lecture.start_time else "",
                     "subject": r.lecture.subject.name if r.lecture and r.lecture.subject else "—",
                     "subject_code": r.lecture.subject.code if r.lecture and r.lecture.subject else "",
                     "instructor": _lec_instructor_name(r.lecture),

@@ -1,7 +1,14 @@
 """Display formatting helpers."""
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta, timezone
+
+IRAQ_TZ = timezone(timedelta(hours=3))
+
+
+def iraq_now() -> datetime:
+    """Return current Najaf / Iraq local time (Asia/Baghdad, UTC+3) as a naive datetime."""
+    return datetime.now(IRAQ_TZ).replace(tzinfo=None)
 
 
 def fmt_date(d: date | datetime | None) -> str:
@@ -9,11 +16,18 @@ def fmt_date(d: date | datetime | None) -> str:
 
 
 def fmt_time(t: time | datetime | None) -> str:
-    return t.strftime("%H:%M") if t else "—"
+    if not t:
+        return "—"
+    hour = t.hour
+    period = "م" if hour >= 12 else "ص"
+    h12 = hour % 12 or 12
+    return f"{h12:02d}:{t.minute:02d} {period}"
 
 
 def fmt_datetime(d: datetime | None) -> str:
-    return d.strftime("%Y-%m-%d %H:%M") if d else "—"
+    if not d:
+        return "—"
+    return f"{fmt_date(d)} {fmt_time(d)}"
 
 
 def fmt_percent(v: float | None, digits: int = 1) -> str:
