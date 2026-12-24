@@ -35,8 +35,10 @@ from app.utils.formatting import fmt_date, fmt_time
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 COOKIE_NAME = "vai_session"
+STUDENT_COOKIE_NAME = "vai_student_session"
 STUDY_COOKIE = "vai_study_mode"
 CSRF_HEADER = "X-VAI-CSRF"
+PORTAL_HEADER = "X-VAI-Portal"
 MAX_JSON_BYTES = 2 * 1024 * 1024
 ALLOWED_STATIC_EXTS = {
     ".js": "application/javascript; charset=utf-8",
@@ -156,8 +158,19 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
         def log_message(self, fmt, *args) -> None:
             pass
 
-        def _parse_cookies(self) -> tuple[str | None, str]:
-            token = None
+        def _detect_student_portal(self) -> bool:
+            if self.headers.get(PORTAL_HEADER, "").strip().lower() == "student":
+                return True
+            ref = self.headers.get("Referer", "")
+            if ref:
+                rpath = urlparse(ref).path.rstrip("/")
+                if rpath == "/student" or rpath.startswith("/student/"):
+                    return True
+            return False
+
+        def _parse_cookies(self) -> tuple[str | None, str | None, str]:
+            staff_tok = None
+            stu_tok = None
             study = "morning"
             raw = self.headers.get("Cookie", "")
             if raw and len(raw) <= 4096:
@@ -165,12 +178,14 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     c = SimpleCookie()
                     c.load(raw)
                     if COOKIE_NAME in c:
-                        token = c[COOKIE_NAME].value or None
+                        staff_tok = c[COOKIE_NAME].value or None
+                    if STUDENT_COOKIE_NAME in c:
+                        stu_tok = c[STUDENT_COOKIE_NAME].value or None
                     if STUDY_COOKIE in c:
                         study = normalise_study_mode(c[STUDY_COOKIE].value)
                 except CookieError:
-                    token = None
-            return token, study
+                    staff_tok = stu_tok = None
+            return staff_tok, stu_tok, study
 
         def _resolve_study_mode(self, path: str, qs: dict[str, str], cookie_study: str) -> str:
             if path == "/api/telegram/webhook/evening" or path.startswith("/api/telegram/webhook/evening/"):
@@ -228,7 +243,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
 
         def _send_json(self, data, status: int = 200, *, set_cookie: str | None = None,
                        clear_cookie: bool = False, set_study_mode: str | None = None,
-                       cookie_max_age: int | None = None) -> None:
+                       cookie_max_age: int | None = None, cookie_name: str | None = None) -> None:
             body = json.dumps(data, ensure_ascii=False, default=_json_default).encode("utf-8")
             self.send_response(status)
             self._send_security_headers()
@@ -236,11 +251,12 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             sec_flag = "; Secure" if self._is_https() else ""
+            cname = cookie_name or (STUDENT_COOKIE_NAME if getattr(self, "_is_student_portal", False) else COOKIE_NAME)
             if set_cookie is not None:
                 age_flag = f"; Max-Age={int(cookie_max_age)}" if cookie_max_age else ""
-                self.send_header("Set-Cookie", f"{COOKIE_NAME}={set_cookie}; HttpOnly; SameSite=Strict; Path=/{age_flag}{sec_flag}")
+                self.send_header("Set-Cookie", f"{cname}={set_cookie}; HttpOnly; SameSite=Strict; Path=/{age_flag}{sec_flag}")
             elif clear_cookie:
-                self.send_header("Set-Cookie", f"{COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{sec_flag}")
+                self.send_header("Set-Cookie", f"{cname}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{sec_flag}")
             if set_study_mode is not None:
                 self.send_header("Set-Cookie", f"{STUDY_COOKIE}={normalise_study_mode(set_study_mode)}; SameSite=Lax; Path=/{sec_flag}")
             self.end_headers()
@@ -283,10 +299,22 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             parsed = urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
             qs = {k: v[0] for k, v in parse_qs(parsed.query).items()}
-            token, cookie_study = self._parse_cookies()
+            self._is_student_portal = self._detect_student_portal()
+            staff_tok, stu_tok, cookie_study = self._parse_cookies()
             self._study_mode = self._resolve_study_mode(path, qs, cookie_study)
             self._svc = _get_services(self._study_mode)
-            self._bind_token(self._svc, token)
+            if self._is_student_portal:
+                token = stu_tok
+                if token is None and staff_tok:
+                    self._bind_token(self._svc, staff_tok)
+                    try:
+                        if self._svc.auth.current_principal().role == "Student":
+                            token = staff_tok
+                    except Exception:
+                        pass
+                self._bind_token(self._svc, token)
+            else:
+                self._bind_token(self._svc, staff_tok)
 
             if method == "GET" and path in ("/manifest.json", "/student-manifest.json", "/sw.js"):
                 fpath = (STATIC_DIR / path.lstrip("/")).resolve()

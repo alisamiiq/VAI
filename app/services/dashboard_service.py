@@ -21,7 +21,7 @@ from app.utils.formatting import rate
 class DashboardService(BaseService):
     def overview(self) -> dict:
         p = self.principal()
-        if p.is_student_scoped:
+        if p.role == "Student" or p.is_student_scoped:
             return {"mode": "student"}
         today = date.today()
         with self.db.session() as s:
@@ -158,7 +158,7 @@ class DashboardService(BaseService):
             "by_section": sorted(by_section, key=lambda x: -x["value"])[:8],
             "by_subject": sorted(by_subject, key=lambda x: -x["value"])[:8],
             "today_lectures": todays, "recent": recent, "at_risk": at_risk[:12],
-            "can_record": p.has(P.RECORD_ATTENDANCE),
+            "can_record": p.role != "Student" and p.has(P.RECORD_ATTENDANCE),
             "can_manage_settings": p.has(P.MANAGE_SETTINGS),
             "university_name": uni_name,
             "college_name": col_name,

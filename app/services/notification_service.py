@@ -231,10 +231,12 @@ class NotificationService(BaseService):
                 st = scope.own_student(s, p)
                 if st is not None:
                     stu_id = st.id
-                    dept_id = st.department_id
+                    dept_id = st.department_id or (st.section.department_id if st.section else None)
                     sec_id = st.section_id
                     if col_id is None and st.department is not None:
                         col_id = st.department.college_id
+                    if col_id is None and st.section is not None and st.section.department is not None:
+                        col_id = st.section.department.college_id
 
             sub = s.scalar(select(PushSubscription).where(PushSubscription.endpoint_hash == ep_hash))
             if sub is None:
@@ -684,15 +686,18 @@ class NotificationService(BaseService):
                 col_id = p.college_id
                 if col_id is None and st is not None and st.department is not None:
                     col_id = st.department.college_id
+                if col_id is None and st is not None and st.section is not None and st.section.department is not None:
+                    col_id = st.section.department.college_id
                 if col_id is not None:
                     preds.append((Notification.target_type == "college") & (Notification.target_college_id == col_id))
                 else:
                     preds.append((Notification.target_type == "college") & (Notification.target_college_id.is_(None)))
                 if st is not None:
-                    if st.department_id:
+                    eff_dept_id = st.department_id or (st.section.department_id if st.section else None)
+                    if eff_dept_id:
                         preds.append(
                             (Notification.target_type == "department")
-                            & (Notification.target_department_id == st.department_id)
+                            & (Notification.target_department_id == eff_dept_id)
                         )
                     if st.section_id:
                         preds.append(

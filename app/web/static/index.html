@@ -2377,6 +2377,7 @@ const hasPerm = (...ps) => !!state.user && ps.every(p => state.user.permissions.
 const hasAny = (...ps) => !!state.user && ps.some(p => state.user.permissions.includes(p));
 function resetSessionState() {
   if (typeof _autoSyncTimer !== 'undefined' && _autoSyncTimer) { clearInterval(_autoSyncTimer); _autoSyncTimer = null; }
+  if (typeof _stuNotifPollTimer !== 'undefined' && _stuNotifPollTimer) { clearInterval(_stuNotifPollTimer); _stuNotifPollTimer = null; }
   if (typeof stopQrCamera === 'function') stopQrCamera();
   if (typeof stopNfcReader === 'function') stopNfcReader();
   if (typeof stopAuthQrCam === 'function') stopAuthQrCam();
@@ -2486,9 +2487,17 @@ function localizeMsg(msg) {
   return s;
 }
 
+function isStudentPortalContext() {
+  const p = window.location.pathname.replace(/\/+$/, '');
+  return p === '/student' || p.startsWith('/student/')
+    || new URLSearchParams(window.location.search).get('student') === '1'
+    || window.location.hash === '#student'
+    || state.user?.role === 'Student';
+}
 async function api(path, opts = {}) {
   const method = opts.method || 'GET';
   const hdrs = { 'X-VAI-Study': state.studyMode || 'morning' };
+  if (isStudentPortalContext()) hdrs['X-VAI-Portal'] = 'student';
   if (opts.body) hdrs['Content-Type'] = 'application/json';
   if (method !== 'GET') hdrs['X-VAI-CSRF'] = '1';
   const res = await fetch('/api' + path, {
@@ -3252,7 +3261,8 @@ function enterApp(user) {
   try { history.replaceState(_historySnapshot(initialPage), '', '#' + initialPage); } catch (_) {}
   requestAnimationFrame(() => navigate(initialPage, { push: false }));
   if (isStuApp) {
-    refreshUnreadBadge();
+    refreshUnreadBadge(false);
+    startStudentNotifPoll();
     syncWebPushSilent();
   }
   updatePwaInstallButtons();
@@ -3339,7 +3349,7 @@ async function loadDashboard() {
     return;
   }
   const d = await api('/dashboard');
-  if (d.mode === 'student') {
+  if (d.mode === 'student' || state.user?.role === 'Student') {
     const ar = state.lang === 'ar';
     let profHTML = `<div class="glass" style="padding:28px"><div class="section-title">${ar ? 'حضورك الشخصي' : 'Your Attendance'}</div><p class="muted" style="margin-top:6px">${ar ? 'افتح قسم الحضور من القائمة الجانبية لعرض سجلاتك.' : 'Open the Attendance tab in the sidebar to view your attendance history.'}</p></div>`;
     try {
@@ -3559,7 +3569,7 @@ async function loadDashboard() {
         ${instLine ? `<div class="page-sub">${esc(instLine)}</div>` : ''}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        ${d.can_record ? `<button class="btn btn-primary" onclick="quickStartLectureModal()">${icon('bolt', 15)} ${ar ? 'بدء محاضرة سريعة' : 'Quick Start Lecture'}</button>` : ''}
+        ${d.can_record && state.user?.role !== 'Student' ? `<button class="btn btn-primary" onclick="quickStartLectureModal()">${icon('bolt', 15)} ${ar ? 'بدء محاضرة سريعة' : 'Quick Start Lecture'}</button>` : ''}
         <button class="btn" onclick="loadDashboard()">${ar ? 'تحديث' : 'Refresh'}</button>
       </div>
     </div>
@@ -7400,13 +7410,48 @@ function setUnreadBadge(cnt) {
   }
 }
 
-async function refreshUnreadBadge() {
+let _stuNotifPollTimer = null;
+let _lastSeenNotifId = null;
+
+async function refreshUnreadBadge(announceNew = true) {
   if (!state.user || state.user.role !== 'Student') return;
   try {
     const data = await api('/notifications/inbox');
+    const items = data?.items || [];
     setUnreadBadge(data?.unread_count || 0);
+    const topId = items.length ? Number(items[0].id || 0) : 0;
+    if (_lastSeenNotifId === null) {
+      _lastSeenNotifId = topId;
+      return;
+    }
+    if (topId > _lastSeenNotifId) {
+      const fresh = items.filter(n => Number(n.id || 0) > _lastSeenNotifId && !n.is_read);
+      _lastSeenNotifId = topId;
+      if (announceNew && fresh.length) {
+        const latest = fresh[0];
+        toast(latest.title ? `${latest.title}: ${latest.body || ''}` : (latest.body || ''), latest.priority === 'urgent' ? 'warning' : 'info');
+        if (state.page === 'notifications') loadNotifications();
+        else if (state.page === 'dashboard' && latest.priority === 'urgent') loadDashboard();
+      }
+    }
   } catch (_) {}
 }
+
+function startStudentNotifPoll() {
+  if (_stuNotifPollTimer) clearInterval(_stuNotifPollTimer);
+  _lastSeenNotifId = null;
+  _stuNotifPollTimer = setInterval(() => {
+    if (document.visibilityState === 'visible' && state.user?.role === 'Student') {
+      refreshUnreadBadge(true);
+    }
+  }, 15000);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.user?.role === 'Student') {
+    refreshUnreadBadge(true);
+  }
+});
 
 async function markNotifRead(id, removeBanner = false) {
   try {
