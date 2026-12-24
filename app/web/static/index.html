@@ -3374,7 +3374,7 @@ async function loadDashboard() {
             <span class="kpi-ico">${icon('bell', 16)}</span>
             <div style="min-width:0">
               <div style="font-weight:700;font-size:13.5px">${pushState.needsIosInstall ? (ar ? 'ثبّت التطبيق لتصلك إشعارات الكلية' : 'Install App to Enable Push Alerts') : (ar ? 'تفعيل إشعارات الكلية والمحاضرات' : 'Enable College & Lecture Push Alerts')}</div>
-              <div class="muted" style="font-size:12px">${pushState.needsIosInstall ? (ar ? 'في آيفون: اضغط زر المشاركة ثم «إضافة إلى الشاشة الرئيسية» لتفعيل الإشعارات الفورية.' : 'On iPhone: tap Share then Add to Home Screen to receive push notifications.') : (ar ? 'تصلك تبليغات الكلية والمطور وتنبيهات الغياب فوراً على شاشة هاتفك.' : 'Receive college announcements and absence alerts directly on your device.')}</div>
+              <div class="muted" style="font-size:12px">${pushState.needsIosInstall ? (ar ? 'في آيفون: اضغط زر المشاركة ثم «إضافة إلى الشاشة الرئيسية» لتفعيل الإشعارات الفورية.' : 'On iPhone: tap Share then Add to Home Screen to receive push notifications.') : (ar ? 'تصلك تبليغات الكلية وتنبيهات الغياب فوراً على شاشة هاتفك.' : 'Receive college announcements and absence alerts directly on your device.')}</div>
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -7458,7 +7458,7 @@ async function loadNotifications() {
       <div class="page-header stu-sec-anim">
         <div>
           <div class="page-title">${ar ? 'الإشعارات والتبليغات' : 'Notifications'}</div>
-          <div class="page-sub">${ar ? 'تبليغات الكلية والمطور وتنبيهات الحضور والغياب' : 'College announcements and attendance alerts'}</div>
+          <div class="page-sub">${ar ? 'تبليغات الكلية وتنبيهات الحضور والغياب' : 'College announcements and attendance alerts'}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${(inbox.unread_count || 0) > 0 ? `<button type="button" class="btn btn-sm" onclick="markAllNotifsRead()">${icon('check', 14)} <span>${ar ? 'تحديد الكل كمقروء' : 'Mark All Read'}</span></button>` : ''}
@@ -7492,7 +7492,7 @@ async function loadNotifications() {
             ${n.target_label ? `<span>· ${esc(n.target_label)}</span>` : ''}
           </div>
         </div>`).join('')}</div>`
-      : `<div class="glass empty-state">${icon('bell', 38)}<div class="section-title">${ar ? 'لا توجد إشعارات بعد' : 'No Notifications Yet'}</div><div class="muted">${ar ? 'عندما ترسل كليتك أو المطور إشعاراً سيظهر هنا فوراً.' : 'Announcements from your college will appear here.'}</div></div>`}`;
+      : `<div class="glass empty-state">${icon('bell', 38)}<div class="section-title">${ar ? 'لا توجد إشعارات بعد' : 'No Notifications Yet'}</div><div class="muted">${ar ? 'عندما ترسل كليتك إشعاراً سيظهر هنا فوراً.' : 'Announcements from your college will appear here.'}</div></div>`}`;
     return;
   }
 
