@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QConicalGradient, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
@@ -256,19 +256,19 @@ class ShimmerSkeleton(QWidget):
 
 
 class DeveloperCreditBadge(QWidget):
-    """Animated colorful glassmorphic developer credit pill: developed By :: Ali Sami - علي سامي."""
+    """Understated luxury frosted-glass developer credit pill: developed By :: Ali Sami - علي سامي."""
 
     TEXT = "developed By :: Ali Sami - علي سامي"
 
     def __init__(self, palette: ThemePalette = DARK_GLASS, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._palette = palette
-        self._angle = 0.0
-        self.setFixedHeight(36)
-        self.setMinimumWidth(290)
+        self._phase = -0.6
+        self.setFixedHeight(34)
+        self.setMinimumWidth(280)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self._timer = QTimer(self)
-        self._timer.setInterval(40)
+        self._timer.setInterval(45)
         self._timer.timeout.connect(self._tick)
         self._timer.start()
 
@@ -277,65 +277,51 @@ class DeveloperCreditBadge(QWidget):
         self.update()
 
     def _tick(self) -> None:
-        self._angle = (self._angle + 3.0) % 360.0
+        self._phase = -0.6 if self._phase > 2.2 else self._phase + 0.02
         self.update()
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        r = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
         radius = r.height() / 2.0
 
-        # Animated multi-color conical border
-        outer = QPainterPath()
-        outer.addRoundedRect(r, radius, radius)
-        ring = QConicalGradient(r.center(), self._angle)
-        for pos, col in (
-            (0.00, "#38BDF8"),
-            (0.18, "#818CF8"),
-            (0.36, "#E879F9"),
-            (0.54, "#FB7185"),
-            (0.72, "#FBBF24"),
-            (0.88, "#34D399"),
-            (1.00, "#38BDF8"),
-        ):
-            ring.setColorAt(pos, QColor(col))
-        p.fillPath(outer, ring)
+        pill = QPainterPath()
+        pill.addRoundedRect(r, radius, radius)
 
-        # Frosted glass interior pill
-        inner_r = r.adjusted(1.8, 1.8, -1.8, -1.8)
-        inner = QPainterPath()
-        inner.addRoundedRect(inner_r, inner_r.height() / 2.0, inner_r.height() / 2.0)
-        bg = QLinearGradient(inner_r.left(), inner_r.top(), inner_r.right(), inner_r.bottom())
+        # Frosted crystal surface
+        bg = QLinearGradient(r.left(), r.top(), r.right(), r.bottom())
         if self._palette.is_dark:
-            bg.setColorAt(0.0, QColor(15, 23, 42, 224))
-            bg.setColorAt(1.0, QColor(24, 30, 54, 218))
+            bg.setColorAt(0.0, QColor(255, 255, 255, 24))
+            bg.setColorAt(1.0, QColor(255, 255, 255, 10))
         else:
-            bg.setColorAt(0.0, QColor(255, 255, 255, 236))
-            bg.setColorAt(1.0, QColor(240, 249, 255, 232))
-        p.fillPath(inner, bg)
+            bg.setColorAt(0.0, QColor(255, 255, 255, 200))
+            bg.setColorAt(1.0, QColor(248, 250, 252, 165))
+        p.fillPath(pill, bg)
 
-        # Specular top highlight
-        p.setPen(QPen(QColor(255, 255, 255, 70 if self._palette.is_dark else 200), 1.0))
-        p.drawLine(
-            inner_r.left() + radius, inner_r.top() + 0.8,
-            inner_r.right() - radius, inner_r.top() + 0.8,
-        )
+        # Delicate moving specular sheen
+        p.save()
+        p.setClipPath(pill)
+        sheen = QLinearGradient(r.width() * (self._phase - 0.28), 0, r.width() * (self._phase + 0.28), 0)
+        peak = 42 if self._palette.is_dark else 160
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 0))
+        sheen.setColorAt(0.5, QColor(255, 255, 255, peak))
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillPath(pill, sheen)
+        p.restore()
 
-        # Gradient text (LTR-isolated)
+        # Crisp hairline glass border + specular top edge
+        border = QColor(255, 255, 255, 44) if self._palette.is_dark else QColor(255, 255, 255, 235)
+        p.setPen(QPen(border, 1.0))
+        p.drawPath(pill)
+        p.setPen(QPen(QColor(255, 255, 255, 76 if self._palette.is_dark else 255), 1.0))
+        p.drawLine(r.left() + radius, r.top() + 0.8, r.right() - radius, r.top() + 0.8)
+
+        # Clean monochrome typography (LTR-isolated)
         font = QFont()
         font.setPointSize(9)
-        font.setBold(True)
+        font.setWeight(QFont.Weight.DemiBold)
         p.setFont(font)
-        tgrad = QLinearGradient(inner_r.left(), 0, inner_r.right(), 0)
-        if self._palette.is_dark:
-            tgrad.setColorAt(0.0, QColor("#7DD3FC"))
-            tgrad.setColorAt(0.5, QColor("#E879F9"))
-            tgrad.setColorAt(1.0, QColor("#6EE7B7"))
-        else:
-            tgrad.setColorAt(0.0, QColor("#0369A1"))
-            tgrad.setColorAt(0.5, QColor("#7E22CE"))
-            tgrad.setColorAt(1.0, QColor("#047857"))
-        p.setPen(QPen(QBrush(tgrad), 1.0))
-        p.drawText(inner_r, Qt.AlignmentFlag.AlignCenter, "\u2066" + self.TEXT + "\u2069")
+        p.setPen(QColor(241, 245, 249, 226) if self._palette.is_dark else QColor(15, 23, 42, 210))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, "\u2066" + self.TEXT + "\u2069")
 
