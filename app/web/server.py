@@ -450,7 +450,11 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     if length <= 0 or length > 15 * 1024 * 1024:
                         raise ValidationError("Invalid Excel file size.")
                     raw_xlsx = self.rfile.read(length)
-                    self._send_json(services.students.import_from_excel(raw_xlsx))
+                    self._send_json(services.students.import_from_excel(
+                        raw_xlsx,
+                        default_department=qs.get("department", ""),
+                        default_section_id=_parse_int(qs.get("section_id")),
+                    ))
                     return
                 if method == "GET" and len(parts) == 3 and parts[2] == "excel-template":
                     services.auth.current_principal().require(P.MANAGE_STUDENTS)
@@ -460,15 +464,15 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     wb = Workbook()
                     ws = wb.active
                     ws.title = "Students"
-                    headers = ["الرقم الجامعي", "الاسم الكامل", "القسم", "الشعبة", "الهاتف", "البريد الإلكتروني"]
+                    headers = ["التسلسل", "الرقم الجامعي", "اسم الطالب", "الجنس", "القسم", "الشعبة", "الهاتف", "البريد الإلكتروني"]
                     ws.append(headers)
-                    ws.append(["2026001", "أحمد علي حسن", "علوم الحاسوب", "1", "07700000000", "ahmed@uni.edu"])
+                    ws.append([1, "2026001", "أحمد علي حسن", "ذكر", "علوم الحاسوب", "1", "07700000000", "ahmed@uni.edu"])
                     fill = PatternFill("solid", fgColor="FF0F172A")
                     font = Font(name="Segoe UI", size=11, bold=True, color="FFFFFFFF")
                     for cell in ws[1]:
                         cell.fill = fill
                         cell.font = font
-                    for col, w in (("A", 18), ("B", 28), ("C", 22), ("D", 14), ("E", 18), ("F", 26)):
+                    for col, w in (("A", 10), ("B", 18), ("C", 28), ("D", 12), ("E", 22), ("F", 12), ("G", 18), ("H", 26)):
                         ws.column_dimensions[col].width = w
                     buf = BytesIO()
                     wb.save(buf)

@@ -23,6 +23,7 @@ def student_dict(st: Student) -> dict:
         "department_id": st.department_id, "department": st.department.name if st.department else "—",
         "section_id": st.section_id, "section": st.section.name if st.section else "—",
         "stage": st.stage or (st.section.stage if st.section else "") or "",
+        "gender": st.gender or "",
         "phone": st.phone or "", "email": st.email or "",
         "fingerprint_id": st.fingerprint_id or "", "nfc_uid": st.nfc_uid or "",
         "status": st.status, "created_at": st.created_at,
@@ -159,6 +160,7 @@ class StudentService(BaseService):
             st.fingerprint_id, st.nfc_uid, st.status = fingerprint, nfc_uid, status
             st.section_id = section.id if section else None
             st.department_id = dept.id if dept else None
+            st.gender = self._normalise_gender(data.get("gender"))
             st.stage = clean(data.get("stage"))[:32] or (section.stage if section and section.stage else "")
             s.flush()
             self.ensure_student_account(s, st)
@@ -287,8 +289,48 @@ class StudentService(BaseService):
                 "cards": cards,
             }
 
-    def import_from_excel(self, xlsx_bytes: bytes) -> dict[str, int]:
-        """Bulk-import students from an Excel (.xlsx) workbook (Arabic or English headers)."""
+    @staticmethod
+    def _normalise_arabic_header(text: object) -> str:
+        """Normalise Arabic/English Excel column headers for reliable matching."""
+        import re
+        s = clean(str(text or "")).lower()
+        s = s.replace("ـ", "")  # tatweel
+        s = re.sub(r"[\u064b-\u065f\u0670]", "", s)  # tashkeel
+        s = s.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ة", "ه").replace("ى", "ي")
+        s = re.sub(r"[^\w\u0600-\u06ff/#]+", " ", s).strip()
+        return s
+
+    @staticmethod
+    def _normalise_gender(val: object) -> str:
+        s = StudentService._normalise_arabic_header(val)
+        if not s:
+            return ""
+        if s in ("ذكر", "ذ", "m", "male", "boy", "ولد", "طالب"):
+            return "ذكر"
+        if s in ("انثي", "انثى", "ا", "f", "female", "girl", "بنت", "طالبه"):
+            return "أنثى"
+        if "ذكر" in s and "انث" not in s:
+            return "ذكر"
+        if "انث" in s and "ذكر" not in s:
+            return "أنثى"
+        return ""
+
+    @staticmethod
+    def _cell_text(val: object) -> str:
+        if val is None:
+            return ""
+        if isinstance(val, float) and val.is_integer():
+            return str(int(val))
+        return clean(str(val))
+
+    def import_from_excel(self, xlsx_bytes: bytes, *, default_department: str = "",
+                          default_section_id: int | None = None) -> dict:
+        """Bulk-import students from an Excel (.xlsx) workbook with flexible Arabic/English layouts.
+
+        Supports title rows above headers, serial numbers (``التسلسل`` / ``ت``), student names
+        (``اسم الطالب`` / ``الاسم الرباعي`` / etc.), gender (``ذكر`` / ``أنثى``), and section numbers
+        (``الشعبة`` / ``رقم الشعبة`` / ``الشعب``).
+        """
         from io import BytesIO
         from openpyxl import load_workbook
 
@@ -304,53 +346,165 @@ class StudentService(BaseService):
             raise ValidationError("Excel file must contain a header row and at least one student row.")
 
         aliases = {
-            "student_number": {"student id", "student_id", "student number", "id", "الرقم الجامعي", "رقم الطالب", "الرقم"},
-            "full_name": {"full name", "full_name", "name", "student name", "الاسم الكامل", "اسم الطالب", "الاسم"},
-            "department": {"department", "القسم"},
-            "section": {"section", "الشعبة", "رقم الشعبة", "اسم الشعبة"},
-            "phone": {"phone", "mobile", "الهاتف", "رقم الهاتف"},
-            "email": {"email", "البريد", "البريد الإلكتروني"},
+            "student_number": {
+                "student id", "student_id", "student number", "id", "code", "student code",
+                "الرقم الجامعي", "رقم الطالب", "كود الطالب", "الرقم", "رقم القيد",
+            },
+            "serial": {
+                "ت", "تسلسل", "التسلسل", "رقم التسلسل", "الرقم التسلسلي", "الترقيم",
+                "no", "no.", "#", "seq", "serial", "serial no", "sn", "s/n", "index",
+            },
+            "full_name": {
+                "full name", "full_name", "name", "student name", "student",
+                "الاسم الكامل", "اسم الطالب", "الاسم", "الاسم الرباعي", "الاسم الثلاثي",
+                "اسم الطالب الكامل", "اسم الطالب الرباعي", "اسم الطالب الثلاثي",
+                "اسم الطالب الرباعي واللقب", "اسم الطالب الثلاثي واللقب", "الاسم الرباعي واللقب",
+                "الاسم الثلاثي واللقب",
+            },
+            "gender": {
+                "gender", "sex", "الجنس", "النوع", "ذكر ام انثى", "ذكر/انثى", "ذكر او انثى",
+                "جنس الطالب", "ذكر / انثى", "ذكر و انثى", "الجنس ذكر/انثى",
+            },
+            "department": {"department", "dept", "القسم", "اسم القسم", "الفرع"},
+            "section": {
+                "section", "class", "group", "sec", "section no", "section number",
+                "الشعبة", "الشعب", "رقم الشعبة", "اسم الشعبة", "شعبة", "شعبه", "رقم الشعبه",
+            },
+            "stage": {"stage", "level", "year", "grade", "المرحلة", "المرحلة الدراسية", "الصف", "المرحله"},
+            "phone": {"phone", "mobile", "tel", "الهاتف", "رقم الهاتف", "الموبايل", "رقم الموبايل"},
+            "email": {"email", "e mail", "mail", "البريد", "البريد الإلكتروني", "الايميل"},
         }
+        norm_aliases = {
+            field: {self._normalise_arabic_header(n) for n in names}
+            for field, names in aliases.items()
+        }
+
+        def _detect_headers(row_vals) -> dict[str, int]:
+            cmap: dict[str, int] = {}
+            for idx, cell in enumerate(row_vals):
+                key = self._normalise_arabic_header(cell)
+                if not key:
+                    continue
+                for field, names in norm_aliases.items():
+                    if key in names and field not in cmap:
+                        cmap[field] = idx
+                        break
+            # Flexible substring pass for multi-word Arabic headers like "اسم الطالب (رباعي)" or "الجنس (ذكر/أنثى)"
+            for idx, cell in enumerate(row_vals):
+                key = self._normalise_arabic_header(cell)
+                if not key or idx in cmap.values():
+                    continue
+                if "full_name" not in cmap and ("اسم الطالب" in key or "الاسم الرباعي" in key or "الاسم الثلاثي" in key or "الاسم الكامل" in key or key == "الاسم"):
+                    cmap["full_name"] = idx
+                elif "gender" not in cmap and ("جنس" in key or ("ذكر" in key and "انث" in key)):
+                    cmap["gender"] = idx
+                elif "section" not in cmap and ("شعب" in key):
+                    cmap["section"] = idx
+                elif "department" not in cmap and ("قسم" in key):
+                    cmap["department"] = idx
+                elif "stage" not in cmap and ("مرحل" in key):
+                    cmap["stage"] = idx
+                elif "student_number" not in cmap and ("الرقم الجامعي" in key or "رقم الطالب" in key or "كود الطالب" in key):
+                    cmap["student_number"] = idx
+                elif "serial" not in cmap and ("تسلسل" in key or key in ("ت", "seq", "no")):
+                    cmap["serial"] = idx
+            return cmap
+
+        header_idx = -1
         col_map: dict[str, int] = {}
-        for idx, cell in enumerate(rows[0]):
-            key = clean(str(cell or "")).lower()
-            for field, names in aliases.items():
-                if key in names and field not in col_map:
-                    col_map[field] = idx
-        if "student_number" not in col_map or "full_name" not in col_map:
-            raise ValidationError("Excel header must include Student ID / الرقم الجامعي and Full Name / الاسم الكامل.")
+        best_score = 0
+        for r_idx, r_vals in enumerate(rows[:15]):
+            cmap = _detect_headers(r_vals)
+            score = len(cmap) + (3 if "full_name" in cmap else 0) + (2 if "student_number" in cmap or "serial" in cmap else 0)
+            if "full_name" in cmap and score > best_score:
+                best_score = score
+                header_idx = r_idx
+                col_map = cmap
+
+        if "full_name" not in col_map:
+            raise ValidationError("لم يتم العثور على عمود اسم الطالب في الملف. تأكد من وجود عمود (اسم الطالب / الاسم الكامل / Full Name).")
 
         added = skipped = 0
         with self.db.session() as s:
-            for row in rows[1:]:
-                num = clean(str(row[col_map["student_number"]] or "")) if col_map["student_number"] < len(row) else ""
-                name = clean(str(row[col_map["full_name"]] or "")) if col_map["full_name"] < len(row) else ""
-                if not num or not name:
-                    continue
-                if s.scalar(select(Student.id).where(func.lower(Student.student_number) == num.lower())) is not None:
-                    skipped += 1
-                    continue
-                dept_name = clean(str(row[col_map["department"]] or "")) if "department" in col_map and col_map["department"] < len(row) else ""
-                sec_name = clean(str(row[col_map["section"]] or "")) if "section" in col_map and col_map["section"] < len(row) else ""
-                phone_val = optional(str(row[col_map["phone"]] or "")) if "phone" in col_map and col_map["phone"] < len(row) else None
-                email_val = optional(str(row[col_map["email"]] or "")) if "email" in col_map and col_map["email"] < len(row) else None
+            def_sec = s.get(Section, default_section_id) if default_section_id else None
+            if default_section_id and def_sec is None:
+                raise ValidationError("Selected section does not exist.", field="section_id")
+            if def_sec is not None:
+                allowed_secs = scope.section_ids(s, p)
+                if allowed_secs is not None and def_sec.id not in allowed_secs:
+                    raise PermissionDeniedError("You can only import students into your own sections.")
+            def_dept = def_sec.department if def_sec else (
+                SectionService.resolve_department(s, default_department, college_id=p.college_id) if clean(default_department) else None
+            )
 
-                dept = SectionService.resolve_department(s, dept_name, college_id=p.college_id) if dept_name else None
+            auto_seq = 0
+            for row in rows[header_idx + 1:]:
+                if not row:
+                    continue
+                name = self._cell_text(row[col_map["full_name"]]) if col_map["full_name"] < len(row) else ""
+                if not name or self._normalise_arabic_header(name) in norm_aliases["full_name"]:
+                    continue
+                raw_num = self._cell_text(row[col_map["student_number"]]) if "student_number" in col_map and col_map["student_number"] < len(row) else ""
+                raw_serial = self._cell_text(row[col_map["serial"]]) if "serial" in col_map and col_map["serial"] < len(row) else ""
+                dept_name = self._cell_text(row[col_map["department"]]) if "department" in col_map and col_map["department"] < len(row) else ""
+                sec_name = self._cell_text(row[col_map["section"]]) if "section" in col_map and col_map["section"] < len(row) else ""
+                stage_val = self._cell_text(row[col_map["stage"]]) if "stage" in col_map and col_map["stage"] < len(row) else ""
+                gender_val = self._normalise_gender(row[col_map["gender"]]) if "gender" in col_map and col_map["gender"] < len(row) else ""
+                phone_val = optional(self._cell_text(row[col_map["phone"]])) if "phone" in col_map and col_map["phone"] < len(row) else None
+                email_val = optional(self._cell_text(row[col_map["email"]])) if "email" in col_map and col_map["email"] < len(row) else None
+
+                # Resolve Department & Section (Excel row wins; falls back to selected default Department/Section)
+                dept = SectionService.resolve_department(s, dept_name, college_id=p.college_id) if dept_name else def_dept
                 sec = None
                 if sec_name and dept is not None:
                     sec = s.scalar(select(Section).where(Section.department_id == dept.id,
                                                          func.lower(Section.name) == sec_name.lower()))
                     if sec is None:
-                        sec = Section(name=sec_name[:64], department_id=dept.id)
+                        sec = Section(name=sec_name[:64], department_id=dept.id, stage=stage_val[:32])
                         s.add(sec)
                         s.flush()
                         if p.is_instructor_scoped:
                             self.audit(s, "section.created", principal=p, entity_type="section",
                                        entity_id=sec.id, details={"name": sec.name, "department": dept.name})
+                elif def_sec is not None and not dept_name:
+                    sec = def_sec
+                    dept = def_sec.department
+
+                # Determine unique Student ID (uses Student ID if present, otherwise builds a clean code from Serial + Section)
+                num = raw_num
+                if not num:
+                    auto_seq += 1
+                    seq_token = "".join(ch for ch in (raw_serial or str(auto_seq)) if ch.isalnum()) or str(auto_seq)
+                    sec_tag = f"S{sec.id}" if sec is not None else (f"D{dept.id}" if dept is not None else "ST")
+                    # Skip if same student name already exists in the same section
+                    dup_q = select(Student.id).where(func.lower(Student.full_name) == name.lower())
+                    if sec is not None:
+                        dup_q = dup_q.where(Student.section_id == sec.id)
+                    elif dept is not None:
+                        dup_q = dup_q.where(Student.department_id == dept.id)
+                    if s.scalar(dup_q) is not None:
+                        skipped += 1
+                        continue
+                    candidate = f"{sec_tag}-{seq_token}"
+                    suffix = 1
+                    while s.scalar(select(Student.id).where(func.lower(Student.student_number) == candidate.lower())) is not None:
+                        suffix += 1
+                        candidate = f"{sec_tag}-{seq_token}-{suffix}"
+                    num = candidate
+                elif s.scalar(select(Student.id).where(func.lower(Student.student_number) == num.lower())) is not None:
+                    skipped += 1
+                    continue
+
                 st_new = Student(
-                    student_number=num[:32], full_name=name[:160],
-                    department_id=dept.id if dept else None, section_id=sec.id if sec else None,
-                    phone=phone_val, email=email_val, status=StudentStatus.ACTIVE,
+                    student_number=num[:32],
+                    full_name=name[:160],
+                    department_id=dept.id if dept else None,
+                    section_id=sec.id if sec else None,
+                    stage=(stage_val[:32] or (sec.stage if sec and sec.stage else "")),
+                    gender=gender_val,
+                    phone=phone_val,
+                    email=email_val,
+                    status=StudentStatus.ACTIVE,
                 )
                 s.add(st_new)
                 s.flush()
@@ -360,5 +514,5 @@ class StudentService(BaseService):
                                entity_id=st_new.id, details={"student_number": st_new.student_number})
                 added += 1
             self.audit(s, "student.imported_excel", principal=p, entity_type="student",
-                       details={"added": added, "skipped": skipped})
-        return {"added": added, "skipped": skipped}
+                       details={"added": added, "skipped": skipped, "columns": sorted(col_map.keys())})
+        return {"added": added, "skipped": skipped, "detected_columns": sorted(col_map.keys())}

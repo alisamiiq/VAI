@@ -107,6 +107,7 @@ class Student(TimestampMixin, Base):
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id", ondelete="SET NULL"), index=True)
     section_id: Mapped[int | None] = mapped_column(ForeignKey("sections.id", ondelete="SET NULL"), index=True)
     stage: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    gender: Mapped[str] = mapped_column(String(16), default="", nullable=False)
     phone: Mapped[str | None] = mapped_column(String(32))
     email: Mapped[str | None] = mapped_column(String(160))
     fingerprint_id: Mapped[str | None] = mapped_column(String(64), unique=True)

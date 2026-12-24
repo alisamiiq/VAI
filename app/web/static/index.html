@@ -1707,9 +1707,10 @@ async function loadDepartments() {
           <div class="page-sub">${ar ? 'اختر قسمًا لاستعراض الشعب والطلاب المسجلين فيه' : 'Select a department to view its sections and students'}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          ${canStu ? `<a class="btn btn-ghost" href="/api/students/excel-template" download>Excel Template</a>
-          <label class="btn" style="cursor:pointer">Import Excel (.xlsx)<input type="file" accept=".xlsx" style="display:none" onchange="importStudentsExcel(this)"/></label>` : ''}
-          ${canSec ? `<button class="btn btn-primary" onclick="addDepartmentModal()">${ar ? 'إضافة قسم' : 'Add Department'}</button>` : ''}
+          ${canStu ? `<a class="btn btn-ghost" href="/api/students/excel-template" download>${ar ? 'قالب Excel' : 'Excel Template'}</a>
+          <button type="button" class="btn" onclick="openImportStudentsModal()">${icon('download', 14)} ${ar ? 'استيراد طلبة (Excel)' : 'Import Excel'}</button>
+          <button type="button" class="btn btn-primary" onclick="editStudent()">${ar ? 'إضافة طالب' : 'Add Student'}</button>` : ''}
+          ${canSec ? `<button class="btn" onclick="addDepartmentModal()">${ar ? 'إضافة قسم' : 'Add Department'}</button>` : ''}
         </div>
       </div>
       ${depts.length ? `<div class="card-grid">
@@ -2016,6 +2017,7 @@ function renderStudentsTable(rows) {
             <div class="record-meta">
               <span class="meta-chip">${icon('building', 13)} ${esc(s.department)}</span>
               <span class="meta-chip">${icon('sections', 13)} ${esc(s.section)}${s.stage ? ` · ${esc(s.stage)}` : ''}</span>
+              ${s.gender ? `<span class="meta-chip">${icon('user', 13)} ${esc(s.gender)}</span>` : ''}
               ${s.nfc_uid ? `<span class="meta-chip">${icon('nfc', 13)} <code class="mono" style="font-size:11.5px">${esc(s.nfc_uid)}</code></span>` : ''}
             </div>
           </div>
@@ -2119,7 +2121,16 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
       <div class="field"><label class="field-lbl">Section</label><select id="st-sec-sel" name="section_id"></select></div>
       <div class="field"><label class="field-lbl">${state.lang==='ar'?'المرحلة الدراسية':'Academic Stage'}</label><select id="st-stage-sel" name="stage"><option value="">${state.lang==='ar'?'حسب الشعبة / غير محدد':'From Section / Unset'}</option>${STAGES_AR.map(st => `<option value="${esc(st)}" ${s?.stage===st?'selected':''}>${esc(st)}</option>`).join('')}</select></div>
     </div>
-    <div class="field"><label class="field-lbl">Phone</label><input name="phone" value="${esc(s?.phone || '')}"/></div>
+    <div class="split-2">
+      <div class="field"><label class="field-lbl">${state.lang==='ar'?'الجنس':'Gender'}</label>
+        <select name="gender">
+          <option value="">${state.lang==='ar'?'غير محدد':'Unspecified'}</option>
+          <option value="ذكر" ${s?.gender==='ذكر'?'selected':''}>${state.lang==='ar'?'ذكر':'Male'}</option>
+          <option value="أنثى" ${s?.gender==='أنثى'?'selected':''}>${state.lang==='ar'?'أنثى':'Female'}</option>
+        </select>
+      </div>
+      <div class="field"><label class="field-lbl">Phone</label><input name="phone" value="${esc(s?.phone || '')}"/></div>
+    </div>
     <div class="field"><label class="field-lbl">Email</label><input name="email" value="${esc(s?.email || '')}"/></div>
     <div class="field"><label class="field-lbl">${state.lang==='ar'?'معرف بطاقة NFC':'NFC Card UID'}</label><div style="display:flex;gap:8px"><input id="nfc-in" name="nfc_uid" value="${esc(s?.nfc_uid || '')}" placeholder="04:A1:B2:C3..."/><button type="button" class="btn" onclick="enrollNfcUid()">${state.lang==='ar'?'مسح NFC':'Tap NFC'}</button></div></div>
     <div class="field"><label class="field-lbl">Status</label><select name="status">${['active','suspended','graduated','withdrawn'].map(x => `<option value="${x}" ${s?.status===x?'selected':''}>${x}</option>`).join('')}</select></div>
@@ -2171,10 +2182,85 @@ async function enrollNfcUid() {
   }
   if (inp) { inp.focus(); toast(ar ? 'وجّه البطاقة لقارئ NFC أو أدخل المعرف يدويًا.' : 'Tap card on USB NFC reader or type UID.', 'info'); }
 }
-async function importStudentsExcel(input) {
+async function openImportStudentsModal(defaultDept = '', defaultSecId = null) {
+  const ar = state.lang === 'ar';
+  const secs = await api('/sections').catch(() => window._sectionsCache || []);
+  const depts = [...new Set(secs.map(x => x.department).filter(Boolean))].sort();
+  if (defaultDept && !depts.includes(defaultDept)) depts.push(defaultDept);
+  openModal(ar ? 'استيراد الطلبة من ملف Excel' : 'Import Students from Excel', `<form id="imp-stu-form">
+    <div class="muted" style="margin-bottom:12px;line-height:1.6">
+      ${ar
+        ? 'يتعرّف النظام تلقائياً على الأعمدة: <b>التسلسل (ت)</b>، <b>اسم الطالب</b>، <b>الجنس (ذكر/أنثى)</b>، <b>الشعبة / رقم الشعبة</b>، <b>القسم</b>، و<b>الرقم الجامعي</b> — حتى لو كانت هناك عناوين فوق الجدول.'
+        : 'Automatically detects: <b>Serial (No)</b>, <b>Student Name</b>, <b>Gender</b>, <b>Section</b>, <b>Department</b>, and <b>Student ID</b> — even with title rows above headers.'}
+    </div>
+    <div class="split-2">
+      <div class="field"><label class="field-lbl">${ar ? 'القسم الافتراضي (عند عدم وجوده بالملف)' : 'Default Department'}</label>
+        <select id="imp-dept-sel"><option value="">${ar ? 'تلقائي من الملف' : 'From Excel file'}</option>${depts.map(d => `<option value="${esc(d)}" ${d===defaultDept?'selected':''}>${esc(d)}</option>`).join('')}</select>
+      </div>
+      <div class="field"><label class="field-lbl">${ar ? 'الشعبة الافتراضية (اختياري)' : 'Default Section (optional)'}</label>
+        <select id="imp-sec-sel"></select>
+      </div>
+    </div>
+    <div class="field"><label class="field-lbl">${ar ? 'ملف Excel (.xlsx) *' : 'Excel File (.xlsx) *'}</label>
+      <input id="imp-file-in" type="file" accept=".xlsx" required/>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap">
+      <a class="btn btn-ghost btn-sm" href="/api/students/excel-template" download>${ar ? 'تحميل قالب جاهز' : 'Download Template'}</a>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button>
+        <button class="btn btn-primary" type="submit" id="imp-sub-btn">${ar ? 'استيراد الطلبة الآن' : 'Import Now'}</button>
+      </div>
+    </div>
+  </form>`);
+  const dSel = document.getElementById('imp-dept-sel'), sSel = document.getElementById('imp-sec-sel');
+  function syncImpSecs(pickId = null) {
+    const ch = dSel.value;
+    const filtered = ch ? secs.filter(x => x.department === ch) : secs;
+    sSel.innerHTML = `<option value="">${ar ? 'حسب عمود الشعبة في الملف' : 'Use Excel Section column'}</option>` +
+      filtered.map(s => `<option value="${s.id}" ${Number(pickId)===s.id?'selected':''}>${esc(ch ? s.name : s.label)}</option>`).join('');
+  }
+  dSel.onchange = () => syncImpSecs(null);
+  syncImpSecs(defaultSecId);
+  document.getElementById('imp-stu-form').onsubmit = async e => {
+    e.preventDefault();
+    const f = document.getElementById('imp-file-in')?.files?.[0];
+    if (!f) { modalError(ar ? 'اختر ملف Excel أولاً.' : 'Select an Excel file.'); return; }
+    const btn = document.getElementById('imp-sub-btn');
+    if (btn) { btn.disabled = true; btn.textContent = ar ? 'جارٍ الاستيراد...' : 'Importing...'; }
+    try {
+      const qs = new URLSearchParams();
+      if (dSel.value) qs.set('department', dSel.value);
+      if (sSel.value) qs.set('section_id', sSel.value);
+      const url = '/api/students/import-excel' + (qs.toString() ? '?' + qs.toString() : '');
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'X-VAI-CSRF': '1', 'X-VAI-Study': state.studyMode || 'morning' },
+        body: await f.arrayBuffer(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) { resetSessionState(); showAuth(); return; }
+      if (!res.ok) throw new Error(localizeMsg(data.error || 'Import failed'));
+      closeModal();
+      toast(ar ? `تم استيراد ${data.added} طالب بنجاح (تم تخطي ${data.skipped} مكرر).` : `Imported ${data.added} student(s) (${data.skipped} skipped).`, 'success');
+      refreshNavDeptTree();
+      loadDepartments();
+    } catch (err) {
+      modalError(err.message);
+      if (btn) { btn.disabled = false; btn.textContent = ar ? 'استيراد الطلبة الآن' : 'Import Now'; }
+    }
+  };
+}
+async function importStudentsExcel(input, defaultDept = '', defaultSecId = null) {
   const file = input.files?.[0]; if (!file) return;
+  const ar = state.lang === 'ar';
   try {
-    const res = await fetch('/api/students/import-excel', {
+    const qs = new URLSearchParams();
+    const dept = defaultDept || state.selDeptName || '';
+    const secId = defaultSecId != null ? defaultSecId : (state.selSecId || null);
+    if (dept) qs.set('department', dept);
+    if (secId) qs.set('section_id', String(secId));
+    const url = '/api/students/import-excel' + (qs.toString() ? '?' + qs.toString() : '');
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'X-VAI-CSRF': '1', 'X-VAI-Study': state.studyMode || 'morning' },
       body: await file.arrayBuffer(),
@@ -2182,7 +2268,7 @@ async function importStudentsExcel(input) {
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) { resetSessionState(); showAuth(); return; }
     if (!res.ok) throw new Error(localizeMsg(data.error || 'Import failed'));
-    toast(`Imported ${data.added} student(s) (${data.skipped} skipped).`, 'success');
+    toast(ar ? `تم استيراد ${data.added} طالب بنجاح (${data.skipped} مكرر).` : `Imported ${data.added} student(s) (${data.skipped} skipped).`, 'success');
     refreshNavDeptTree();
     loadDepartments();
   } catch (err) { toast(err.message, 'error'); }
@@ -2439,6 +2525,7 @@ async function viewProfile(id) {
       <div class="muted">${ar ? 'الرقم الجامعي:' : 'Student ID:'} <b style="color:var(--text)">${esc(s.student_number)}</b></div>
       <div class="muted">${ar ? 'القسم:' : 'Department:'} <b style="color:var(--text)">${esc(s.department)}</b></div>
       <div class="muted">${ar ? 'الشعبة:' : 'Section:'} <b style="color:var(--text)">${esc(s.section)}${s.stage ? ` · ${esc(s.stage)}` : ''}</b></div>
+      ${s.gender ? `<div class="muted">${ar ? 'الجنس:' : 'Gender:'} <b style="color:var(--text)">${esc(s.gender)}</b></div>` : ''}
       <div class="muted">${ar ? 'بطاقة NFC:' : 'NFC Card:'} <b style="color:var(--text)">${esc(s.nfc_uid || (ar ? 'غير مرتبطة' : 'Not linked'))}</b></div>
     </div>
     <div class="kpi-grid cols-4" style="margin-bottom:14px">

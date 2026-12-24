@@ -1442,6 +1442,54 @@ class TestVAICore(unittest.TestCase):
         self.assertEqual(len(self.svc.platform.list_colleges()), 3)
         self.svc.auth.logout()
 
+    def test_smart_arabic_excel_import_with_serial_gender_and_sections(self) -> None:
+        from io import BytesIO
+        from openpyxl import Workbook
+
+        self._setup_admin()
+        self.svc.auth.login("admin", "AdminPass123")
+        self.svc.sections.create_department("هندسة البرمجيات")
+
+        wb = Workbook()
+        ws = wb.active
+        # Title rows above the actual table header (very common in Iraqi university sheets)
+        ws.append(["جامعة التقنيات — قائمة الطلبة"])
+        ws.append(["العام الدراسي 2026-2027"])
+        ws.append(["التسلسل", "اسم الطالب", "ذكر أم أنثى", "رقم الشعبة"])
+        ws.append([1, "علي محمد حسن", "ذكر", 1])
+        ws.append([2, "زهراء كريم عبد", "انثى", 1])
+        ws.append([3, "مصطفى سعد علي", "ذكر", 2])
+        ws.append([4, "مريم جاسم رضا", "أنثى", 2])
+        buf = BytesIO()
+        wb.save(buf)
+
+        res = self.svc.students.import_from_excel(buf.getvalue(), default_department="هندسة البرمجيات")
+        self.assertEqual(res["added"], 4)
+        self.assertEqual(res["skipped"], 0)
+        self.assertIn("serial", res["detected_columns"])
+        self.assertIn("full_name", res["detected_columns"])
+        self.assertIn("gender", res["detected_columns"])
+        self.assertIn("section", res["detected_columns"])
+
+        students = self.svc.students.list_students()
+        self.assertEqual(len(students), 4)
+        by_name = {s["full_name"]: s for s in students}
+        self.assertEqual(by_name["علي محمد حسن"]["gender"], "ذكر")
+        self.assertEqual(by_name["علي محمد حسن"]["section"], "1")
+        self.assertEqual(by_name["زهراء كريم عبد"]["gender"], "أنثى")
+        self.assertEqual(by_name["زهراء كريم عبد"]["section"], "1")
+        self.assertEqual(by_name["مصطفى سعد علي"]["gender"], "ذكر")
+        self.assertEqual(by_name["مصطفى سعد علي"]["section"], "2")
+        self.assertEqual(by_name["مريم جاسم رضا"]["gender"], "أنثى")
+        self.assertEqual(by_name["مريم جاسم رضا"]["section"], "2")
+        # Verify portal QR accounts were auto-created with unique generated IDs
+        self.assertEqual(len({s["student_number"] for s in students}), 4)
+
+        # Re-importing the exact same file skips all 4 duplicates cleanly
+        res2 = self.svc.students.import_from_excel(buf.getvalue(), default_department="هندسة البرمجيات")
+        self.assertEqual(res2["added"], 0)
+        self.assertEqual(res2["skipped"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -91,6 +91,7 @@ def _ensure_stage_and_timing_columns(db: Database) -> None:
         ("subjects", "college_id", "INTEGER"),
         ("sections", "stage", "VARCHAR(32) NOT NULL DEFAULT ''"),
         ("students", "stage", "VARCHAR(32) NOT NULL DEFAULT ''"),
+        ("students", "gender", "VARCHAR(16) NOT NULL DEFAULT ''"),
         ("students", "nfc_uid", "VARCHAR(64)"),
         ("lectures", "attendance_timing", "VARCHAR(16) NOT NULL DEFAULT ''"),
     ]
