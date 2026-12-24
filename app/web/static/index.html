@@ -262,37 +262,24 @@
     50% { transform: translate3d(0, -18px, 0) scale(1.2); opacity: 0.9; }
   }
 
-  /* Student Glass Card */
+  /* Student Login Liquid Glass Card (iOS 27 inspired) */
   .auth-card.student-card {
-    max-width: 444px; padding: 26px 26px 20px;
-    border-radius: 24px; overflow: hidden;
-    background: linear-gradient(165deg, rgba(21, 28, 42, 0.82) 0%, rgba(13, 18, 28, 0.88) 100%);
-    backdrop-filter: blur(22px) saturate(140%);
-    -webkit-backdrop-filter: blur(22px) saturate(140%);
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    animation: stuCardEnter 0.56s var(--ease-out) both;
+    max-width: 432px; padding: 30px 26px 24px;
+    border-radius: 28px; overflow: hidden;
+    background: rgba(255, 255, 255, 0.065);
+    backdrop-filter: blur(40px) saturate(185%);
+    -webkit-backdrop-filter: blur(40px) saturate(185%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+    animation: stuCardEnter 0.54s var(--ease-out) both;
   }
   [data-theme="light"] .auth-card.student-card {
-    background: linear-gradient(165deg, rgba(255, 255, 255, 0.88) 0%, rgba(248, 251, 255, 0.92) 100%);
-    border: 1px solid rgba(15, 23, 42, 0.09);
-    box-shadow: 0 22px 54px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    background: rgba(255, 255, 255, 0.64);
+    border: 1px solid rgba(255, 255, 255, 0.88);
+    box-shadow: 0 22px 54px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 0 rgba(15, 23, 42, 0.04);
   }
-  .auth-card.student-card::before {
-    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
-    background: linear-gradient(90deg, transparent 0%, #38bdf8 28%, #22c55e 68%, transparent 100%);
-    background-size: 200% 100%;
-    animation: stuTopShimmer 4.6s linear infinite;
-  }
-  .auth-card.student-card::after {
-    content: ""; position: absolute; top: -40%; left: -60%; width: 42%; height: 180%;
-    background: linear-gradient(105deg, transparent 0%, rgba(255, 255, 255, 0.045) 50%, transparent 100%);
-    transform: rotate(16deg); pointer-events: none;
-    animation: stuGlassSheen 8.5s ease-in-out infinite;
-  }
-  [data-theme="light"] .auth-card.student-card::after {
-    background: linear-gradient(105deg, transparent 0%, rgba(255, 255, 255, 0.55) 50%, transparent 100%);
-  }
+  .auth-card.student-card::before,
+  .auth-card.student-card::after { display: none; }
   .auth-card.student-card.shake { animation: shake 0.34s ease; }
   .auth-card.student-card.is-success {
     border-color: rgba(34, 197, 94, 0.65);
@@ -630,522 +617,617 @@
     background: rgba(255, 255, 255, 0.78); border-color: rgba(15, 23, 42, 0.12);
   }
 
-  /* ---------- Cohesive Glassmorphic Student Workspace (role === 'Student') ---------- */
+  /* ---------- iOS 27 Liquid Glass Student Workspace (role === 'Student') ---------- */
   .stu-app-bg {
     display: none; position: fixed; inset: 0; z-index: 0;
     overflow: hidden; pointer-events: none;
-    background: radial-gradient(circle at 12% 0%, rgba(56, 189, 248, 0.10) 0%, transparent 48%),
-                radial-gradient(circle at 88% 92%, rgba(34, 197, 94, 0.08) 0%, transparent 48%),
-                var(--bg-base);
+    background:
+      radial-gradient(ellipse 80% 60% at 15% 8%, rgba(56, 189, 248, 0.16) 0%, transparent 60%),
+      radial-gradient(ellipse 70% 55% at 88% 18%, rgba(16, 185, 129, 0.13) 0%, transparent 60%),
+      radial-gradient(ellipse 65% 60% at 50% 95%, rgba(30, 64, 175, 0.16) 0%, transparent 65%),
+      #070b14;
   }
   [data-theme="light"] .stu-app-bg {
-    background: radial-gradient(circle at 12% 0%, rgba(37, 99, 235, 0.08) 0%, transparent 50%),
-                radial-gradient(circle at 88% 92%, rgba(22, 163, 74, 0.07) 0%, transparent 50%),
-                linear-gradient(180deg, #f0f6ff 0%, #f4f7f9 54%, #eef7f3 100%);
+    background:
+      radial-gradient(ellipse 80% 60% at 12% 8%, rgba(186, 230, 253, 0.72) 0%, transparent 58%),
+      radial-gradient(ellipse 70% 55% at 90% 16%, rgba(167, 243, 208, 0.58) 0%, transparent 56%),
+      radial-gradient(ellipse 75% 60% at 52% 96%, rgba(224, 242, 254, 0.72) 0%, transparent 62%),
+      #eef3f8;
   }
   #app-shell.student-app .stu-app-bg { display: block; }
-  #app-shell.student-app .main-stage {
-    position: relative; z-index: 2; background: transparent;
-  }
-  #app-shell.student-app .page.active {
-    gap: 16px;
-    animation: stuFadeUp 0.34s var(--ease-out) both;
-  }
-
-  /* Ambient Orbs inside Student App */
   #app-shell.student-app .stu-app-orb-1 {
-    position: absolute; width: 420px; height: 420px; border-radius: 50%; filter: blur(82px);
-    top: -120px; inset-inline-end: -100px; opacity: 0.30;
-    background: radial-gradient(circle, rgba(56, 189, 248, 0.52) 0%, rgba(37, 99, 235, 0.16) 60%, transparent 78%);
-    animation: stuOrbDrift1 22s ease-in-out infinite alternate;
+    position: absolute; width: 460px; height: 460px; border-radius: 50%; filter: blur(95px);
+    top: -140px; inset-inline-end: -80px; opacity: 0.24;
+    background: radial-gradient(circle, rgba(56, 189, 248, 0.55) 0%, transparent 72%);
+    animation: stuOrbDrift1 28s ease-in-out infinite alternate;
   }
   #app-shell.student-app .stu-app-orb-2 {
-    position: absolute; width: 380px; height: 380px; border-radius: 50%; filter: blur(82px);
-    bottom: -120px; inset-inline-start: 10%; opacity: 0.26;
-    background: radial-gradient(circle, rgba(34, 197, 94, 0.48) 0%, rgba(16, 185, 129, 0.14) 60%, transparent 78%);
-    animation: stuOrbDrift2 26s ease-in-out infinite alternate;
+    position: absolute; width: 420px; height: 420px; border-radius: 50%; filter: blur(95px);
+    bottom: -140px; inset-inline-start: 6%; opacity: 0.20;
+    background: radial-gradient(circle, rgba(52, 211, 153, 0.48) 0%, transparent 72%);
+    animation: stuOrbDrift2 32s ease-in-out infinite alternate;
   }
+  #app-shell.student-app .stu-app-ring { display: none; }
   [data-theme="light"] #app-shell.student-app .stu-app-orb-1,
-  [data-theme="light"] #app-shell.student-app .stu-app-orb-2 { opacity: 0.20; }
-  #app-shell.student-app .stu-app-ring {
-    position: absolute; width: 760px; height: 760px; border-radius: 50%;
-    top: -260px; inset-inline-end: -220px;
-    border: 1px dashed rgba(56, 189, 248, 0.11);
-    animation: stuRingSpin 72s linear infinite;
-  }
-  [data-theme="light"] #app-shell.student-app .stu-app-ring { border-color: rgba(37, 99, 235, 0.10); }
+  [data-theme="light"] #app-shell.student-app .stu-app-orb-2 { opacity: 0.34; }
 
-  /* Frosted Glass Sidebar & Topbar for Student */
+  #app-shell.student-app .main-stage {
+    position: relative; z-index: 2; background: transparent;
+    padding: 26px 30px 44px;
+  }
+  #app-shell.student-app .page {
+    max-width: 1120px;
+  }
+  #app-shell.student-app .page.active {
+    gap: 20px;
+    animation: stuFadeUp 0.32s var(--ease-out) both;
+  }
+
+  /* Floating Liquid Glass Sidebar (Desktop) */
   #app-shell.student-app .sidebar {
     position: relative; z-index: 4;
-    background: linear-gradient(180deg, rgba(16, 22, 35, 0.80) 0%, rgba(11, 15, 24, 0.86) 100%);
-    backdrop-filter: blur(22px) saturate(140%);
-    -webkit-backdrop-filter: blur(22px) saturate(140%);
-    border-inline-end: 1px solid rgba(255, 255, 255, 0.10);
-    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28);
+    width: 248px; margin: 16px; height: calc(100vh - 32px);
+    border-radius: 28px; padding: 20px 14px 16px;
+    background: rgba(255, 255, 255, 0.055);
+    backdrop-filter: blur(42px) saturate(185%);
+    -webkit-backdrop-filter: blur(42px) saturate(185%);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
   }
   [data-theme="light"] #app-shell.student-app .sidebar {
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(246, 250, 255, 0.90) 100%);
-    border-inline-end: 1px solid rgba(15, 23, 42, 0.08);
-    box-shadow: 0 12px 34px rgba(15, 23, 42, 0.06);
+    background: rgba(255, 255, 255, 0.58);
+    border: 1px solid rgba(255, 255, 255, 0.88);
+    box-shadow: 0 18px 46px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.98);
   }
-  #app-shell.student-app .sidebar::before {
-    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2.5px;
-    border-radius: 18px 18px 0 0;
-    background: linear-gradient(90deg, transparent, #38bdf8 30%, #22c55e 70%, transparent);
-    background-size: 200% 100%;
-    animation: stuTopShimmer 5.6s linear infinite;
+  #app-shell.student-app .sidebar::before { display: none; }
+  #app-shell.student-app .brand-box {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 4px 10px 16px; margin-bottom: 6px;
+  }
+  [data-theme="light"] #app-shell.student-app .brand-box {
+    border-bottom-color: rgba(15, 23, 42, 0.07);
   }
   #app-shell.student-app .nav-indicator {
-    background: linear-gradient(90deg, rgba(34, 197, 94, 0.15) 0%, rgba(56, 189, 248, 0.12) 100%);
-    border: 1px solid rgba(34, 197, 94, 0.30);
-    border-radius: 10px;
-    box-shadow: 0 6px 18px rgba(34, 197, 94, 0.10);
+    background: rgba(255, 255, 255, 0.13);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.28);
   }
-  #app-shell.student-app .nav-indicator::before {
-    background: linear-gradient(180deg, #38bdf8, #22c55e);
-    width: 3.5px;
+  [data-theme="light"] #app-shell.student-app .nav-indicator {
+    background: rgba(255, 255, 255, 0.90);
+    border-color: rgba(255, 255, 255, 0.95);
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08), inset 0 1px 0 #ffffff;
   }
+  #app-shell.student-app .nav-indicator::before { display: none; }
   #app-shell.student-app .nav-item {
-    border-radius: 10px;
-    transition: color 0.18s ease, background 0.18s ease, transform 0.18s var(--ease-out);
+    border-radius: 999px; padding: 0 14px; font-weight: 500;
+    transition: color 0.18s ease, background 0.18s ease;
   }
-  #app-shell.student-app .nav-item:hover {
-    transform: translateX(-2px);
-  }
-  [dir="ltr"] #app-shell.student-app .nav-item:hover {
-    transform: translateX(2px);
+  #app-shell.student-app .nav-item.active {
+    color: var(--text); font-weight: 600;
   }
   #app-shell.student-app .u-avatar {
-    background: linear-gradient(135deg, #16a34a 0%, #0ea5e9 100%);
-    border-radius: 10px;
-    box-shadow: 0 6px 16px rgba(14, 165, 233, 0.28);
+    background: linear-gradient(145deg, rgba(56, 189, 248, 0.85), rgba(16, 185, 129, 0.85));
+    border-radius: 50%;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.40);
   }
   #app-shell.student-app .user-pill {
-    border-radius: 14px;
-    background: rgba(148, 163, 184, 0.07);
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    border-radius: 20px; padding: 12px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
   }
   [data-theme="light"] #app-shell.student-app .user-pill {
-    background: rgba(248, 250, 252, 0.90);
-    border-color: rgba(15, 23, 42, 0.08);
-  }
-  #app-shell.student-app .mobile-topbar {
-    position: relative; z-index: 4; overflow: hidden;
-    border-radius: 15px;
-    background: linear-gradient(165deg, rgba(21, 28, 42, 0.84), rgba(13, 18, 28, 0.90));
-    backdrop-filter: blur(20px) saturate(140%);
-    -webkit-backdrop-filter: blur(20px) saturate(140%);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
-  }
-  [data-theme="light"] #app-shell.student-app .mobile-topbar {
-    background: rgba(255, 255, 255, 0.88);
-    border-color: rgba(15, 23, 42, 0.09);
-    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
-  }
-  #app-shell.student-app .mobile-topbar::before {
-    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
-    background: linear-gradient(90deg, transparent, #38bdf8 30%, #22c55e 70%, transparent);
-    background-size: 200% 100%;
-    animation: stuTopShimmer 5s linear infinite;
+    background: rgba(255, 255, 255, 0.62);
+    border-color: rgba(255, 255, 255, 0.90);
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04), inset 0 1px 0 #ffffff;
   }
 
-  /* Unified Glass Cards inside Student App */
+  /* Floating Capsule Mobile Topbar */
+  #app-shell.student-app .mobile-topbar {
+    position: relative; z-index: 4;
+    border-radius: 999px; padding: 8px 14px;
+    background: rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(36px) saturate(185%);
+    -webkit-backdrop-filter: blur(36px) saturate(185%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  }
+  [data-theme="light"] #app-shell.student-app .mobile-topbar {
+    background: rgba(255, 255, 255, 0.68);
+    border-color: rgba(255, 255, 255, 0.90);
+    box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07), inset 0 1px 0 #ffffff;
+  }
+  #app-shell.student-app .mobile-topbar::before { display: none; }
+
+  /* Pure Liquid Glass Cards (ZERO colored lines or stripes!) */
   #app-shell.student-app .glass:not(.sidebar):not(.mobile-topbar) {
-    border-radius: 18px;
-    background: linear-gradient(165deg, rgba(21, 28, 42, 0.76) 0%, rgba(13, 18, 28, 0.84) 100%);
-    backdrop-filter: blur(18px) saturate(135%);
-    -webkit-backdrop-filter: blur(18px) saturate(135%);
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    transition: transform 0.22s var(--ease-out), border-color 0.22s ease, box-shadow 0.22s ease, background 0.22s ease;
+    border-radius: 26px;
+    background: rgba(255, 255, 255, 0.055);
+    backdrop-filter: blur(36px) saturate(180%);
+    -webkit-backdrop-filter: blur(36px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.20), inset 0 -1px 0 rgba(255, 255, 255, 0.03);
+    transition: transform 0.24s var(--ease-out), background 0.22s ease, border-color 0.22s ease, box-shadow 0.24s ease;
   }
   [data-theme="light"] #app-shell.student-app .glass:not(.sidebar):not(.mobile-topbar) {
-    background: linear-gradient(165deg, rgba(255, 255, 255, 0.86) 0%, rgba(247, 250, 255, 0.92) 100%);
-    border: 1px solid rgba(15, 23, 42, 0.08);
-    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    background: rgba(255, 255, 255, 0.60);
+    border: 1px solid rgba(255, 255, 255, 0.88);
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 0 rgba(15, 23, 42, 0.03);
   }
   #app-shell.student-app .glass-hover:hover {
     transform: translateY(-2px);
-    border-color: rgba(56, 189, 248, 0.34);
-    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(56, 189, 248, 0.12);
+    background: rgba(255, 255, 255, 0.085);
+    border-color: rgba(255, 255, 255, 0.22);
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.28);
   }
   [data-theme="light"] #app-shell.student-app .glass-hover:hover {
-    border-color: rgba(37, 99, 235, 0.26);
-    box-shadow: 0 16px 36px rgba(15, 23, 42, 0.10);
+    background: rgba(255, 255, 255, 0.78);
+    border-color: rgba(255, 255, 255, 1);
+    box-shadow: 0 18px 42px rgba(15, 23, 42, 0.09), inset 0 1px 0 #ffffff;
   }
 
-  /* Shimmer Hero & Page Header Banners */
+  /* Open-Air Calm Page Headers (No noisy boxed banner clutter!) */
   #app-shell.student-app .hero-banner,
   #app-shell.student-app .page-header {
-    position: relative; overflow: hidden;
-    border-radius: 20px; padding: 20px 24px;
-    background: linear-gradient(155deg, rgba(22, 31, 48, 0.82) 0%, rgba(13, 19, 30, 0.88) 100%);
-    backdrop-filter: blur(22px) saturate(140%);
-    -webkit-backdrop-filter: blur(22px) saturate(140%);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.10);
-  }
-  [data-theme="light"] #app-shell.student-app .hero-banner,
-  [data-theme="light"] #app-shell.student-app .page-header {
-    background: linear-gradient(155deg, rgba(255, 255, 255, 0.90) 0%, rgba(242, 248, 255, 0.94) 100%);
-    border-color: rgba(15, 23, 42, 0.09);
-    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.08), inset 0 1px 0 #ffffff;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    padding: 6px 4px 4px !important;
+    border-radius: 0 !important;
   }
   #app-shell.student-app .hero-banner::before,
-  #app-shell.student-app .page-header::before {
-    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2.5px;
-    background: linear-gradient(90deg, transparent 0%, #38bdf8 28%, #22c55e 68%, transparent 100%);
-    background-size: 200% 100%;
-    animation: stuTopShimmer 4.8s linear infinite;
-  }
+  #app-shell.student-app .page-header::before { display: none; }
   #app-shell.student-app .page-title {
-    font-size: 21px; font-weight: 700;
+    font-size: 28px; font-weight: 700; letter-spacing: -0.4px; line-height: 1.25;
+  }
+  #app-shell.student-app .page-sub {
+    font-size: 13.5px; color: var(--muted); margin-top: 4px;
+  }
+  #app-shell.student-app .section-title {
+    font-size: 15.5px; font-weight: 600; letter-spacing: -0.1px;
   }
 
-  /* Student Buttons & Controls */
+  /* Clean Liquid Glass Controls & Capsule Buttons */
   #app-shell.student-app .btn {
-    border-radius: 11px;
-    transition: transform 0.18s var(--ease-out), background 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease, filter 0.18s ease;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    transition: transform 0.2s var(--ease-out), background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
   }
-  #app-shell.student-app .btn:hover { transform: translateY(-1px); }
-  #app-shell.student-app .btn:active { transform: translateY(0) scale(0.98); }
+  [data-theme="light"] #app-shell.student-app .btn:not(.btn-primary):not(.btn-danger):not(.btn-ghost) {
+    background: rgba(255, 255, 255, 0.72);
+    border-color: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05), inset 0 1px 0 #ffffff;
+  }
+  #app-shell.student-app .btn:hover {
+    transform: translateY(-1px);
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.24);
+  }
+  [data-theme="light"] #app-shell.student-app .btn:not(.btn-primary):not(.btn-danger):not(.btn-ghost):hover {
+    background: rgba(255, 255, 255, 0.94);
+  }
+  #app-shell.student-app .btn:active { transform: scale(0.97); }
+  #app-shell.student-app .btn-ghost {
+    background: transparent; border-color: transparent; box-shadow: none;
+  }
+  #app-shell.student-app .btn-ghost:hover {
+    background: rgba(255, 255, 255, 0.09); border-color: transparent;
+  }
+  [data-theme="light"] #app-shell.student-app .btn-ghost:hover {
+    background: rgba(15, 23, 42, 0.05);
+  }
   #app-shell.student-app .btn-primary {
-    position: relative; overflow: hidden; border: none;
-    background: linear-gradient(135deg, #15803d 0%, #16a34a 52%, #059669 100%);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(59, 130, 246, 0.86);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
     color: #ffffff; font-weight: 600;
-    box-shadow: 0 8px 22px rgba(34, 197, 94, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    box-shadow: 0 8px 22px rgba(59, 130, 246, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.36);
   }
   #app-shell.student-app .btn-primary:hover {
-    filter: brightness(1.06);
-    box-shadow: 0 12px 26px rgba(34, 197, 94, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.30);
+    background: rgba(59, 130, 246, 0.96);
+    box-shadow: 0 12px 26px rgba(59, 130, 246, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  }
+  [data-theme="light"] #app-shell.student-app .btn-primary {
+    background: rgba(37, 99, 235, 0.92);
+    border-color: rgba(37, 99, 235, 0.20);
+    color: #ffffff;
+    box-shadow: 0 8px 20px rgba(37, 99, 235, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  }
+  [data-theme="light"] #app-shell.student-app .btn-primary:hover {
+    background: #1d4ed8;
+  }
+  #app-shell.student-app .btn-danger {
+    background: rgba(239, 68, 68, 0.14);
+    border-color: rgba(239, 68, 68, 0.28);
+    color: var(--danger);
+  }
+  [data-theme="light"] #app-shell.student-app .btn-danger {
+    background: rgba(239, 68, 68, 0.10);
+    border-color: rgba(220, 38, 38, 0.24);
+    color: #dc2626;
+  }
+  #app-shell.student-app .btn-danger:hover {
+    background: rgba(239, 68, 68, 0.88); color: #fff; border-color: transparent;
   }
   #app-shell.student-app input,
   #app-shell.student-app select,
   #app-shell.student-app textarea {
-    border-radius: 12px;
-    background: rgba(9, 13, 22, 0.56);
-    border-color: rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    padding-inline: 16px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
   [data-theme="light"] #app-shell.student-app input,
   [data-theme="light"] #app-shell.student-app select,
   [data-theme="light"] #app-shell.student-app textarea {
-    background: rgba(255, 255, 255, 0.92);
-    border-color: rgba(15, 23, 42, 0.12);
+    background: rgba(255, 255, 255, 0.72);
+    border-color: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04), inset 0 1px 0 #ffffff;
   }
+  #app-shell.student-app textarea { border-radius: 18px; }
   #app-shell.student-app input:focus,
   #app-shell.student-app select:focus,
   #app-shell.student-app textarea:focus {
-    border-color: rgba(34, 197, 94, 0.65);
-    box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.16);
+    border-color: rgba(255, 255, 255, 0.34);
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.20);
   }
   #app-shell.student-app .tabs {
-    border-radius: 12px;
-    background: rgba(148, 163, 184, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    border-radius: 999px; padding: 4px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
   }
+  [data-theme="light"] #app-shell.student-app .tabs {
+    background: rgba(255, 255, 255, 0.56);
+    border-color: rgba(255, 255, 255, 0.88);
+  }
+  #app-shell.student-app .tab-btn { border-radius: 999px; padding: 6px 16px; }
   #app-shell.student-app .tab-btn.active {
-    background: linear-gradient(135deg, rgba(34, 197, 94, 0.22), rgba(56, 189, 248, 0.16));
-    border-color: rgba(34, 197, 94, 0.34);
-    color: var(--text);
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.22);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+  }
+  [data-theme="light"] #app-shell.student-app .tab-btn.active {
+    background: rgba(255, 255, 255, 0.94);
+    border-color: #ffffff;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
   }
 
-  /* Student Feed Rows & Progress Bars */
+  /* Clean Soft Inner Rows (No heavy double borders!) */
   #app-shell.student-app .feed-row {
-    border-radius: 13px; padding: 11px 13px;
-    background: rgba(148, 163, 184, 0.045);
-    border: 1px solid rgba(255, 255, 255, 0.07);
-    transition: transform 0.2s var(--ease-out), background 0.18s ease, border-color 0.18s ease;
+    border-radius: 18px; padding: 13px 15px; margin-bottom: 8px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid transparent;
+    transition: background 0.2s ease, transform 0.2s var(--ease-out);
   }
   [data-theme="light"] #app-shell.student-app .feed-row {
-    background: rgba(248, 250, 252, 0.78);
-    border-color: rgba(15, 23, 42, 0.07);
+    background: rgba(255, 255, 255, 0.52);
   }
   #app-shell.student-app .feed-row:hover {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.12);
     transform: translateY(-1px);
-    background: rgba(56, 189, 248, 0.08);
-    border-color: rgba(56, 189, 248, 0.28);
+  }
+  [data-theme="light"] #app-shell.student-app .feed-row:hover {
+    background: rgba(255, 255, 255, 0.85);
+    border-color: rgba(255, 255, 255, 1);
   }
   .stu-progress-track {
-    height: 7px; border-radius: 99px;
-    background: rgba(148, 163, 184, 0.16);
+    height: 6px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.10);
     overflow: hidden; position: relative;
   }
+  [data-theme="light"] .stu-progress-track { background: rgba(15, 23, 42, 0.08); }
   .stu-progress-fill {
-    height: 100%; border-radius: 99px;
+    height: 100%; border-radius: 999px;
     transform-origin: left center;
-    animation: stuBarGrow 0.85s var(--ease-out) both;
+    animation: stuBarGrow 0.78s var(--ease-out) both;
   }
   [dir="rtl"] .stu-progress-fill { transform-origin: right center; }
   @keyframes stuBarGrow {
-    from { transform: scaleX(0); opacity: 0.5; }
+    from { transform: scaleX(0); opacity: 0.55; }
     to { transform: scaleX(1); opacity: 1; }
   }
 
-  /* Student Digital ID Card Showcase */
-  .stu-id-showcase {
-    position: relative; overflow: hidden;
-    padding: 20px; display: flex; flex-direction: column; align-items: center; gap: 16px;
+  /* Clean Calm Student Dashboard Hero Grid */
+  .stu-hero-grid {
+    display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 18px;
+    align-items: stretch;
   }
-  .stu-id-showcase::before {
-    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2.5px;
-    background: linear-gradient(90deg, transparent, #38bdf8 30%, #22c55e 70%, transparent);
-    background-size: 200% 100%;
-    animation: stuTopShimmer 5s linear infinite;
+  .stu-side-stack {
+    display: flex; flex-direction: column; gap: 16px; min-width: 0;
+  }
+  .stu-id-showcase {
+    padding: 22px; display: flex; flex-direction: column; justify-content: center;
+    align-items: center; gap: 14px; min-width: 0;
   }
   .stu-id-showcase .vai-card-inline {
-    position: relative;
-    transition: transform 0.34s var(--ease-out);
+    width: 100%; max-width: 440px;
+    transition: transform 0.32s var(--ease-out);
   }
   .stu-id-showcase .vai-card-inline:hover {
-    transform: translateY(-4px) scale(1.012);
+    transform: translateY(-3px) scale(1.01);
   }
   .stu-id-showcase .vai-card-face {
-    box-shadow: 0 22px 48px rgba(0, 0, 0, 0.44), 0 0 36px rgba(56, 189, 248, 0.14);
-    border-color: rgba(125, 211, 252, 0.24);
+    border-radius: 20px;
+    box-shadow: 0 22px 48px rgba(0, 0, 0, 0.36);
+    border-color: rgba(255, 255, 255, 0.16);
   }
-  .stu-id-showcase .vai-card-face::after {
-    content: ""; position: absolute; top: -40%; left: -60%; width: 38%; height: 180%;
-    background: linear-gradient(105deg, transparent 0%, rgba(255, 255, 255, 0.08) 50%, transparent 100%);
-    transform: rotate(18deg); pointer-events: none;
-    animation: stuGlassSheen 9s ease-in-out infinite;
-  }
+  .stu-id-showcase .vai-card-face::before { display: none; }
 
-  /* Student KPI Grid & Cards */
-  .stu-kpi-grid {
-    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px;
+  /* Calm Attendance Summary Glass Card */
+  .stu-summary-card {
+    padding: 22px 24px; display: flex; flex-direction: column; gap: 16px;
   }
-  @media (max-width: 1120px) {
-    .stu-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stu-summary-top {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;
   }
-  .stu-kpi-card {
-    position: relative; overflow: hidden; padding: 16px 17px;
-    opacity: 0; transform: translate3d(0, 14px, 0);
-    animation: stuFadeUp 0.44s var(--ease-out) forwards;
+  .stu-summary-rate {
+    font-size: 44px; font-weight: 700; line-height: 1; letter-spacing: -1.2px;
+    color: var(--text); font-variant-numeric: tabular-nums;
   }
-  .stu-kpi-card::before {
-    content: ""; position: absolute; top: 0; inset-inline-start: 0; inset-inline-end: 0; height: 2.5px;
-    background: var(--kpi-c, var(--cyan)); opacity: 0.85;
+  .stu-summary-pills {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
   }
-  .stu-kpi-card .kpi-ico {
-    width: 32px; height: 32px; border-radius: 10px;
-    color: var(--kpi-c, var(--cyan));
-    background: rgba(148, 163, 184, 0.10);
+  .stu-mini-stat {
+    padding: 10px 8px; border-radius: 16px; text-align: center;
+    background: rgba(255, 255, 255, 0.055);
     border: 1px solid rgba(255, 255, 255, 0.08);
   }
-  .stu-kpi-card .kpi-val { font-size: 26px; font-weight: 800; margin-top: 8px; }
-  .stu-kpi-card:hover {
-    transform: translateY(-3px);
-    border-color: var(--kpi-c, var(--cyan));
+  [data-theme="light"] .stu-mini-stat {
+    background: rgba(255, 255, 255, 0.62);
+    border-color: rgba(255, 255, 255, 0.90);
+  }
+  .stu-mini-num {
+    font-size: 19px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums;
+  }
+  .stu-mini-lbl {
+    font-size: 11px; color: var(--muted); margin-top: 2px; font-weight: 500;
   }
 
-  /* Student Hero Badge */
-  .stu-hero-badge {
-    display: inline-flex; align-items: center; gap: 7px;
-    padding: 6px 13px; border-radius: 99px;
-    background: rgba(34, 197, 94, 0.12);
-    border: 1px solid rgba(34, 197, 94, 0.30);
-    color: var(--emerald); font-size: 12px; font-weight: 600;
-    white-space: nowrap;
+  /* Clean Glass Card Padding Helper */
+  .stu-card-pad { padding: 22px; }
+
+  /* Soft Tinted Glass Alert (ZERO thick side bars!) */
+  .stu-alert-card {
+    padding: 16px 20px;
+    background: rgba(239, 68, 68, 0.10) !important;
+    border: 1px solid rgba(239, 68, 68, 0.22) !important;
   }
-  .stu-hero-badge .stu-live-dot {
-    background: var(--emerald);
+  .stu-alert-card.tone-amber {
+    background: rgba(245, 158, 11, 0.11) !important;
+    border-color: rgba(245, 158, 11, 0.24) !important;
+  }
+  .stu-alert-card.tone-blue {
+    background: rgba(59, 130, 246, 0.10) !important;
+    border-color: rgba(59, 130, 246, 0.22) !important;
+  }
+  [data-theme="light"] .stu-alert-card {
+    background: rgba(254, 226, 226, 0.65) !important;
+    border-color: rgba(239, 68, 68, 0.20) !important;
+  }
+  [data-theme="light"] .stu-alert-card.tone-amber {
+    background: rgba(254, 243, 199, 0.72) !important;
+    border-color: rgba(245, 158, 11, 0.24) !important;
+  }
+  [data-theme="light"] .stu-alert-card.tone-blue {
+    background: rgba(219, 234, 254, 0.70) !important;
+    border-color: rgba(59, 130, 246, 0.20) !important;
   }
 
   /* Staggered Section Animations */
   .stu-sec-anim {
-    opacity: 0; transform: translate3d(0, 14px, 0);
-    animation: stuFadeUp 0.48s var(--ease-out) forwards;
-  }
-
-  /* Student Alert Cards */
-  .stu-alert-card {
-    position: relative; overflow: hidden; padding: 15px 18px;
-    padding-inline-start: 22px;
-  }
-  .stu-alert-card::before {
-    content: ""; position: absolute; top: 0; bottom: 0; inset-inline-start: 0; width: 4px;
-    background: var(--alert-c, var(--danger));
-  }
-
-  /* Student Weekly Schedule Day Cards */
-  .stu-day-card {
-    position: relative; overflow: hidden; padding: 16px 18px;
-    padding-inline-start: 22px;
-    opacity: 0; transform: translate3d(0, 12px, 0);
+    opacity: 0; transform: translate3d(0, 10px, 0);
     animation: stuFadeUp 0.42s var(--ease-out) forwards;
   }
-  .stu-day-card::before {
-    content: ""; position: absolute; top: 10px; bottom: 10px; inset-inline-start: 0; width: 3.5px;
-    border-radius: 99px;
-    background: linear-gradient(180deg, #38bdf8, #22c55e);
-  }
-  .stu-day-card.is-off::before {
-    background: var(--amber);
+
+  /* Clean Schedule Day Cards (ZERO gradient side stripes!) */
+  .stu-day-card {
+    padding: 20px 22px;
+    opacity: 0; transform: translate3d(0, 10px, 0);
+    animation: stuFadeUp 0.38s var(--ease-out) forwards;
   }
   .stu-day-card.is-today {
-    border-color: rgba(34, 197, 94, 0.42) !important;
-    box-shadow: 0 14px 36px rgba(34, 197, 94, 0.12) !important;
+    background: rgba(255, 255, 255, 0.10) !important;
+    border-color: rgba(255, 255, 255, 0.28) !important;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.32) !important;
+  }
+  [data-theme="light"] .stu-day-card.is-today {
+    background: rgba(255, 255, 255, 0.84) !important;
+    border-color: #ffffff !important;
   }
   .stu-time-pill {
     display: inline-flex; align-items: center; gap: 5px;
-    padding: 3px 9px; border-radius: 8px;
-    background: rgba(56, 189, 248, 0.11);
-    border: 1px solid rgba(56, 189, 248, 0.24);
+    padding: 4px 11px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     color: var(--text-2); font-size: 11.8px; font-weight: 600;
-    font-family: var(--mono); unicode-bidi: isolate;
-    white-space: nowrap;
+    font-family: var(--mono); unicode-bidi: isolate; white-space: nowrap;
   }
   [data-theme="light"] .stu-time-pill {
-    background: rgba(37, 99, 235, 0.08); border-color: rgba(37, 99, 235, 0.20); color: #1e3a8a;
+    background: rgba(255, 255, 255, 0.78);
+    border-color: rgba(15, 23, 42, 0.08); color: #1e293b;
   }
+  .stu-hero-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 14px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: var(--text-2); font-size: 12px; font-weight: 500; white-space: nowrap;
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  }
+  [data-theme="light"] .stu-hero-badge {
+    background: rgba(255, 255, 255, 0.68); border-color: rgba(255, 255, 255, 0.92);
+  }
+
+  /* Grid Overflow Guards */
   #app-shell.student-app .split-2 > *,
   #app-shell.student-app .charts-grid > *,
+  #app-shell.student-app .stu-hero-grid > *,
   #app-shell.student-app .feed-row,
   #app-shell.student-app .chart-card,
   #app-shell.student-app .table-card {
     min-width: 0; max-width: 100%;
   }
+  #app-shell.student-app .split-2 { gap: 18px; }
   #app-shell.student-app .table-card {
-    overflow-x: auto; -webkit-overflow-scrolling: touch;
+    overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 14px 16px;
   }
-  #app-shell.student-app .feed-row > div {
-    min-width: 0;
+  #app-shell.student-app .table-card table th {
+    background: transparent; border-bottom-color: rgba(255, 255, 255, 0.10);
   }
+  [data-theme="light"] #app-shell.student-app .table-card table th {
+    border-bottom-color: rgba(15, 23, 42, 0.08);
+  }
+  #app-shell.student-app .table-card td {
+    border-bottom-color: rgba(255, 255, 255, 0.06);
+  }
+  [data-theme="light"] #app-shell.student-app .table-card td {
+    border-bottom-color: rgba(15, 23, 42, 0.06);
+  }
+  #app-shell.student-app .feed-row > div { min-width: 0; }
+  #app-shell.student-app .badge { border-radius: 999px; }
 
-  /* Student Settings Interactive Picker Cards */
+  /* Student Settings Liquid Glass Hub */
   .stu-settings-grid {
-    display: flex; flex-direction: column; gap: 14px; width: 100%;
+    display: flex; flex-direction: column; gap: 18px; width: 100%;
   }
   .stu-profile-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
   }
   .stu-profile-meta {
     display: flex; align-items: center; gap: 14px; min-width: 0;
   }
   .stu-profile-avatar {
-    width: 52px; height: 52px; border-radius: 16px; flex-shrink: 0;
+    width: 54px; height: 54px; border-radius: 50%; flex-shrink: 0;
     display: flex; align-items: center; justify-content: center;
-    background: linear-gradient(135deg, #16a34a 0%, #0ea5e9 100%);
-    color: #fff; font-size: 20px; font-weight: 800;
-    box-shadow: 0 10px 26px rgba(14, 165, 233, 0.28);
+    background: linear-gradient(145deg, rgba(56, 189, 248, 0.85), rgba(16, 185, 129, 0.85));
+    color: #fff; font-size: 21px; font-weight: 700;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.42);
   }
   .stu-picker-grid {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
   }
   @media (max-width: 520px) {
     .stu-picker-grid { grid-template-columns: 1fr; }
   }
   .stu-pick-card {
-    position: relative; display: flex; flex-direction: column; gap: 10px;
-    padding: 16px; border-radius: 15px; cursor: pointer; text-align: start;
-    border: 1.5px solid rgba(255, 255, 255, 0.10);
-    background: rgba(148, 163, 184, 0.06);
+    position: relative; display: flex; flex-direction: column; gap: 12px;
+    padding: 18px; border-radius: 20px; cursor: pointer; text-align: start;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.045);
     color: var(--text);
-    transition: transform 0.22s var(--ease-out), border-color 0.2s ease, box-shadow 0.22s ease, background 0.2s ease;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    transition: transform 0.22s var(--ease-out), border-color 0.2s ease, background 0.2s ease, box-shadow 0.22s ease;
   }
   [data-theme="light"] .stu-pick-card {
-    background: rgba(248, 250, 252, 0.90);
-    border-color: rgba(15, 23, 42, 0.10);
+    background: rgba(255, 255, 255, 0.56);
+    border-color: rgba(255, 255, 255, 0.88);
   }
   .stu-pick-card:hover {
     transform: translateY(-2px);
-    border-color: rgba(56, 189, 248, 0.42);
+    background: rgba(255, 255, 255, 0.09);
+  }
+  [data-theme="light"] .stu-pick-card:hover {
+    background: rgba(255, 255, 255, 0.86);
   }
   .stu-pick-card.active {
-    border-color: rgba(34, 197, 94, 0.68);
-    background: linear-gradient(155deg, rgba(34, 197, 94, 0.12), rgba(56, 189, 248, 0.08));
-    box-shadow: 0 12px 28px rgba(34, 197, 94, 0.16);
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.34);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  }
+  [data-theme="light"] .stu-pick-card.active {
+    background: rgba(255, 255, 255, 0.94);
+    border-color: #ffffff;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.09), inset 0 1px 0 #ffffff;
   }
   .stu-pick-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
   }
   .stu-pick-check {
-    width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
+    width: 24px; height: 24px; border-radius: 50%; flex-shrink: 0;
     border: 1.5px solid var(--border-strong); display: inline-flex; align-items: center; justify-content: center;
     color: transparent; transition: all 0.2s var(--ease-out);
   }
   .stu-pick-card.active .stu-pick-check {
-    background: #22c55e; border-color: #22c55e; color: #fff;
-    box-shadow: 0 4px 12px rgba(34, 197, 94, 0.36);
+    background: #3b82f6; border-color: #3b82f6; color: #fff;
+    box-shadow: 0 4px 12px rgba(59, 130, 246, 0.35);
   }
   .stu-theme-swatch {
-    height: 46px; border-radius: 10px; padding: 8px 10px;
-    display: flex; flex-direction: column; justify-content: center; gap: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.10);
+    height: 50px; border-radius: 14px; padding: 10px 12px;
+    display: flex; flex-direction: column; justify-content: center; gap: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
   }
-  .stu-theme-swatch.dark { background: linear-gradient(135deg, #090d16, #162032); }
-  .stu-theme-swatch.light { background: linear-gradient(135deg, #f8fafc, #e0f2fe); border-color: rgba(15, 23, 42, 0.10); }
-  .stu-swatch-bar { height: 6px; border-radius: 99px; width: 65%; }
-  .stu-theme-swatch.dark .stu-swatch-bar { background: linear-gradient(90deg, #38bdf8, #22c55e); }
-  .stu-theme-swatch.light .stu-swatch-bar { background: linear-gradient(90deg, #2563eb, #16a34a); }
-  .stu-swatch-line { height: 5px; border-radius: 99px; width: 42%; opacity: 0.45; }
+  .stu-theme-swatch.dark { background: linear-gradient(145deg, #0b1120, #162033); }
+  .stu-theme-swatch.light { background: linear-gradient(145deg, #ffffff, #e8f1fb); border-color: rgba(15, 23, 42, 0.08); }
+  .stu-swatch-bar { height: 6px; border-radius: 99px; width: 58%; }
+  .stu-theme-swatch.dark .stu-swatch-bar { background: rgba(255, 255, 255, 0.65); }
+  .stu-theme-swatch.light .stu-swatch-bar { background: rgba(15, 23, 42, 0.62); }
+  .stu-swatch-line { height: 5px; border-radius: 99px; width: 38%; opacity: 0.35; }
   .stu-theme-swatch.dark .stu-swatch-line { background: #cbd5e1; }
   .stu-theme-swatch.light .stu-swatch-line { background: #475569; }
   .stu-lang-emblem {
-    width: 38px; height: 38px; border-radius: 11px;
+    width: 40px; height: 40px; border-radius: 13px;
     display: inline-flex; align-items: center; justify-content: center;
-    font-weight: 800; font-size: 14px;
-    background: rgba(56, 189, 248, 0.12); color: #38bdf8;
-    border: 1px solid rgba(56, 189, 248, 0.25);
+    font-weight: 700; font-size: 14px;
+    background: rgba(255, 255, 255, 0.08); color: var(--text);
+    border: 1px solid rgba(255, 255, 255, 0.14);
   }
-  .stu-pick-card.active .stu-lang-emblem {
-    background: rgba(34, 197, 94, 0.16); color: #22c55e;
-    border-color: rgba(34, 197, 94, 0.34);
+  [data-theme="light"] .stu-lang-emblem {
+    background: rgba(15, 23, 42, 0.05); border-color: rgba(15, 23, 42, 0.08);
   }
-  .stu-pick-title { font-size: 14.5px; font-weight: 700; }
+  .stu-pick-title { font-size: 15px; font-weight: 600; }
   .stu-pick-sub { font-size: 12px; color: var(--muted); }
 
-  /* Student Modals & Toasts */
+  /* Student Modals & Toasts (Pure Liquid Glass) */
   body.student-mode .modal-box {
-    position: relative; overflow-x: hidden; border-radius: 22px;
-    background: linear-gradient(165deg, rgba(21, 28, 42, 0.90), rgba(13, 18, 28, 0.94));
-    backdrop-filter: blur(22px) saturate(140%);
-    -webkit-backdrop-filter: blur(22px) saturate(140%);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: 0 26px 64px rgba(0, 0, 0, 0.50);
+    border-radius: 28px;
+    background: rgba(20, 26, 38, 0.72);
+    backdrop-filter: blur(44px) saturate(185%);
+    -webkit-backdrop-filter: blur(44px) saturate(185%);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: 0 30px 72px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.26);
   }
   [data-theme="light"] body.student-mode .modal-box {
-    background: linear-gradient(165deg, rgba(255, 255, 255, 0.94), rgba(246, 250, 255, 0.96));
-    border-color: rgba(15, 23, 42, 0.10);
+    background: rgba(255, 255, 255, 0.80);
+    border-color: rgba(255, 255, 255, 0.94);
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.12), inset 0 1px 0 #ffffff;
   }
-  body.student-mode .modal-box::before {
-    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2.5px;
-    background: linear-gradient(90deg, transparent, #38bdf8 30%, #22c55e 70%, transparent);
-    background-size: 200% 100%;
-    animation: stuTopShimmer 4.8s linear infinite;
-  }
+  body.student-mode .modal-box::before { display: none; }
   body.student-mode .toast {
-    border-radius: 14px;
-    background: rgba(17, 24, 39, 0.88);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px; padding: 11px 18px;
+    background: rgba(20, 26, 38, 0.76);
+    backdrop-filter: blur(32px) saturate(180%);
+    -webkit-backdrop-filter: blur(32px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.24);
   }
   [data-theme="light"] body.student-mode .toast {
-    background: rgba(255, 255, 255, 0.92);
-    border-color: rgba(15, 23, 42, 0.10);
-  }
-  #app-shell.student-app .table-card table th {
-    background: rgba(15, 22, 34, 0.82);
-  }
-  [data-theme="light"] #app-shell.student-app .table-card table th {
-    background: rgba(248, 250, 252, 0.92);
+    background: rgba(255, 255, 255, 0.84);
+    border-color: rgba(255, 255, 255, 0.95);
   }
   #app-shell.student-app .entity-card {
-    opacity: 0; transform: translate3d(0, 12px, 0);
-    animation: stuFadeUp 0.42s var(--ease-out) forwards;
+    opacity: 0; transform: translate3d(0, 10px, 0);
+    animation: stuFadeUp 0.40s var(--ease-out) forwards;
+    padding: 20px 22px;
   }
-  #app-shell.student-app .entity-card:nth-child(2) { animation-delay: 0.05s; }
-  #app-shell.student-app .entity-card:nth-child(3) { animation-delay: 0.10s; }
-  #app-shell.student-app .entity-card:nth-child(4) { animation-delay: 0.15s; }
-  #app-shell.student-app .entity-card:nth-child(5) { animation-delay: 0.20s; }
-  #app-shell.student-app .entity-card:nth-child(6) { animation-delay: 0.25s; }
+  #app-shell.student-app .entity-card:nth-child(2) { animation-delay: 0.04s; }
+  #app-shell.student-app .entity-card:nth-child(3) { animation-delay: 0.08s; }
+  #app-shell.student-app .entity-card:nth-child(4) { animation-delay: 0.12s; }
+  #app-shell.student-app .entity-card:nth-child(5) { animation-delay: 0.16s; }
+  #app-shell.student-app .entity-card:nth-child(6) { animation-delay: 0.20s; }
+
+  @media (max-width: 1024px) {
+    .stu-hero-grid { grid-template-columns: 1fr; }
+  }
 
   /* Main App Shell (Clean Docked Sidebar + Workspace) */
   #app-shell { position: relative; z-index: 10; display: none; height: 100vh; padding: 0; gap: 0; }
@@ -1531,18 +1613,24 @@
     .stu-ring-b { width: 460px; height: 460px; margin: -230px 0 0 -230px; }
     .stu-orb-1, .stu-orb-2 { width: 240px; height: 240px; }
     .stu-orb-3 { display: none; }
+    #app-shell.student-app .main-stage { padding: 8px 4px 36px; }
     #app-shell.student-app .sidebar {
-      position: fixed; z-index: 55; border-radius: 18px;
-      border: 1px solid rgba(255, 255, 255, 0.14);
+      position: fixed; z-index: 55; margin: 0;
+      width: min(286px, 84vw); height: auto;
+      border-radius: 26px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(16, 22, 34, 0.84);
     }
     [data-theme="light"] #app-shell.student-app .sidebar {
-      border-color: rgba(15, 23, 42, 0.10);
+      background: rgba(255, 255, 255, 0.86);
+      border-color: rgba(255, 255, 255, 0.94);
     }
-    #app-shell.student-app .hero-banner,
-    #app-shell.student-app .page-header { padding: 16px; border-radius: 16px; }
-    .stu-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px; }
-    .stu-kpi-grid .stu-kpi-card:first-child { grid-column: span 2; }
+    #app-shell.student-app .page-title { font-size: 24px; }
     .stu-id-showcase { padding: 14px; }
+    .stu-summary-card, .stu-card-pad { padding: 18px; }
+    .stu-summary-rate { font-size: 38px; }
+    .stu-summary-pills { gap: 6px; }
+    .stu-mini-stat { padding: 8px 4px; border-radius: 14px; }
     .modal-backdrop { padding: 12px; }
     .modal-box { padding: 18px; max-height: 90dvh; overscroll-behavior: contain; }
     #toast-host, [dir="rtl"] #toast-host { left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); }
@@ -1553,8 +1641,8 @@
       animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important; scroll-behavior: auto !important;
     }
-    .stu-anim, .stu-sec-anim, .stu-kpi-card, .stu-day-card, #app-shell.student-app .entity-card { opacity: 1 !important; transform: none !important; }
-    .stu-scan-beam, .stu-qr-ripple, .auth-card.student-card::after, .stu-btn-primary::before, .stu-id-showcase .vai-card-face::after { display: none !important; }
+    .stu-anim, .stu-sec-anim, .stu-day-card, #app-shell.student-app .entity-card { opacity: 1 !important; transform: none !important; }
+    .stu-scan-beam, .stu-qr-ripple, .stu-btn-primary::before { display: none !important; }
   }
   @media (max-width: 440px) {
     .vai-card-3d { min-height: 288px; }
@@ -2675,59 +2763,56 @@ async function loadDashboard() {
       const s = p.student, st = p.stats;
       const card = await api(`/students/${s.id}/id-card`).catch(() => null);
       const absPct = st.expected > 0 ? Math.round((1000 * st.absent) / st.expected) / 10 : 0;
-      const warnColor = absPct>=20?'var(--danger)':absPct>=15?'var(--amber)':'var(--cyan)';
-      const warnHTML = absPct >= 10 ? `<div class="glass stu-alert-card stu-sec-anim" style="--alert-c:${warnColor};border-color:${absPct>=20?'rgba(239,68,68,0.38)':absPct>=15?'rgba(245,158,11,0.38)':'rgba(56,189,248,0.38)'};animation-delay:60ms">
+      const warnTone = absPct >= 20 ? '' : absPct >= 15 ? 'tone-amber' : 'tone-blue';
+      const warnColor = absPct >= 20 ? 'var(--danger)' : absPct >= 15 ? 'var(--amber)' : 'var(--cyan)';
+      const warnHTML = absPct >= 10 ? `<div class="glass stu-alert-card ${warnTone} stu-sec-anim" style="animation-delay:60ms">
         <b style="color:${warnColor}">
           ${absPct >= 20 ? (ar ? 'تنبيه حرمان بالغياب (20%+)' : 'Dismissal Risk (20%+)') : absPct >= 15 ? (ar ? 'إنذار نهائي بالغياب (15%+)' : 'Final Absence Warning (15%+)') : (ar ? 'إنذار أولي بالغياب (10%+)' : 'First Absence Warning (10%+)')}
         </b> — ${ar ? `نسبة غيابك الحالية ${absPct}% (${st.absent} من ${st.expected} محاضرة).` : `Current absence rate: ${absPct}% (${st.absent} of ${st.expected} lectures).`}
       </div>` : '';
       const cardFaces = card ? buildLuxuryCardFaces(card, s, ar) : null;
       const qrCardHTML = card ? `<div class="glass stu-id-showcase stu-sec-anim" style="animation-delay:80ms">
-        <div style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-          <div>
-            <div class="section-title" style="display:flex;align-items:center;gap:8px">${icon('qr', 17)}<span>${ar ? 'بطاقة حضور المحاضرات الرقمية' : 'Digital Lecture Attendance Card'}</span></div>
-            <div class="muted" style="font-size:12px;margin-top:2px">${ar ? 'اعرض بطاقتك مباشرةً لكاميرا الأستاذ لتسجيل حضورك، أو اربطها ببوت تيليجرام.' : 'Show your card to the professor camera or connect to Telegram Bot.'}</div>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" class="btn btn-sm btn-primary" onclick="openStudentTelegramBot(this)">${icon('send', 14)} ${ar ? 'ربط حسابي ببوت تيليجرام' : 'Connect to Telegram Bot'}</button>
-          </div>
-        </div>
         <div class="vai-card-inline" oncontextmenu="return false">${cardFaces.front}</div>
+        <div class="muted" style="font-size:12px;text-align:center">${ar ? 'اعرض البطاقة لكاميرا الأستاذ لتسجيل الحضور' : 'Show card to your instructor camera to check in'}</div>
       </div>` : '';
       const subjRows = (p.by_subject || []).map((b, idx) => {
         const rate = b.rate ?? 0;
         const barCol = b.absence_pct >= 20 ? 'var(--danger)' : b.absence_pct >= 10 ? 'var(--amber)' : 'var(--emerald)';
-        return `<div class="feed-row" style="flex-direction:column;align-items:stretch;gap:7px">
+        return `<div class="feed-row" style="flex-direction:column;align-items:stretch;gap:8px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <div style="min-width:0"><b class="mono" style="font-size:12.5px;color:var(--cyan)">${esc(b.subject_code)}</b> — <b>${esc(b.subject)}</b></div>
+            <div style="min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(b.subject)} <span class="muted mono" style="font-size:11.5px;font-weight:500">${esc(b.subject_code)}</span></div>
             <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
               ${b.absence_pct >= 10 ? `<span class="badge ${b.absence_pct>=20?'b-error':'b-warning'}">${ar ? `غياب ${b.absence_pct}%` : `Abs ${b.absence_pct}%`}</span>` : ''}
               <b style="color:${barCol};font-variant-numeric:tabular-nums">${rate}%</b>
             </div>
           </div>
           <div class="stu-progress-track">
-            <div class="stu-progress-fill" style="width:${Math.min(100, Math.max(0, rate))}%;background:${barCol};box-shadow:0 0 12px ${barCol}44;animation-delay:${idx * 70 + 180}ms"></div>
+            <div class="stu-progress-fill" style="width:${Math.min(100, Math.max(0, rate))}%;background:${barCol};animation-delay:${idx * 65 + 140}ms"></div>
           </div>
-          <div class="muted" style="font-size:11.5px">${ar ? `حاضر: ${b.present} · متأخر: ${b.late} · مجاز: ${b.excused} · غائب: ${b.absent}` : `Present: ${b.present} · Late: ${b.late} · Excused: ${b.excused} · Absent: ${b.absent}`}</div>
+          <div class="muted" style="font-size:11.5px">${ar ? `حاضر ${b.present} · متأخر ${b.late} · مجاز ${b.excused} · غائب ${b.absent}` : `Present ${b.present} · Late ${b.late} · Excused ${b.excused} · Absent ${b.absent}`}</div>
         </div>`;
       }).join('') || `<div class="muted">${ar ? 'لا توجد مواد مسجلة بعد.' : 'No subject records yet.'}</div>`;
-      const matItems = (mats || []).slice(0, 6).map(m => `<div class="feed-row">
-        <div style="min-width:0;display:flex;align-items:center;gap:10px">
-          <span class="kpi-ico" style="width:32px;height:32px;border-radius:9px;color:var(--cyan);background:rgba(56,189,248,0.10);border:1px solid rgba(56,189,248,0.20)">${icon('file', 15)}</span>
-          <div style="min-width:0"><b style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.title)}</b><div class="muted" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.filename || '')}${m.description ? ` · ${esc(m.description)}` : ''}</div></div>
+      const matItems = (mats || []).slice(0, 5).map(m => `<div class="feed-row" style="justify-content:space-between;align-items:center;gap:12px">
+        <div style="min-width:0">
+          <b style="display:block;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.title)}</b>
+          <div class="muted" style="font-size:11.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.filename || '')}${m.description ? ` · ${esc(m.description)}` : ''}</div>
         </div>
-        <a class="btn btn-primary btn-sm" style="flex-shrink:0" href="/api/materials/${m.id}/download" download>${icon('download', 14)} ${ar ? 'تحميل' : 'Download'}</a>
+        <a class="btn btn-sm" style="flex-shrink:0" href="/api/materials/${m.id}/download" download>${icon('download', 14)} ${ar ? 'تحميل' : 'Get'}</a>
       </div>`).join('') || `<div class="muted">${ar ? 'لا توجد ملفات مرفوعة لقسمك حالياً.' : 'No handouts uploaded for your department yet.'}</div>`;
-      const recRows = (p.records || []).slice(0, 15).map(r => `<tr>
-        <td class="mono" style="font-size:12px">${esc(r.date)}</td><td><b>${esc(r.subject_code)}</b> — ${esc(r.subject)}</td><td>${esc(r.room || '—')}</td>
+      const recRows = (p.records || []).slice(0, 10).map(r => `<tr>
+        <td class="mono" style="font-size:12px;color:var(--muted)">${esc(r.date)}</td>
+        <td><b>${esc(r.subject)}</b></td>
+        <td class="muted">${esc(r.room || '—')}</td>
         <td><span class="badge b-${r.status}">${esc(ar ? (AR_DICT[r.status] || r.status) : r.status)}</span></td>
       </tr>`).join('') || `<tr><td colspan="4" class="muted">${ar ? 'لا توجد سجلات حضور بعد.' : 'No attendance records yet.'}</td></tr>`;
-      const recAbsHTML = (p.recent_absences && p.recent_absences.length) ? `<div class="glass stu-alert-card stu-sec-anim" style="--alert-c:var(--danger);border-color:rgba(244,63,94,0.34);animation-delay:120ms">
-        <div class="section-title" style="color:var(--danger);margin-bottom:10px">${ar ? `إشعارات الغياب الأخيرة (${p.recent_absences.length})` : `Recent Absence Alerts (${p.recent_absences.length})`}</div>
-        ${p.recent_absences.map(a => `<div class="feed-row" style="gap:8px;flex-wrap:wrap">
+      const recAbsHTML = (p.recent_absences && p.recent_absences.length) ? `<div class="glass stu-alert-card stu-sec-anim" style="animation-delay:120ms">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px">
+          <div class="section-title" style="color:var(--danger)">${ar ? `إشعارات الغياب الأخيرة (${p.recent_absences.length})` : `Recent Absences (${p.recent_absences.length})`}</div>
+        </div>
+        ${p.recent_absences.map(a => `<div class="feed-row" style="gap:8px;flex-wrap:wrap;margin-bottom:6px">
           <div>
-            <b>${ar ? 'تغيّبت عن محاضرة:' : 'Absent:'} ${esc(a.subject_code)} — ${esc(a.subject)}</b>
-            <div class="muted" style="font-size:12px;margin-top:2px">${ar ? `التدريسي: ${esc(a.instructor)} · التاريخ: ${esc(a.date)}${a.start_time ? ` · الوقت: ${esc(a.start_time)}` : ''}` : `Instructor: ${esc(a.instructor)} · Date: ${esc(a.date)}${a.start_time ? ` · ${esc(a.start_time)}` : ''}`}</div>
+            <b>${esc(a.subject)}</b> <span class="muted mono" style="font-size:11.5px">${esc(a.subject_code)}</span>
+            <div class="muted" style="font-size:12px;margin-top:2px">${esc(a.instructor)} · ${esc(a.date)}${a.start_time ? ` · ${esc(a.start_time)}` : ''}</div>
           </div>
           <span class="badge b-absent">${ar ? 'غائب' : 'Absent'}</span>
         </div>`).join('')}
@@ -2736,56 +2821,67 @@ async function loadDashboard() {
       const _todayKey = _jsDayKeys[new Date().getDay()];
       const _todayEntry = mySched?.days?.[_todayKey] || { off: false, slots: [] };
       const _todayHasAny = mySched && (mySched.has_image || Object.values(mySched.days || {}).some(d => d?.slots?.length));
-      const schedDashHTML = _todayHasAny ? `<div class="glass stu-sec-anim" style="padding:18px 20px;animation-delay:150ms">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
-          <div class="section-title" style="display:flex;align-items:center;gap:8px">${icon('calendar', 16)}<span>${ar ? `جدول محاضرات اليوم (${_SCHED_DAYS.find(x=>x[0]===_todayKey)?.[1] || ''})` : "Today's Schedule"}</span></div>
-          <button type="button" class="btn btn-ghost btn-sm" onclick="navigate('schedules')">${ar ? 'الجدول الأسبوعي الكامل' : 'Full Schedule'}</button>
+      const schedDashHTML = _todayHasAny ? `<div class="glass stu-card-pad stu-sec-anim" style="animation-delay:160ms;flex:1">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px">
+          <div class="section-title">${ar ? `محاضرات اليوم (${_SCHED_DAYS.find(x=>x[0]===_todayKey)?.[1] || ''})` : "Today's Classes"}</div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="navigate('schedules')">${ar ? 'الجدول الكامل' : 'View All'}</button>
         </div>
         ${_todayEntry.off
-          ? `<span class="badge b-warning">${ar ? 'اليوم أوف / لا يوجد دوام' : 'Day Off'}</span>`
+          ? `<span class="badge b-warning">${ar ? 'اليوم عطلة' : 'Day Off'}</span>`
           : ((_todayEntry.slots || []).length
-            ? `<div style="display:flex;flex-direction:column;gap:8px">${_todayEntry.slots.map(sl => `<div class="feed-row" style="gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center">
-                <div style="min-width:0"><b>${esc(sl.subject)}</b>${sl.instructor ? ` <span class="muted">· ${esc(sl.instructor)}</span>` : ''}
-                ${sl.room ? `<div class="muted" style="font-size:12px;margin-top:2px">${icon('pin', 12)} ${esc(sl.room)}</div>` : ''}</div>
+            ? `<div style="display:flex;flex-direction:column;gap:8px">${_todayEntry.slots.map(sl => `<div class="feed-row" style="gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center;margin-bottom:0">
+                <div style="min-width:0"><b>${esc(sl.subject)}</b>${sl.room ? `<div class="muted" style="font-size:11.5px;margin-top:2px">${esc(sl.room)}${sl.instructor ? ` · ${esc(sl.instructor)}` : ''}</div>` : ''}</div>
                 <span class="stu-time-pill">${_fmt12h(sl.start)} — ${_fmt12h(sl.end)}</span>
               </div>`).join('')}</div>`
-            : `<div class="muted" style="font-size:12.5px">${ar ? 'لا توجد محاضرات مضافة لليوم — اضغط لعرض الجدول الأسبوعي أو الصورة.' : 'No classes listed today — tap to view full schedule.'}</div>`)}
+            : `<div class="muted" style="font-size:12.5px">${ar ? 'لا توجد محاضرات اليوم.' : 'No classes scheduled today.'}</div>`)}
       </div>` : '';
-      const stuKpis = [
-        [ar ? 'نسبة الحضور' : 'Attendance Rate', st.rate ?? 0, st.rate == null ? '—' : `${st.rate}%`, 'var(--cyan)', 'dashboard', st.rate != null ? '%' : '', 1],
-        [ar ? 'حاضر' : 'Present', st.present || 0, String(st.present || 0), 'var(--emerald)', 'check', '', 0],
-        [ar ? 'متأخر' : 'Late', st.late || 0, String(st.late || 0), 'var(--amber)', 'clock', '', 0],
-        [ar ? 'مجاز بعذر' : 'Excused', st.excused || 0, String(st.excused || 0), 'var(--violet)', 'shield', '', 0],
-        [ar ? 'غائب' : 'Absent', st.absent || 0, String(st.absent || 0), 'var(--danger)', 'attendance', '', 0],
-      ];
+      const summaryHTML = `<div class="glass stu-summary-card stu-sec-anim" style="animation-delay:110ms">
+        <div class="stu-summary-top">
+          <div>
+            <div class="muted" style="font-size:12.5px;font-weight:500">${ar ? 'نسبة الحضور العامة' : 'Overall Attendance'}</div>
+            <div class="stu-summary-rate" data-stu-target="${st.rate ?? 0}" data-stu-suffix="${st.rate != null ? '%' : ''}" data-stu-dec="1" data-stu-fallback="${st.rate == null ? '—' : `${st.rate}%`}">${st.rate == null ? '—' : `${st.rate}%`}</div>
+          </div>
+          <span class="stu-hero-badge">${esc(s.section || '')}</span>
+        </div>
+        <div class="stu-summary-pills">
+          <div class="stu-mini-stat"><div class="stu-mini-num" style="color:var(--emerald)">${st.present || 0}</div><div class="stu-mini-lbl">${ar ? 'حاضر' : 'Present'}</div></div>
+          <div class="stu-mini-stat"><div class="stu-mini-num" style="color:var(--amber)">${st.late || 0}</div><div class="stu-mini-lbl">${ar ? 'متأخر' : 'Late'}</div></div>
+          <div class="stu-mini-stat"><div class="stu-mini-num" style="color:var(--cyan)">${st.excused || 0}</div><div class="stu-mini-lbl">${ar ? 'مجاز' : 'Excused'}</div></div>
+          <div class="stu-mini-stat"><div class="stu-mini-num" style="color:var(--danger)">${st.absent || 0}</div><div class="stu-mini-lbl">${ar ? 'غائب' : 'Absent'}</div></div>
+        </div>
+      </div>`;
+      const instSub = [s.department, s.stage, s.section].filter(Boolean).join(' · ');
       profHTML = `
         ${warnHTML}
-        ${qrCardHTML}
-        ${recAbsHTML}
-        ${schedDashHTML}
-        <div class="stu-kpi-grid">
-          ${stuKpis.map((x, i) => `<div class="glass stu-kpi-card" style="--kpi-c:${x[3]};animation-delay:${180 + i * 55}ms">
-            <div class="kpi-label"><span>${x[0]}</span><span class="kpi-ico">${icon(x[4], 15)}</span></div>
-            <div class="kpi-val" style="color:${x[3]}" data-stu-target="${x[1]}" data-stu-suffix="${x[5]}" data-stu-dec="${x[6]}" data-stu-fallback="${esc(x[2])}">${esc(x[2])}</div>
-          </div>`).join('')}
+        <div class="stu-hero-grid">
+          ${qrCardHTML}
+          <div class="stu-side-stack">
+            ${summaryHTML}
+            ${schedDashHTML}
+          </div>
         </div>
+        ${recAbsHTML}
         <div class="split-2">
-          <div class="glass stu-sec-anim" style="padding:18px 20px;animation-delay:280ms">
-            <div class="section-title" style="margin-bottom:12px;display:flex;align-items:center;gap:8px">${icon('subjects', 16)}<span>${ar ? 'نسبة حضورك حسب المادة' : 'Attendance by Subject'}</span></div>
+          <div class="glass stu-card-pad stu-sec-anim" style="animation-delay:200ms">
+            <div class="section-title" style="margin-bottom:14px">${ar ? 'المواد الدراسية' : 'Subjects'}</div>
             ${subjRows}
           </div>
-          <div class="glass stu-sec-anim" style="padding:18px 20px;animation-delay:320ms">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-              <div class="section-title" style="display:flex;align-items:center;gap:8px">${icon('materials', 16)}<span>${ar ? 'آخر الملفات والملازم لقسمك' : 'Latest Department Handouts'}</span></div>
-              <button type="button" class="btn btn-ghost btn-sm" onclick="navigate('materials')">${ar ? 'عرض الكل' : 'View All'}</button>
+          <div class="glass stu-card-pad stu-sec-anim" style="animation-delay:240ms">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+              <div class="section-title">${ar ? 'الملفات والملازم' : 'Latest Handouts'}</div>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="navigate('materials')">${ar ? 'الكل' : 'All'}</button>
             </div>
             ${matItems}
           </div>
         </div>
         <div class="split-2">
-          <div class="glass chart-card stu-sec-anim" style="animation-delay:360ms"><div class="section-title" style="display:flex;align-items:center;gap:8px">${icon('reports', 16)}<span>${ar ? 'حضورك الشهري' : 'Monthly Attendance'}</span></div>
-            <div class="muted">${esc(s.department)} · ${esc(s.section)}</div><div class="chart-wrap">${barChartSVG(p.monthly, 'var(--cyan)', 'var(--emerald)')}</div></div>
-          <div class="glass table-card stu-sec-anim" style="animation-delay:400ms"><div class="section-title" style="padding:8px 10px 10px;display:flex;align-items:center;gap:8px">${icon('attendance', 16)}<span>${ar ? 'آخر سجلات الحضور' : 'Recent Attendance'}</span></div>
+          <div class="glass chart-card stu-card-pad stu-sec-anim" style="animation-delay:280ms">
+            <div class="section-title">${ar ? 'الحضور الشهري' : 'Monthly Trend'}</div>
+            <div class="muted" style="margin-top:2px">${esc(instSub)}</div>
+            <div class="chart-wrap">${barChartSVG(p.monthly, 'var(--cyan)', 'var(--emerald)')}</div>
+          </div>
+          <div class="glass table-card stu-sec-anim" style="animation-delay:320ms">
+            <div class="section-title" style="padding:4px 8px 12px">${ar ? 'آخر السجلات' : 'Recent Activity'}</div>
             <table><thead><tr><th>${ar ? 'التاريخ' : 'Date'}</th><th>${ar ? 'المادة' : 'Subject'}</th><th>${ar ? 'القاعة' : 'Room'}</th><th>${ar ? 'الحالة' : 'Status'}</th></tr></thead><tbody>${recRows}</tbody></table>
           </div>
         </div>`;
@@ -2793,11 +2889,11 @@ async function loadDashboard() {
     el.innerHTML = `<div class="hero-banner stu-sec-anim">
       <div>
         <div class="page-title">${ar ? 'مرحباً' : greet}، ${esc(state.user.name)}</div>
-        <div class="page-sub">${ar ? 'بوابة الطالب — سجل الحضور والبطاقة الرقمية' : 'Student Portal — Attendance & Digital ID'}</div>
+        <div class="page-sub">${ar ? 'بوابة الطالب — ملخص الحضور والبطاقة الرقمية' : 'Student Portal — Attendance & Digital ID'}</div>
       </div>
-      <div class="stu-hero-badge"><span class="stu-live-dot" aria-hidden="true"></span><span>${ar ? 'حساب طالب نشط' : 'Active Student'}</span></div>
+      <button type="button" class="btn btn-primary btn-sm" onclick="openStudentTelegramBot(this)">${icon('send', 14)} <span>${ar ? 'ربط تيليجرام' : 'Connect Telegram'}</span></button>
     </div>${profHTML}`;
-    el.querySelectorAll('.stu-kpi-card .kpi-val[data-stu-fallback]').forEach(v => {
+    el.querySelectorAll('.stu-summary-rate[data-stu-fallback]').forEach(v => {
       if (v.dataset.stuFallback !== '—') {
         animateCounter(v, parseFloat(v.dataset.stuTarget || 0), v.dataset.stuSuffix || '', parseInt(v.dataset.stuDec || 0));
       }
