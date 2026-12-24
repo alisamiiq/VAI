@@ -519,6 +519,13 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     sid = services.students.save_student(None, self._read_json())
                     self._send_json({"id": sid}, status=201)
                     return
+                if method == "POST" and len(parts) == 3 and parts[2] == "bulk-delete":
+                    b = self._read_json()
+                    ids = b.get("student_ids") if isinstance(b, dict) else None
+                    if not isinstance(ids, list):
+                        raise ValidationError("student_ids must be a list.")
+                    self._send_json(services.students.delete_students_bulk(ids))
+                    return
                 if method == "POST" and len(parts) == 3 and parts[2] == "enroll":
                     services.auth.current_principal().require(P.MANAGE_STUDENTS)
                     self._send_json({"fingerprint_id": services.biometric.enroll()})

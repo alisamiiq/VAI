@@ -2187,6 +2187,44 @@ function exportAllStudentsExcel() {
   a.remove();
 }
 
+function _syncBulkBar(hostId) {
+  const ar = state.lang === 'ar';
+  const chks = [...document.querySelectorAll(`.st-chk-${hostId}`)];
+  const checked = chks.filter(c => c.checked);
+  const allBox = document.getElementById(`chk-all-${hostId}`);
+  const delBtn = document.getElementById(`btn-del-sel-${hostId}`);
+  if (allBox) {
+    allBox.checked = chks.length > 0 && checked.length === chks.length;
+    allBox.indeterminate = checked.length > 0 && checked.length < chks.length;
+  }
+  if (delBtn) {
+    delBtn.style.display = checked.length > 0 ? 'inline-flex' : 'none';
+    delBtn.textContent = ar ? `حذف المحدد (${checked.length})` : `Delete Selected (${checked.length})`;
+  }
+}
+function _toggleAllStudents(hostId, on) {
+  document.querySelectorAll(`.st-chk-${hostId}`).forEach(c => { c.checked = !!on; });
+  _syncBulkBar(hostId);
+}
+async function bulkDeleteStudents(hostId, deleteAll = false) {
+  const ar = state.lang === 'ar';
+  const chks = [...document.querySelectorAll(`.st-chk-${hostId}`)];
+  const ids = (deleteAll ? chks : chks.filter(c => c.checked)).map(c => Number(c.dataset.sid)).filter(Boolean);
+  if (!ids.length) return;
+  const msg = deleteAll
+    ? (ar ? `هل أنت متأكد من حذف جميع الطلبة المعروضين (${ids.length} طالب) مع سجلات حضورهم وحساباتهم؟ لا يمكن التراجع عن هذا الإجراء.` : `Delete ALL ${ids.length} listed student(s) and their attendance records? This cannot be undone.`)
+    : (ar ? `هل أنت متأكد من حذف ${ids.length} طالب محدد مع سجلات حضورهم وحساباتهم؟` : `Delete ${ids.length} selected student(s) and their attendance records?`);
+  if (!(await vaiConfirm(msg))) return;
+  try {
+    const r = await api('/students/bulk-delete', { method: 'POST', body: { student_ids: ids } });
+    toast(ar ? `تم حذف ${r.deleted} طالب بنجاح.` : `Deleted ${r.deleted} student(s).`, 'warning');
+    refreshNavDeptTree();
+    if (state.page === 'students') loadStudents(); else loadDepartments();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
 function renderStudentsTable(rows, hostId = 'st-host') {
   const host = document.getElementById(hostId), can = hasPerm('manage_students');
   if (!host) return;
@@ -2195,11 +2233,22 @@ function renderStudentsTable(rows, hostId = 'st-host') {
     host.innerHTML = `<div class="glass empty-state">${icon('students', 38)}<div class="section-title">${ar ? 'لا يوجد طلبة بعد' : 'No Students Yet'}</div><div class="muted">${ar ? 'أضف أول طالب لبدء تتبع الحضور ببطاقات QR و NFC.' : 'Add your first student to begin tracking QR & NFC attendance.'}</div>${can ? `<button class="btn btn-primary" onclick="editStudent(null, state.selSecId || null, state.selDeptName || '')">${ar ? 'إضافة طالب' : 'Add Student'}</button>` : ''}</div>`;
     return;
   }
-  host.innerHTML = `<div class="record-list" role="list">
+  const bulkBar = can ? `<div class="glass" style="padding:10px 14px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+    <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;margin:0">
+      <input type="checkbox" id="chk-all-${hostId}" onchange="_toggleAllStudents('${hostId}', this.checked)"/>
+      <span>${ar ? `تحديد الكل (${rows.length})` : `Select All (${rows.length})`}</span>
+    </label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn btn-danger btn-sm" id="btn-del-sel-${hostId}" style="display:none" onclick="bulkDeleteStudents('${hostId}', false)"></button>
+      <button type="button" class="btn btn-danger btn-sm" onclick="bulkDeleteStudents('${hostId}', true)">${ar ? `حذف الكل (${rows.length})` : `Delete All (${rows.length})`}</button>
+    </div>
+  </div>` : '';
+  host.innerHTML = `${bulkBar}<div class="record-list" role="list">
     ${rows.map(s => {
       const init = (s.full_name || 'S').trim().slice(0, 1).toUpperCase();
       return `<div class="glass record-row st-${esc(s.status)}" role="listitem">
         <div class="record-lead">
+          ${can ? `<input type="checkbox" class="st-chk-${hostId}" data-sid="${s.id}" onchange="_syncBulkBar('${hostId}')" aria-label="${esc(s.full_name)}" style="width:17px;height:17px;cursor:pointer;flex-shrink:0"/>` : ''}
           <div class="record-avatar">${esc(init)}</div>
           <div class="record-main">
             <div class="record-title-row">

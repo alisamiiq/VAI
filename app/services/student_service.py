@@ -194,6 +194,43 @@ class StudentService(BaseService):
                        details={"student_number": number})
         self.ctx.auth.invalidate_cache()
 
+    def delete_students_bulk(self, student_ids: list[int]) -> dict:
+        """Delete multiple students (and their portal accounts/sessions) in one scoped transaction."""
+        p = self.authorize(P.MANAGE_STUDENTS)
+        clean_ids = sorted({int(x) for x in student_ids if isinstance(x, (int, str)) and str(x).isdigit()})
+        if not clean_ids:
+            raise ValidationError("No students selected for deletion.")
+        from app.models import TelegramLink, UserSession
+        from sqlalchemy import delete as sa_delete
+        deleted = 0
+        with self.db.session() as s:
+            q = select(Student).where(Student.id.in_(clean_ids))
+            pred = scope.student_filter(s, p)
+            if pred is not None:
+                q = q.where(pred)
+            targets = list(s.scalars(q))
+            if not targets:
+                return {"deleted": 0}
+            stu_role_id = s.scalar(select(Role.id).where(Role.name == "Student"))
+            usernames = [st.student_number.strip().lower() for st in targets if st.student_number]
+            if stu_role_id is not None and usernames:
+                stu_users = list(s.scalars(select(User).where(
+                    func.lower(User.username).in_(usernames), User.role_id == stu_role_id
+                )))
+                if stu_users:
+                    uids = [u.id for u in stu_users]
+                    s.execute(sa_delete(UserSession).where(UserSession.user_id.in_(uids)))
+                    s.execute(sa_delete(TelegramLink).where(TelegramLink.user_id.in_(uids)))
+                    for u in stu_users:
+                        s.delete(u)
+            for st in targets:
+                s.delete(st)
+                deleted += 1
+            self.audit(s, "student.bulk_deleted", principal=p, entity_type="student",
+                       details={"deleted": deleted})
+        self.ctx.auth.invalidate_cache()
+        return {"deleted": deleted}
+
     def profile(self, student_id: int | None = None) -> dict:
         """Full profile. ``None`` resolves the signed-in student's own record."""
         p = self.principal()
