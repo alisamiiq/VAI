@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger("vai.telegram")
 _college_ctx: contextvars.ContextVar[int | None] = contextvars.ContextVar("vai_telegram_college_id", default=None)
+_root_bot_ctx: contextvars.ContextVar[bool] = contextvars.ContextVar("vai_telegram_root_bot", default=False)
 
 _COMMANDS = [
     {"command": "start", "description": "القائمة الرئيسية / تسجيل الدخول"},
@@ -61,19 +62,25 @@ class TelegramService(BaseService):
     # ---- configuration helpers -----------------------------------------
     @contextlib.contextmanager
     def run_for_college(self, college_id: int | None):
-        token = _college_ctx.set(college_id)
+        tok_col = _college_ctx.set(college_id)
+        tok_root = _root_bot_ctx.set(college_id is None)
         try:
             yield
         finally:
-            _college_ctx.reset(token)
+            _root_bot_ctx.reset(tok_root)
+            _college_ctx.reset(tok_col)
 
     def _setting(self, key: str) -> Any:
+        if _root_bot_ctx.get():
+            return self.ctx.settings.value_for_college(None, key)
         col_id = _college_ctx.get()
         if col_id is not None:
             return self.ctx.settings.value_for_college(col_id, key)
         return self.ctx.settings.value(key)
 
     def _is_college_scoped(self) -> bool:
+        if _root_bot_ctx.get():
+            return False
         if _college_ctx.get() is not None:
             return True
         try:
