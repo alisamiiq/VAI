@@ -2773,7 +2773,6 @@ async function loadDashboard() {
       const cardFaces = card ? buildLuxuryCardFaces(card, s, ar) : null;
       const qrCardHTML = card ? `<div class="glass stu-id-showcase stu-sec-anim" style="animation-delay:80ms">
         <div class="vai-card-inline" oncontextmenu="return false">${cardFaces.front}</div>
-        <div class="muted" style="font-size:12px;text-align:center">${ar ? 'اعرض البطاقة لكاميرا الأستاذ لتسجيل الحضور' : 'Show card to your instructor camera to check in'}</div>
       </div>` : '';
       const subjRows = (p.by_subject || []).map((b, idx) => {
         const rate = b.rate ?? 0;
