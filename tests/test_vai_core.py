@@ -1426,6 +1426,87 @@ class TestVAICore(unittest.TestCase):
             httpd.server_close()
             web_svc.shutdown()
 
+    def test_direct_college_account_creation_and_self_naming(self) -> None:
+        self._setup_admin()
+        self.svc.auth.login("admin", "AdminPass123")
+        # Developer creates two isolated college accounts DIRECTLY without creating any university first
+        acc1 = self.svc.platform.create_college(
+            "",
+            admin_name="Dr. Ali",
+            admin_username="ali_col",
+            admin_password="AliColPass123",
+        )
+        acc2 = self.svc.platform.create_college(
+            "College of Medicine",
+            admin_name="Dr. Mona",
+            admin_username="mona_col",
+            admin_password="MonaColPass123",
+        )
+        # Internal default university container must never appear in visible universities list
+        self.assertEqual(self.svc.platform.list_universities(), [])
+        ov_dev = self.svc.platform.developer_overview()
+        self.assertEqual(ov_dev["totals"]["universities"], 0)
+        self.assertEqual(ov_dev["totals"]["colleges"], 2)
+        self.svc.auth.logout()
+
+        # Account 1 logs in -> no default university leakage, college_named is False until they name it
+        self.svc.auth.login("ali_col", "AliColPass123")
+        dash1 = self.svc.dashboard.overview()
+        self.assertEqual(dash1["university_name"], "")
+        self.assertEqual(dash1["college_name"], "Dr. Ali")
+        self.assertFalse(dash1["college_named"])
+
+        # Account 1 names their own College & optional University inside Settings
+        cfg1 = self.svc.settings.update({
+            "college_name": "كلية هندسة التقنيات",
+            "university_name": "جامعة الفرات الأوسط",
+        })
+        self.assertEqual(cfg1["college_name"], "كلية هندسة التقنيات")
+        self.assertEqual(cfg1["university_name"], "جامعة الفرات الأوسط")
+        dash1_after = self.svc.dashboard.overview()
+        self.assertTrue(dash1_after["college_named"])
+        self.assertEqual(dash1_after["college_name"], "كلية هندسة التقنيات")
+        self.assertEqual(dash1_after["university_name"], "جامعة الفرات الأوسط")
+
+        # Account 1 manages its own departments/sections/students cleanly
+        self.svc.sections.create_department("قسم البرمجيات")
+        sec1 = self.svc.sections.save_section(None, "1", "قسم البرمجيات", [])
+        self.svc.students.save_student(None, {"student_number": "2026901", "full_name": "Hassan", "section_id": sec1})
+        self.svc.auth.logout()
+
+        # Account 2 is completely isolated & pre-named
+        self.svc.auth.login("mona_col", "MonaColPass123")
+        dash2 = self.svc.dashboard.overview()
+        self.assertTrue(dash2["college_named"])
+        self.assertEqual(dash2["college_name"], "College of Medicine")
+        self.assertEqual(dash2["university_name"], "")
+        self.assertEqual(self.svc.sections.list_departments(), [])
+        self.svc.auth.logout()
+
+        # Developer console immediately sees Account 1's self-chosen College & University names
+        self.svc.auth.login("admin", "AdminPass123")
+        det1 = self.svc.platform.college_details(acc1["id"])
+        self.assertEqual(det1["college"]["name"], "كلية هندسة التقنيات")
+        self.assertEqual(det1["college"]["university_name"], "جامعة الفرات الأوسط")
+        self.assertEqual(det1["counts"]["students"], 1)
+
+        # Telegram Developer Bot: creates an account directly in 3 steps (no university step)
+        sent: list[tuple[str, dict]] = []
+        orig_api = self.svc.telegram._api
+        self.svc.telegram._api = lambda m, payload=None, **kw: (sent.append((m, payload or {})) or {"ok": True, "result": {}})
+        try:
+            self.svc.telegram.handle_update({"message": {"chat": {"id": 9501}, "text": "/login admin AdminPass123", "from": {"first_name": "Dev"}}})
+            self.assertIn("إنشاء وإدارة حسابات الكليات", sent[-1][1]["text"])
+            self.svc.telegram.handle_update({"callback_query": {"id": "cb1", "data": "plat:add_col", "message": {"chat": {"id": 9501}, "message_id": 20}, "from": {"first_name": "Dev"}}})
+            self.svc.telegram.handle_update({"message": {"chat": {"id": 9501}, "text": "Dr. Kareem", "from": {"first_name": "Dev"}}})
+            self.svc.telegram.handle_update({"message": {"chat": {"id": 9501}, "text": "kareem_col", "from": {"first_name": "Dev"}}})
+            self.svc.telegram.handle_update({"message": {"chat": {"id": 9501}, "text": "KareemPass123", "from": {"first_name": "Dev"}}})
+            self.assertIn("kareem_col", sent[-1][1]["text"])
+        finally:
+            self.svc.telegram._api = orig_api
+        self.assertEqual(len(self.svc.platform.list_colleges()), 3)
+        self.svc.auth.logout()
+
 
 if __name__ == "__main__":
     unittest.main()

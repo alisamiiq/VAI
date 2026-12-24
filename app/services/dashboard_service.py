@@ -159,8 +159,10 @@ class DashboardService(BaseService):
             "by_subject": sorted(by_subject, key=lambda x: -x["value"])[:8],
             "today_lectures": todays, "recent": recent, "at_risk": at_risk[:12],
             "can_record": p.has(P.RECORD_ATTENDANCE),
+            "can_manage_settings": p.has(P.MANAGE_SETTINGS),
             "university_name": uni_name,
             "college_name": col_name,
+            "college_named": bool(self.ctx.settings.raw_college_value(p.college_id, "college_name")) if p.college_id is not None else True,
         }
 
     @staticmethod

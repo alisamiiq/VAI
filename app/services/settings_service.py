@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.core.exceptions import PermissionDeniedError, ValidationError
 from app.core.permissions import P
 from app.database.bootstrap import DEFAULT_SETTINGS
-from app.models import Setting
+from app.models import College, Setting
 from app.services.base import BaseService
 
 TELEGRAM_SCOPED_KEYS: frozenset[str] = frozenset({
@@ -22,6 +22,8 @@ TELEGRAM_SCOPED_KEYS: frozenset[str] = frozenset({
 })
 
 COLLEGE_SCOPED_KEYS: frozenset[str] = frozenset({
+    "university_name",
+    "college_name",
     "department_name",
     "language",
     "attendance_timing",
@@ -38,8 +40,6 @@ DEVELOPER_ONLY_KEYS: frozenset[str] = frozenset({
     "backup_retention",
     "cloud_sync_url",
     "auto_sync",
-    "university_name",
-    "college_name",
 })
 
 # key -> (type, min, max)
@@ -91,6 +91,13 @@ class SettingsService(BaseService):
                     self._cache = {row.key: json.loads(row.value) for row in s.scalars(select(Setting))}
                 self._loaded_at = time.monotonic()
             return self._cache
+
+    def raw_college_value(self, college_id: int | None, key: str) -> Any:
+        """Return an explicitly saved college-scoped value, or ``None`` if unset."""
+        if college_id is None:
+            return None
+        cache = self._ensure_cache()
+        return cache.get(f"col:{college_id}:{key}")
 
     def value_for_college(self, college_id: int | None, key: str) -> Any:
         cache = self._ensure_cache()
@@ -160,6 +167,12 @@ class SettingsService(BaseService):
                     s.add(Setting(key=db_key, value=json.dumps(value)))
                 else:
                     row.value = json.dumps(value)
+            if p.college_id is not None and "college_name" in normalised:
+                new_cname = str(normalised["college_name"] or "").strip()
+                if new_cname:
+                    col = s.get(College, p.college_id)
+                    if col is not None:
+                        col.name = new_cname
             self.audit(s, "settings.updated", principal=p, entity_type="settings",
                        details={"keys": sorted(normalised)})
         self.invalidate()

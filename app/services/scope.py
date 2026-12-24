@@ -21,7 +21,13 @@ def tenant_institution_names(s: Session, p: Principal, settings) -> tuple[str, s
     if p.college_id is not None:
         col = s.get(College, p.college_id)
         if col is not None:
-            uni_name = col.university.name if col.university else ""
+            custom_uni = settings.raw_college_value(p.college_id, "university_name")
+            if custom_uni is not None:
+                uni_name = str(custom_uni)
+            elif col.university and col.university.invite_code != "VAI-SYSTEM-DEFAULT":
+                uni_name = col.university.name
+            else:
+                uni_name = ""
             return uni_name, col.name
     if p.university_id is not None:
         uni = s.get(University, p.university_id)

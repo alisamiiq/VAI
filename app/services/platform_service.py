@@ -1,6 +1,7 @@
 """Multi-University & Multi-College SaaS management (Developer -> University -> College)."""
 from __future__ import annotations
 
+import json
 import secrets
 from datetime import datetime
 
@@ -18,12 +19,32 @@ from app.services.base import BaseService, clean
 from app.utils import validators as v
 
 
+DEFAULT_UNI_CODE = "VAI-SYSTEM-DEFAULT"
+
+
 def _gen_code(prefix: str) -> str:
     return f"VAI-{prefix}-{secrets.token_hex(4).upper()}"
 
 
 class PlatformService(BaseService):
-    """Manages Universities (Developer) and Colleges (University Admin) + Invite Activation."""
+    """Manages isolated College Accounts directly from the Developer console (+ legacy University support)."""
+
+    @staticmethod
+    def _default_university(s) -> University:
+        uni = s.scalar(select(University).where(University.invite_code == DEFAULT_UNI_CODE))
+        if uni is None:
+            uni = University(name="", invite_code=DEFAULT_UNI_CODE, is_active=True)
+            s.add(uni)
+            s.flush()
+        return uni
+
+    def _effective_uni_name(self, col: College) -> str:
+        custom = self.ctx.settings.raw_college_value(col.id, "university_name")
+        if custom is not None:
+            return str(custom)
+        if col.university and col.university.invite_code != DEFAULT_UNI_CODE:
+            return col.university.name
+        return ""
 
     # ---- Developer: Universities ---------------------------------------
     def _require_developer(self):
@@ -43,8 +64,8 @@ class PlatformService(BaseService):
                 or_(Lecture.subject_id.in_(col_subjs), Lecture.section_id.in_(col_secs))
             )
             totals = {
-                "universities": int(s.scalar(select(func.count(University.id))) or 0),
-                "active_universities": int(s.scalar(select(func.count(University.id)).where(University.is_active.is_(True))) or 0),
+                "universities": int(s.scalar(select(func.count(University.id)).where(University.invite_code != DEFAULT_UNI_CODE)) or 0),
+                "active_universities": int(s.scalar(select(func.count(University.id)).where(University.is_active.is_(True), University.invite_code != DEFAULT_UNI_CODE)) or 0),
                 "colleges": int(s.scalar(select(func.count(College.id))) or 0),
                 "departments": int(s.scalar(select(func.count(Department.id)).where(Department.college_id.is_not(None))) or 0),
                 "sections": int(s.scalar(select(func.count(Section.id)).where(Section.department_id.in_(col_depts))) or 0),
@@ -64,7 +85,7 @@ class PlatformService(BaseService):
     def list_universities(self) -> list[dict]:
         self._require_developer()
         with self.db.session() as s:
-            unis = list(s.scalars(select(University).order_by(University.id.desc())))
+            unis = list(s.scalars(select(University).where(University.invite_code != DEFAULT_UNI_CODE).order_by(University.id.desc())))
             col_counts = dict(s.execute(select(College.university_id, func.count(College.id))
                                         .group_by(College.university_id)).all())
             usr_counts = dict(s.execute(select(User.university_id, func.count(User.id))
@@ -336,7 +357,7 @@ class PlatformService(BaseService):
             return [{
                 "id": c.id,
                 "university_id": c.university_id,
-                "university_name": c.university.name if c.university else "",
+                "university_name": self._effective_uni_name(c),
                 "name": c.name,
                 "invite_code": c.invite_code,
                 "is_active": c.is_active,
@@ -505,7 +526,7 @@ class PlatformService(BaseService):
                     "id": col.id,
                     "name": col.name,
                     "university_id": col.university_id,
-                    "university_name": col.university.name if col.university else "",
+                    "university_name": self._effective_uni_name(col),
                     "is_active": col.is_active,
                     "admin_name": admin_user.name if admin_user else "",
                     "admin_username": admin_user.username if admin_user else "",
@@ -527,24 +548,35 @@ class PlatformService(BaseService):
                 "materials": materials_out,
             }
 
-    def create_college(self, name: str, *, university_id: int | None = None,
+    def create_college(self, name: str = "", *, university_id: int | None = None,
                        admin_name: str = "", admin_username: str = "", admin_password: str = "") -> dict:
         p = self.principal()
-        uid = self._resolve_university_id(p, university_id)
-        col_name = v.required(name, "College name", "name", 160)
+        uid: int | None
+        if p.is_platform_developer:
+            uid = university_id
+        else:
+            uid = self._resolve_university_id(p, university_id)
         aname = clean(admin_name)
         auser = clean(admin_username)
         apass = clean(admin_password)
+        explicit_name = clean(name)
+        col_name = v.required(explicit_name or aname, "College name", "name", 160)
         if any((aname, auser, apass)) and not all((aname, auser, apass)):
-            raise ValidationError("أكمل الاسم واسم المستخدم وكلمة المرور لمشرف الكلية، أو اتركها فارغة لتوليد رابط تفعيل.")
+            raise ValidationError("أكمل الاسم واسم المستخدم وكلمة المرور للمسؤول، أو اتركها فارغة لتوليد رابط تفعيل.")
 
         with self.db.session() as s:
-            uni = s.get(University, uid)
-            if uni is None:
-                raise NotFoundError("University not found.")
+            if uid is None:
+                uni = self._default_university(s)
+                uid = uni.id
+            else:
+                uni = s.get(University, uid)
+                if uni is None:
+                    raise NotFoundError("University not found.")
             col = College(university_id=uid, name=col_name, invite_code=_gen_code("COL"), is_active=True)
             s.add(col)
             s.flush()
+            if explicit_name:
+                s.add(Setting(key=f"col:{col.id}:college_name", value=json.dumps(col_name)))
             created_uname = ""
             if aname and auser and apass:
                 uname = normalise_username(auser)
@@ -569,11 +601,13 @@ class PlatformService(BaseService):
             s.flush()
             self.audit(s, "platform.college_created", principal=p, entity_type="college", entity_id=col.id,
                        details={"name": col_name, "university_id": uid})
-            return {
+            res = {
                 "id": col.id, "university_id": uid, "name": col.name,
                 "invite_code": col.invite_code, "is_active": col.is_active,
                 "activated_at": col.activated_at, "admin_username": created_uname,
             }
+        self.ctx.settings.invalidate()
+        return res
 
     def _authorized_college(self, s, p, college_id: int) -> College:
         col = s.get(College, college_id)
@@ -612,6 +646,12 @@ class PlatformService(BaseService):
             col = self._authorized_college(s, p, college_id)
             if col_name:
                 col.name = v.required(col_name, "College name", "name", 160)
+                ck = f"col:{col.id}:college_name"
+                srow = s.get(Setting, ck)
+                if srow is None:
+                    s.add(Setting(key=ck, value=json.dumps(col.name)))
+                else:
+                    srow.value = json.dumps(col.name)
             admin_user = s.scalar(
                 select(User).join(Role)
                 .where(User.college_id == college_id, Role.name == ADMIN_ROLE)
@@ -634,6 +674,7 @@ class PlatformService(BaseService):
             self.audit(s, "platform.college_updated", principal=p, entity_type="college", entity_id=col.id,
                        details={"name": col.name, "password_reset": bool(apass)})
             res = {"id": col.id, "name": col.name, "admin_username": admin_user.username if admin_user else ""}
+        self.ctx.settings.invalidate()
         self.ctx.auth.invalidate_cache()
         return res
 

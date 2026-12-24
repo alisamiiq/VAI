@@ -756,15 +756,14 @@ class TelegramService(BaseService):
             text = (
                 f"{banner}👑 <b>لوحة مطور المنصة الرئيسي — VAI</b>\n"
                 f"👤 مرحباً <b>{_esc(p.name)}</b> (<code>{_esc(p.username)}</code>)\n"
-                f"تحكم كامل بالجامعات والكليات والتفاصيل:"
+                f"إنشاء وإدارة حسابات الكليات ومتابعة التفاصيل:"
             )
             btns = [
                 [{"text": "📊 إحصائيات المنصة", "callback_data": "plat:overview"},
-                 {"text": "🏛️ الجامعات", "callback_data": "plat:unis"}],
-                [{"text": "🏫 الكليات", "callback_data": "plat:cols"},
-                 {"text": "➕ إضافة جامعة", "callback_data": "plat:add_uni"}],
-                [{"text": "⚙️ الإعدادات", "callback_data": "set:menu"},
-                 {"text": "🚪 تسجيل الخروج", "callback_data": "auth:logout"}],
+                 {"text": "🏫 الحسابات والكليات", "callback_data": "plat:cols"}],
+                [{"text": "➕ إنشاء حساب جديد", "callback_data": "plat:add_col"},
+                 {"text": "⚙️ الإعدادات", "callback_data": "set:menu"}],
+                [{"text": "🚪 تسجيل الخروج", "callback_data": "auth:logout"}],
             ]
             self._reply(chat_id, msg_id, text, btns)
             return
@@ -866,16 +865,15 @@ class TelegramService(BaseService):
             t = ov["totals"]
             text = (
                 "📊 <b>إحصائيات المنصة الشاملة — VAI</b>\n\n"
-                f"🏛️ الجامعات: <b>{t['universities']}</b> (المفعّلة: {t['active_universities']})\n"
-                f"🏫 الكليات: <b>{t['colleges']}</b>\n"
+                f"🏫 الحسابات / الكليات: <b>{t['colleges']}</b>\n"
                 f"🏢 الأقسام والشعب: <b>{t['departments']}</b> / <b>{t['sections']}</b>\n"
-                f"🎓 الطلبة: <b>{t['students']}</b> | 👥 الحسابات: <b>{t['users']}</b>\n"
+                f"🎓 الطلبة: <b>{t['students']}</b> | 👥 المستخدمون: <b>{t['users']}</b>\n"
                 f"📅 المحاضرات: <b>{t['lectures']}</b> | ✅ سجلات الحضور: <b>{t['attendance']}</b>\n"
                 f"📄 الملفات (PDF): <b>{t['materials']}</b>"
             )
             self._reply(chat_id, msg_id, text, [
-                [{"text": "🏛️ الجامعات", "callback_data": "plat:unis"},
-                 {"text": "🏫 الكليات", "callback_data": "plat:cols"}],
+                [{"text": "🏫 الحسابات والكليات", "callback_data": "plat:cols"},
+                 {"text": "➕ إنشاء حساب", "callback_data": "plat:add_col"}],
                 [{"text": "🔄 تحديث", "callback_data": "plat:overview"},
                  {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
             ])
@@ -945,10 +943,10 @@ class TelegramService(BaseService):
             btns = [[{"text": f"{'🟢' if c['is_active'] else '🔴'} {c['name']} ({c['students']} طالب)",
                       "callback_data": f"plat:col:{c['id']}"}] for c in cols[:15]]
             back_row = [{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}]
-            if p.is_university_admin:
-                back_row.insert(0, {"text": "➕ إضافة كلية", "callback_data": "plat:add_col"})
+            if p.is_platform_developer or p.is_university_admin:
+                back_row.insert(0, {"text": "➕ إنشاء حساب جديد", "callback_data": "plat:add_col"})
             btns.append(back_row)
-            self._reply(chat_id, msg_id, f"🏫 <b>الكليات ({len(cols)})</b>\nاختر كلية لعرض أقسامها وحساباتها وطلبتها:", btns)
+            self._reply(chat_id, msg_id, f"🏫 <b>الحسابات والكليات ({len(cols)})</b>\nاختر حساباً لعرض أقسامه ومستخدميه وطلبته:", btns)
             return
 
         if act == "col_toggle" and len(args) >= 2:
@@ -962,24 +960,24 @@ class TelegramService(BaseService):
             det = self._app.platform.college_details(cid)
             c = det["college"]
             cnt = det["counts"]
-            st_lbl = "🟢 مفعّلة" if c["is_active"] else "🔴 موقوفة"
+            st_lbl = "🟢 مفعّل" if c["is_active"] else "🔴 موقوف"
+            uni_line = f"🏛️ الجامعة: {_esc(c['university_name'])}\n" if c.get("university_name") else ""
             text = (
                 f"🏫 <b>{_esc(c['name'])}</b> ({st_lbl})\n"
-                f"🏛️ الجامعة: {_esc(c['university_name'])}\n"
-                f"👤 المشرف: {_esc(c.get('admin_name') or '—')} (<code>@{_esc(c.get('admin_username') or '—')}</code>)\n\n"
+                f"{uni_line}"
+                f"👤 المسؤول: {_esc(c.get('admin_name') or '—')} (<code>@{_esc(c.get('admin_username') or '—')}</code>)\n\n"
                 f"🏢 الأقسام: <b>{cnt['departments']}</b> | الشعب: <b>{cnt['sections']}</b>\n"
                 f"👥 الكوادر والحسابات: <b>{cnt['users']}</b> | 🎓 الطلبة: <b>{cnt['students']}</b>\n"
                 f"📅 المحاضرات: <b>{cnt['lectures']}</b> | 📄 الملازم: <b>{cnt['materials']}</b>"
             )
-            tog_lbl = "⏸️ إيقاف الكلية" if c["is_active"] else "▶️ تفعيل الكلية"
-            back_cb = f"plat:uni:{c['university_id']}" if p.is_platform_developer else "plat:cols"
+            tog_lbl = "⏸️ إيقاف الحساب" if c["is_active"] else "▶️ تفعيل الحساب"
             self._reply(chat_id, msg_id, text, [
                 [{"text": f"👥 الحسابات ({cnt['users']})", "callback_data": f"plat:col_users:{cid}"},
                  {"text": f"🏛️ الأقسام ({cnt['departments']})", "callback_data": f"plat:col_depts:{cid}"}],
                 [{"text": f"🎓 الطلبة ({cnt['students']})", "callback_data": f"plat:col_students:{cid}"},
                  {"text": f"📅 المحاضرات ({cnt['lectures']})", "callback_data": f"plat:col_lecs:{cid}"}],
                 [{"text": tog_lbl, "callback_data": f"plat:col_toggle:{cid}"}],
-                [{"text": "🔙 رجوع", "callback_data": back_cb},
+                [{"text": "🔙 الحسابات والكليات", "callback_data": "plat:cols"},
                  {"text": "🏠 الرئيسية", "callback_data": "nav:menu"}],
             ])
             return
@@ -1032,8 +1030,8 @@ class TelegramService(BaseService):
 
         if act == "add_col":
             uid = int(args[1]) if len(args) >= 2 else None
-            self._set_state(chat_id, "plat_col_name", {"university_id": uid})
-            self._reply(chat_id, msg_id, "🏫 <b>إضافة كلية جديدة</b>\n\n1️⃣ أرسل <b>اسم الكلية</b>:")
+            self._set_state(chat_id, "plat_col_aname", {"university_id": uid, "name": ""})
+            self._reply(chat_id, msg_id, "🏫 <b>إنشاء حساب جديد</b>\n\n1️⃣ أرسل <b>الاسم الكامل للمسؤول</b> (يمكنه تسمية كليته من داخل الحساب):")
             return
 
     # ---- Dashboard & Master --------------------------------------------
@@ -1757,18 +1755,18 @@ class TelegramService(BaseService):
 
         if state == "plat_col_aname":
             self._set_state(chat_id, "plat_col_auser", {**state_data, "admin_name": text})
-            self._send(chat_id, "3️⃣ أرسل <b>اسم المستخدم (Username)</b> لحساب الكلية:")
+            self._send(chat_id, "2️⃣ أرسل <b>اسم المستخدم (Username)</b> للحساب:")
             return
 
         if state == "plat_col_auser":
             self._set_state(chat_id, "plat_col_apass", {**state_data, "admin_username": text})
-            self._send(chat_id, "4️⃣ أرسل <b>كلمة المرور</b> (8 أحرف على الأقل تشمل حروفاً وأرقاماً):")
+            self._send(chat_id, "3️⃣ أرسل <b>كلمة المرور</b> (8 أحرف على الأقل تشمل حروفاً وأرقاماً):")
             return
 
         if state == "plat_col_apass":
             self._set_state(chat_id, "", {})
             res = self._app.platform.create_college(
-                state_data["name"],
+                state_data.get("name", ""),
                 university_id=state_data.get("university_id"),
                 admin_name=state_data["admin_name"],
                 admin_username=state_data["admin_username"],
@@ -1776,9 +1774,10 @@ class TelegramService(BaseService):
             )
             self._send(
                 chat_id,
-                f"✅ تم إنشاء كلية <b>{_esc(res['name'])}</b> بنجاح!\n"
+                f"✅ تم إنشاء الحساب بنجاح!\n"
+                f"🏫 الاسم: <b>{_esc(res['name'])}</b>\n"
                 f"👤 اسم المستخدم: <code>{_esc(res.get('admin_username') or '')}</code>",
-                [[{"text": "🏫 عرض الكلية", "callback_data": f"plat:col:{res['id']}"}],
+                [[{"text": "🏫 عرض التفاصيل", "callback_data": f"plat:col:{res['id']}"}],
                  [{"text": "🏠 الرئيسية", "callback_data": "nav:menu"}]],
             )
             return

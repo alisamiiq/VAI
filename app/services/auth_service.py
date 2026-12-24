@@ -142,7 +142,7 @@ class AuthService(BaseService):
         if user.college_id is not None:
             col = s.get(College, user.college_id)
             if col is not None and not col.is_active:
-                raise AuthenticationError("تم إيقاف حساب هذه الكلية مؤقتاً من قبل إدارة الجامعة.")
+                raise AuthenticationError("تم إيقاف هذا الحساب مؤقتاً من قبل الإدارة.")
 
         if security.needs_rehash(user.password_hash):
             user.password_hash = security.hash_password(password)
