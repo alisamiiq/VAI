@@ -625,6 +625,7 @@
       <section class="page" id="page-departments"></section>
       <section class="page" id="page-students"></section>
       <section class="page" id="page-materials"></section>
+      <section class="page" id="page-schedules"></section>
       <section class="page" id="page-subjects"></section>
       <section class="page" id="page-lectures"></section>
       <section class="page" id="page-attendance"></section>
@@ -978,6 +979,7 @@ const NAV_SPECS = [
   ['departments', 'Departments', 'sections', () => !state.user?.is_platform_developer && hasAny('manage_sections','manage_students','view_students','view_department_data','view_assigned_subjects','record_attendance')],
   ['students', 'Students', 'students', () => !state.user?.is_platform_developer && hasPerm('manage_students')],
   ['materials', 'Materials', 'materials', () => !state.user?.is_platform_developer],
+  ['schedules', 'Schedules', 'lectures', () => !state.user?.is_platform_developer],
   ['subjects', 'Subjects', 'subjects', () => !state.user?.is_platform_developer && hasAny('manage_subjects','view_assigned_subjects','view_department_data')],
   ['lectures', 'Lectures', 'lectures', () => !state.user?.is_platform_developer && hasAny('manage_lectures','manage_assigned_lectures','record_attendance','view_department_data')],
   ['attendance', 'Attendance', 'attendance', () => !state.user?.is_platform_developer && hasAny('record_attendance','view_attendance','manage_attendance','view_own_attendance','view_own_records')],
@@ -1146,7 +1148,7 @@ function navigate(key, opts = {}) {
 
   const loaders = {
     dashboard: loadDashboard, colleges: loadColleges, master: loadMaster,
-    departments: loadDepartments, students: loadStudents, materials: loadMaterials, subjects: loadSubjects,
+    departments: loadDepartments, students: loadStudents, materials: loadMaterials, schedules: loadSchedules, subjects: loadSubjects,
     lectures: loadLectures, attendance: loadAttendance, reports: loadReports, accounts: loadAccounts, settings: loadSettings,
   };
   loaders[key]?.();
@@ -1963,6 +1965,223 @@ function renderMaterialsCards(mats) {
       </div>`;
     }).join('')}
   </div>`;
+}
+
+/* ---------- Weekly Schedules (Image Upload + Interactive Builder) ---------- */
+const _SCHED_DAYS = [
+  ['sun', 'الأحد', 'Sunday'],
+  ['mon', 'الإثنين', 'Monday'],
+  ['tue', 'الثلاثاء', 'Tuesday'],
+  ['wed', 'الأربعاء', 'Wednesday'],
+  ['thu', 'الخميس', 'Thursday'],
+  ['fri', 'الجمعة', 'Friday'],
+  ['sat', 'السبت', 'Saturday'],
+];
+function _fmt12h(hhmm) {
+  if (!hhmm || !hhmm.includes(':')) return hhmm || '—';
+  const [hStr, mStr] = hhmm.split(':');
+  const h = Number(hStr), m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return hhmm;
+  const ar = state.lang === 'ar';
+  const per = h >= 12 ? (ar ? 'م' : 'PM') : (ar ? 'ص' : 'AM');
+  const h12 = (h % 12) || 12;
+  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${per}`;
+}
+async function loadSchedules() {
+  const el = document.getElementById('page-schedules');
+  const ar = state.lang === 'ar';
+  const isStu = state.user?.role === 'Student';
+  const canEdit = !isStu && hasAny('manage_sections', 'manage_lectures', 'manage_subjects');
+  let depts = [], secs = [];
+  if (!isStu) {
+    [depts, secs] = await Promise.all([api('/departments').catch(() => []), api('/sections').catch(() => [])]);
+  }
+  const curDid = window._schedDeptId || (depts[0]?.id || null);
+  const curSid = window._schedSecId || 0;
+  window._schedDeptId = curDid;
+  window._schedSecId = curSid;
+  const qs = isStu ? '' : `?department_id=${curDid || ''}&section_id=${curSid || 0}`;
+  const data = await api(`/schedules${qs}`).catch(() => ({ days: {}, has_image: false, can_edit: canEdit }));
+  window._schedData = data;
+  if (!window._schedDays) window._schedDays = {};
+  const days = data.days || {};
+  window._schedDays = JSON.parse(JSON.stringify(days));
+
+  const filtSecs = curDid ? secs.filter(x => String(x.department_id) === String(curDid)) : [];
+  const imgUrl = data.has_image
+    ? `/api/schedules/image?department_id=${data.department_id}&section_id=${data.image_section_id ?? data.section_id}&t=${Date.now()}`
+    : '';
+
+  el.innerHTML = `
+    <div class="page-head">
+      <div>
+        <div class="page-title">${ar ? 'الجدول الأسبوعي' : 'Weekly Schedule'}</div>
+        <div class="page-sub">${isStu
+          ? (ar ? `${esc(data.department_name || '')}${data.section_name ? ' · ' + esc(data.section_name) : ''}` : `${esc(data.department_name || '')}`)
+          : (ar ? 'ارفع صورة الجدول أو أنشئ جدولاً تفاعلياً مع تحديد المحاضرات والأوقات وأيام العطل لكل قسم.' : 'Upload a schedule photo or build an interactive weekly timetable per department.')}</div>
+      </div>
+      ${canEdit && data.department_id ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary" onclick="saveWeeklySchedule()">${ar ? 'حفظ الجدول' : 'Save Schedule'}</button>
+      </div>` : ''}
+    </div>
+    ${!isStu ? `<div class="glass toolbar" style="gap:8px;flex-wrap:wrap;margin-bottom:14px">
+      <select style="min-width:200px" onchange="window._schedDeptId=Number(this.value)||null;window._schedSecId=0;loadSchedules()">
+        ${depts.length ? depts.map(d => `<option value="${d.id}" ${String(d.id)===String(curDid)?'selected':''}>${esc(d.name)}</option>`).join('') : `<option value="">${ar ? 'لا توجد أقسام بعد' : 'No departments'}</option>`}
+      </select>
+      <select style="min-width:170px" onchange="window._schedSecId=Number(this.value)||0;loadSchedules()">
+        <option value="0" ${!curSid?'selected':''}>${ar ? 'جدول القسم العام (لكل الشعب)' : 'Whole Department'}</option>
+        ${filtSecs.map(s => `<option value="${s.id}" ${String(s.id)===String(curSid)?'selected':''}>${esc(s.name)}${s.stage ? ' · ' + esc(s.stage) : ''}</option>`).join('')}
+      </select>
+    </div>` : ''}
+    ${(canEdit || data.has_image) ? `<div class="glass" style="padding:18px;margin-bottom:16px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:${data.has_image?'12px':'0'}">
+        <div>
+          <div class="section-title">${ar ? 'صورة الجدول الأسبوعي' : 'Schedule Image'}</div>
+          ${data.image_updated_at ? `<div class="muted" style="font-size:11.5px">${ar ? 'آخر تحديث:' : 'Updated:'} ${esc(data.image_updated_at)}</div>` : ''}
+        </div>
+        ${canEdit && data.department_id ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
+          <label class="btn btn-sm btn-primary" style="cursor:pointer">${icon('camera', 14)} <span>${data.has_image ? (ar ? 'تغيير الصورة' : 'Replace Image') : (ar ? 'رفع صورة الجدول' : 'Upload Image')}</span>
+            <input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="uploadScheduleImage(this)"/>
+          </label>
+          ${data.has_image ? `<button type="button" class="btn btn-sm btn-danger" onclick="deleteScheduleImage()">${ar ? 'حذف الصورة' : 'Remove'}</button>` : ''}
+        </div>` : ''}
+      </div>
+      ${data.has_image ? `<div style="text-align:center"><img src="${imgUrl}" alt="${ar ? 'الجدول الأسبوعي' : 'Weekly Schedule'}" style="max-width:100%;max-height:600px;border-radius:12px;border:1px solid var(--border);cursor:zoom-in" onclick="window.open('${imgUrl}','_blank')"/></div>` : (canEdit ? `<div class="muted" style="font-size:12.5px;margin-top:8px">${ar ? 'يمكنك رفع صورة الجدول (PNG / JPG / WebP) ليظهر مباشرةً للطلبة.' : 'Upload a PNG/JPG/WebP photo of the schedule.'}</div>` : '')}
+    </div>` : ''}
+    <div id="sched-days-host" style="display:flex;flex-direction:column;gap:12px"></div>`;
+  renderScheduleDays(canEdit && !!data.department_id);
+}
+function renderScheduleDays(canEdit) {
+  const host = document.getElementById('sched-days-host');
+  if (!host) return;
+  const ar = state.lang === 'ar';
+  const days = window._schedDays || {};
+  host.innerHTML = _SCHED_DAYS.map(([dk, arName, enName]) => {
+    const info = days[dk] || { off: false, slots: [] };
+    const isOff = !!info.off;
+    const slots = Array.isArray(info.slots) ? info.slots : [];
+    const slotRows = slots.map((sl, i) => `
+      <div class="feed-row" style="gap:10px;flex-wrap:wrap">
+        <div style="min-width:180px;flex:1">
+          <b>${esc(sl.subject)}</b>
+          <div class="muted" style="font-size:12px;margin-top:2px">
+            ${_fmt12h(sl.start)} — ${_fmt12h(sl.end)}
+            ${sl.room ? ` · ${ar ? 'القاعة:' : 'Room:'} ${esc(sl.room)}` : ''}
+            ${sl.instructor ? ` · ${esc(sl.instructor)}` : ''}
+          </div>
+        </div>
+        ${canEdit ? `<button type="button" class="btn btn-sm btn-danger" onclick="removeScheduleSlot('${dk}',${i})">${ar ? 'حذف' : 'Remove'}</button>` : ''}
+      </div>`).join('');
+    return `<div class="glass" style="padding:16px 18px;${isOff ? 'opacity:0.78' : ''}">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:${(!isOff && slots.length) ? '8px' : '0'}">
+        <div style="display:flex;align-items:center;gap:10px">
+          <div class="section-title">${ar ? arName : enName}</div>
+          ${isOff ? `<span class="badge b-warning">${ar ? 'يوم أوف / لا يوجد دوام' : 'Day Off'}</span>` : `<span class="muted" style="font-size:12px">${slots.length} ${ar ? 'محاضرة' : 'lecture(s)'}</span>`}
+        </div>
+        ${canEdit ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;margin:0">
+            <input type="checkbox" ${isOff ? 'checked' : ''} onchange="toggleScheduleDayOff('${dk}', this.checked)"/>
+            <span>${ar ? 'يوم أوف (عطلة)' : 'Day Off'}</span>
+          </label>
+          ${!isOff ? `<button type="button" class="btn btn-sm btn-emerald" onclick="openAddScheduleSlot('${dk}','${ar ? arName : enName}')">${ar ? '+ إضافة محاضرة' : '+ Add Slot'}</button>` : ''}
+        </div>` : ''}
+      </div>
+      ${isOff ? `<div class="muted" style="font-size:12.5px;margin-top:6px">${ar ? 'لا توجد محاضرات في هذا اليوم.' : 'No classes scheduled.'}</div>` : (slotRows || `<div class="muted" style="font-size:12.5px;margin-top:6px">${ar ? 'لم تتم إضافة محاضرات لهذا اليوم بعد.' : 'No slots added yet.'}</div>`)}
+    </div>`;
+  }).join('');
+}
+function toggleScheduleDayOff(dk, off) {
+  if (!window._schedDays[dk]) window._schedDays[dk] = { off: false, slots: [] };
+  window._schedDays[dk].off = !!off;
+  renderScheduleDays(true);
+}
+function removeScheduleSlot(dk, idx) {
+  window._schedDays[dk]?.slots?.splice(idx, 1);
+  renderScheduleDays(true);
+}
+function openAddScheduleSlot(dk, dayLabel) {
+  const ar = state.lang === 'ar';
+  openModal(ar ? `إضافة محاضرة — ${dayLabel}` : `Add Lecture — ${dayLabel}`, `<form id="sched-slot-form">
+    <div class="field"><label class="field-lbl">${ar ? 'اسم المحاضرة / المادة *' : 'Subject / Lecture *'}</label><input name="subject" required placeholder="${ar ? 'مثال: هندسة البرمجيات' : 'e.g. Software Engineering'}"/></div>
+    <div class="split-2">
+      <div class="field"><label class="field-lbl">${ar ? 'من الساعة *' : 'Start Time *'}</label><input name="start" type="time" required value="08:30"/></div>
+      <div class="field"><label class="field-lbl">${ar ? 'إلى الساعة *' : 'End Time *'}</label><input name="end" type="time" required value="10:00"/></div>
+    </div>
+    <div class="split-2">
+      <div class="field"><label class="field-lbl">${ar ? 'القاعة / المختبر' : 'Room / Lab'}</label><input name="room" placeholder="${ar ? 'مثال: قاعة 3' : 'e.g. Hall 3'}"/></div>
+      <div class="field"><label class="field-lbl">${ar ? 'اسم التدريسي' : 'Instructor'}</label><input name="instructor" placeholder="${ar ? 'اختياري' : 'Optional'}"/></div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+      <button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button>
+      <button type="submit" class="btn btn-primary">${ar ? 'إضافة للجدول' : 'Add Slot'}</button>
+    </div>
+  </form>`);
+  document.getElementById('sched-slot-form').onsubmit = e => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    if (!window._schedDays[dk]) window._schedDays[dk] = { off: false, slots: [] };
+    window._schedDays[dk].off = false;
+    window._schedDays[dk].slots.push({
+      subject: (fd.subject || '').trim(),
+      start: fd.start || '',
+      end: fd.end || '',
+      room: (fd.room || '').trim(),
+      instructor: (fd.instructor || '').trim(),
+    });
+    window._schedDays[dk].slots.sort((a, b) => (a.start || '').localeCompare(b.start || ''));
+    closeModal();
+    renderScheduleDays(true);
+  };
+}
+async function saveWeeklySchedule() {
+  const ar = state.lang === 'ar';
+  try {
+    await api('/schedules', {
+      method: 'PUT',
+      body: {
+        department_id: window._schedDeptId,
+        section_id: window._schedSecId || 0,
+        days: window._schedDays,
+      },
+    });
+    toast(ar ? 'تم حفظ الجدول الأسبوعي بنجاح!' : 'Weekly schedule saved!', 'success');
+  } catch (err) { toast(err.message, 'error'); }
+}
+async function uploadScheduleImage(input) {
+  const file = input.files?.[0]; input.value = '';
+  if (!file) return;
+  const ar = state.lang === 'ar';
+  if (file.size > 3_500_000) {
+    toast(ar ? 'حجم الصورة كبير جداً. الحد الأقصى 3.5 MB.' : 'Image too large (max 3.5 MB).', 'error');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const b64 = String(reader.result || '').split(',')[1] || '';
+      await api('/schedules/image', {
+        method: 'POST',
+        body: {
+          department_id: window._schedDeptId,
+          section_id: window._schedSecId || 0,
+          image_b64: b64,
+          mime_type: file.type || 'image/png',
+        },
+      });
+      toast(ar ? 'تم رفع صورة الجدول بنجاح!' : 'Schedule image uploaded!', 'success');
+      loadSchedules();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  reader.readAsDataURL(file);
+}
+async function deleteScheduleImage() {
+  const ar = state.lang === 'ar';
+  if (!(await vaiConfirm(ar ? 'حذف صورة الجدول الأسبوعي؟' : 'Delete the schedule image?'))) return;
+  try {
+    await api(`/schedules/image?department_id=${window._schedDeptId}&section_id=${window._schedSecId || 0}`, { method: 'DELETE' });
+    toast(ar ? 'تم حذف الصورة.' : 'Image removed.', 'info');
+    loadSchedules();
+  } catch (err) { toast(err.message, 'error'); }
 }
 
 async function loadMaterials() {
@@ -4780,7 +4999,7 @@ const AR_DICT = {
   "Account Security — Change Password": "أمان الحساب — تغيير كلمة المرور",
   "Sign In": "تسجيل الدخول", "Verifying...": "جارٍ التحقق...", "Show": "إظهار", "Sign Out": "تسجيل الخروج",
   "Light Glass": "المظهر الفاتح", "Dark Glass": "المظهر الداكن",
-  "Dashboard": "لوحة التحكم", "Colleges": "حسابات الكليات", "Departments": "الأقسام", "Materials": "الملفات والملازم", "Students": "الطلاب", "Subjects": "المواد الدراسية", "Sections": "الشعب",
+  "Dashboard": "لوحة التحكم", "Colleges": "حسابات الكليات", "Departments": "الأقسام", "Materials": "الملفات والملازم", "Schedules": "الجدول الأسبوعي", "Students": "الطلاب", "Subjects": "المواد الدراسية", "Sections": "الشعب",
   "Lectures": "المحاضرات", "Attendance": "الحضور", "Reports": "التقارير", "Master Oversight": "الرقابة الشاملة", "Accounts": "الحسابات", "Settings": "الإعدادات",
   "Welcome to VAI — Verified Attendance Intelligence": "مرحبًا بك في VAI — نظام الذكاء الموثّق للحضور الجامعي",
   "Refresh": "تحديث", "Total Students": "إجمالي الطلاب", "Present Today": "الحضور اليوم", "Absent Today": "الغياب اليوم",

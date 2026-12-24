@@ -1059,6 +1059,196 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                             self._send_json({"ok": True})
                             return
 
+            # ---- Weekly Schedules (Image + Interactive Builder) ----
+            if res == "schedules":
+                from app.models import Department as _Dept, Section as _Sec, Setting as _Set
+                from app.services import scope as _scope
+                _WEEK_DAYS = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
+
+                def _sched_scope():
+                    p = services.auth.current_principal()
+                    can_edit = p.has_any(P.MANAGE_SECTIONS, P.MANAGE_LECTURES, P.MANAGE_SUBJECTS) and p.role != "Student"
+                    dept_id = _parse_int(qs.get("department_id"))
+                    sec_id = _parse_int(qs.get("section_id")) or 0
+                    with services.db.session() as _s:
+                        if p.role == "Student":
+                            st = _scope.own_student(_s, p)
+                            if st is None or not st.department_id:
+                                return p, False, None, 0, "", ""
+                            dept_id = st.department_id
+                            sec_id = st.section_id or 0
+                        elif dept_id is None:
+                            d0 = _s.scalar(select(_Dept.id).where(_scope.department_filter(_s, p)).order_by(_Dept.name).limit(1))
+                            dept_id = d0
+                        d_obj = _s.get(_Dept, dept_id) if dept_id else None
+                        if d_obj is None or (p.college_id is not None and d_obj.college_id != p.college_id):
+                            return p, can_edit, None, 0, "", ""
+                        s_obj = _s.get(_Sec, sec_id) if sec_id else None
+                        if s_obj is not None and s_obj.department_id != d_obj.id:
+                            s_obj = None
+                            sec_id = 0
+                        return p, can_edit, d_obj.id, sec_id, d_obj.name, (s_obj.name if s_obj else "")
+
+                def _empty_days():
+                    return {dk: {"off": dk in ("fri", "sat"), "slots": []} for dk in _WEEK_DAYS}
+
+                def _load_json_setting(s, key: str):
+                    row = s.get(_Set, key)
+                    if row is None:
+                        return None
+                    try:
+                        return json.loads(row.value)
+                    except Exception:
+                        return None
+
+                def _save_json_setting(s, key: str, val) -> None:
+                    raw = json.dumps(val, ensure_ascii=False)
+                    row = s.get(_Set, key)
+                    if row is None:
+                        s.add(_Set(key=key, value=raw))
+                    else:
+                        row.value = raw
+
+                sub = parts[2] if len(parts) > 2 else ""
+                if method == "GET" and len(parts) == 2:
+                    p, can_edit, did, sid, dname, sname = _sched_scope()
+                    if did is None:
+                        self._send_json({"department_id": None, "section_id": 0, "days": _empty_days(), "has_image": False, "can_edit": can_edit})
+                        return
+                    with services.db.session() as _s:
+                        data = _load_json_setting(_s, f"sched:d:{did}:s:{sid}")
+                        if data is None and sid and p.role == "Student":
+                            data = _load_json_setting(_s, f"sched:d:{did}:s:0")
+                        meta = _load_json_setting(_s, f"sched_imgm:d:{did}:s:{sid}")
+                        img_sid = sid
+                        if meta is None and sid and p.role == "Student":
+                            meta = _load_json_setting(_s, f"sched_imgm:d:{did}:s:0")
+                            if meta is not None:
+                                img_sid = 0
+                    days = data.get("days") if isinstance(data, dict) and isinstance(data.get("days"), dict) else _empty_days()
+                    for dk in _WEEK_DAYS:
+                        days.setdefault(dk, {"off": False, "slots": []})
+                    self._send_json({
+                        "department_id": did,
+                        "section_id": sid,
+                        "department_name": dname,
+                        "section_name": sname,
+                        "days": days,
+                        "has_image": bool(meta),
+                        "image_section_id": img_sid,
+                        "image_updated_at": (meta or {}).get("updated_at", ""),
+                        "can_edit": can_edit,
+                    })
+                    return
+
+                if method == "PUT" and len(parts) == 2:
+                    p = services.auth.current_principal()
+                    p.require_any(P.MANAGE_SECTIONS, P.MANAGE_LECTURES, P.MANAGE_SUBJECTS)
+                    b = self._read_json()
+                    did = _parse_int(b.get("department_id"))
+                    sid = _parse_int(b.get("section_id")) or 0
+                    if not did:
+                        raise ValidationError("Select a department.")
+                    raw_days = b.get("days")
+                    if not isinstance(raw_days, dict):
+                        raise ValidationError("Invalid schedule data.")
+                    clean_days = {}
+                    for dk in _WEEK_DAYS:
+                        entry = raw_days.get(dk) if isinstance(raw_days.get(dk), dict) else {}
+                        is_off = bool(entry.get("off"))
+                        slots = []
+                        if not is_off and isinstance(entry.get("slots"), list):
+                            for sl in entry["slots"][:20]:
+                                if not isinstance(sl, dict):
+                                    continue
+                                subj = str(sl.get("subject") or "").strip()[:120]
+                                if not subj:
+                                    continue
+                                slots.append({
+                                    "subject": subj,
+                                    "start": str(sl.get("start") or "").strip()[:10],
+                                    "end": str(sl.get("end") or "").strip()[:10],
+                                    "room": str(sl.get("room") or "").strip()[:60],
+                                    "instructor": str(sl.get("instructor") or "").strip()[:80],
+                                })
+                        clean_days[dk] = {"off": is_off, "slots": slots}
+                    with services.db.session() as _s:
+                        d_obj = _s.get(_Dept, did)
+                        if d_obj is None or (p.college_id is not None and d_obj.college_id != p.college_id):
+                            raise PermissionDeniedError("Invalid department.")
+                        _save_json_setting(_s, f"sched:d:{did}:s:{sid}", {"days": clean_days})
+                    self._send_json({"ok": True, "days": clean_days})
+                    return
+
+                if method == "POST" and sub == "image":
+                    import base64 as _b64
+                    from app.utils.formatting import iraq_now as _inow
+                    p = services.auth.current_principal()
+                    p.require_any(P.MANAGE_SECTIONS, P.MANAGE_LECTURES, P.MANAGE_SUBJECTS)
+                    b = self._read_json()
+                    did = _parse_int(b.get("department_id"))
+                    sid = _parse_int(b.get("section_id")) or 0
+                    if not did:
+                        raise ValidationError("Select a department.")
+                    mime = str(b.get("mime_type") or "image/png").lower().strip()
+                    if mime not in ("image/png", "image/jpeg", "image/jpg", "image/webp"):
+                        raise ValidationError("Unsupported image format. Use PNG, JPG, or WebP.")
+                    if mime == "image/jpg":
+                        mime = "image/jpeg"
+                    raw_b64 = str(b.get("image_b64") or "").strip()
+                    if not raw_b64:
+                        raise ValidationError("Image data is required.")
+                    try:
+                        img_bytes = _b64.b64decode(raw_b64, validate=True)
+                    except Exception:
+                        raise ValidationError("Invalid image data.") from None
+                    if len(img_bytes) > 3_500_000:
+                        raise ValidationError("حجم الصورة كبير جداً. الحد الأقصى 3.5 MB.")
+                    with services.db.session() as _s:
+                        d_obj = _s.get(_Dept, did)
+                        if d_obj is None or (p.college_id is not None and d_obj.college_id != p.college_id):
+                            raise PermissionDeniedError("Invalid department.")
+                        _save_json_setting(_s, f"sched_img:d:{did}:s:{sid}", {"b64": raw_b64, "mime": mime})
+                        _save_json_setting(_s, f"sched_imgm:d:{did}:s:{sid}", {
+                            "mime": mime,
+                            "size": len(img_bytes),
+                            "updated_at": _inow().strftime("%Y-%m-%d %H:%M"),
+                        })
+                    self._send_json({"ok": True})
+                    return
+
+                if method == "GET" and sub == "image":
+                    import base64 as _b64
+                    p, _can, did, sid, _dn, _sn = _sched_scope()
+                    if did is None:
+                        raise NotFoundError("Schedule image not found.")
+                    with services.db.session() as _s:
+                        obj = _load_json_setting(_s, f"sched_img:d:{did}:s:{sid}")
+                        if obj is None and sid and p.role == "Student":
+                            obj = _load_json_setting(_s, f"sched_img:d:{did}:s:0")
+                    if not obj or not obj.get("b64"):
+                        raise NotFoundError("Schedule image not found.")
+                    self._send_bytes(_b64.b64decode(obj["b64"]), obj.get("mime") or "image/png")
+                    return
+
+                if method == "DELETE" and sub == "image":
+                    p = services.auth.current_principal()
+                    p.require_any(P.MANAGE_SECTIONS, P.MANAGE_LECTURES, P.MANAGE_SUBJECTS)
+                    did = _parse_int(qs.get("department_id"))
+                    sid = _parse_int(qs.get("section_id")) or 0
+                    if not did:
+                        raise ValidationError("Select a department.")
+                    with services.db.session() as _s:
+                        d_obj = _s.get(_Dept, did)
+                        if d_obj is None or (p.college_id is not None and d_obj.college_id != p.college_id):
+                            raise PermissionDeniedError("Invalid department.")
+                        for k in (f"sched_img:d:{did}:s:{sid}", f"sched_imgm:d:{did}:s:{sid}"):
+                            row = _s.get(_Set, k)
+                            if row is not None:
+                                _s.delete(row)
+                    self._send_json({"ok": True})
+                    return
+
             if res == "telegram":
                 sub = parts[2] if len(parts) > 2 else ""
                 if method == "POST" and sub == "webhook":
