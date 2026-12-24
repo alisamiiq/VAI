@@ -710,6 +710,7 @@ class TelegramService(BaseService):
             s.add(Setting(key=f"tg_dl:{token}", value=payload))
         return {
             "url": f"https://t.me/{bot_username}?start={token}",
+            "tg_url": f"tg://resolve?domain={bot_username}&start={token}",
             "bot_username": bot_username,
         }
 

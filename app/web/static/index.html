@@ -2059,21 +2059,27 @@ async function openStudentTelegramBot(btn) {
     if (!res || !res.url) {
       throw new Error(ar ? 'تعذّر إنشاء رابط بوت تيليجرام.' : 'Could not create Telegram bot link.');
     }
-    const safeUrl = esc(res.url);
+    const tgUrl = res.tg_url || res.url;
+    const webUrl = res.url;
     const botLbl = res.bot_username ? `@${esc(res.bot_username)}` : 'VAI System';
     openModal(ar ? 'ربط حسابك ببوت تيليجرام' : 'Connect Telegram Bot', `
       <div style="text-align:center;padding:8px 4px">
         <div class="muted" style="margin-bottom:14px;line-height:1.6">
           ${ar
-            ? `اضغط على الزر أدناه لفتح بوت <b>${botLbl}</b> في تيليجرام، ثم اضغط <b>Start</b> ليُربط حسابك تلقائياً.`
-            : `Tap below to open <b>${botLbl}</b> in Telegram, then tap <b>Start</b> to link your account automatically.`}
+            ? `اضغط على الزر أدناه لفتح تطبيق تيليجرام مباشرةً على بوت <b>${botLbl}</b>، ثم اضغط <b>Start</b> ليُربط حسابك تلقائياً (يعمل مباشرةً بالبروكسي بدون فتح t.me بالمتصفح).`
+            : `Tap below to open the Telegram app directly on <b>${botLbl}</b>, then tap <b>Start</b> to link your account.`}
         </div>
-        <a class="btn btn-primary" style="width:100%;height:44px;justify-content:center;text-decoration:none" href="${safeUrl}" target="_blank" rel="noopener" onclick="setTimeout(closeModal,600)">
-          ${icon('send', 16)} <span>${ar ? 'فتح تيليجرام الآن' : 'Open Telegram Now'}</span>
+        <a class="btn btn-primary" style="width:100%;height:44px;justify-content:center;text-decoration:none" href="${esc(tgUrl)}" onclick="setTimeout(closeModal,800)">
+          ${icon('send', 16)} <span>${ar ? 'فتح تطبيق تيليجرام مباشرة' : 'Open Telegram App'}</span>
         </a>
+        <div style="margin-top:10px">
+          <a class="btn btn-ghost btn-sm" style="width:100%;justify-content:center;text-decoration:none" href="${esc(webUrl)}" target="_blank" rel="noopener">
+            ${ar ? 'فتح عبر المتصفح (في حال استخدام VPN)' : 'Open via Browser (VPN)'}
+          </a>
+        </div>
       </div>
     `);
-    try { window.location.href = res.url; } catch (_) {}
+    try { window.location.href = tgUrl; } catch (_) {}
   } catch (err) {
     toast(err.message || (ar ? 'حدث خطأ أثناء الاتصال بالخادم.' : 'Server error'), 'error');
   } finally {
