@@ -1193,7 +1193,16 @@ async function showAuth() {
     </div>`;
     return;
   }
-  if (status.user) { enterApp(status.user); return; }
+  const isStudentRoute = window.location.pathname.replace(/\/+$/, '') === '/student'
+    || new URLSearchParams(window.location.search).get('student') === '1'
+    || window.location.hash === '#student';
+  if (status.user && (!isStudentRoute || status.user.role === 'Student')) {
+    enterApp(status.user);
+    return;
+  }
+  const staffPreviewNote = (isStudentRoute && status.user && status.user.role !== 'Student')
+    ? `<div style="margin-bottom:12px;padding:8px 12px;border-radius:10px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);font-size:12px;color:var(--text);text-align:center">${ar ? 'أنت مسجّل الدخول حالياً بحساب إدارة/أستاذ في نفس المتصفح. هذه هي بوابة دخول الطالب المعزولة.' : 'You are currently signed in as staff in this browser. This is the isolated Student Portal login.'}</div>`
+    : '';
 
   screen.classList.add('active');
   if (!status.has_administrator) {
@@ -1224,9 +1233,6 @@ async function showAuth() {
       }
     };
   } else {
-    const isStudentRoute = window.location.pathname.replace(/\/+$/, '') === '/student'
-      || new URLSearchParams(window.location.search).get('student') === '1'
-      || window.location.hash === '#student';
     if (!isStudentRoute && (window.location.hash === '#dev' || new URLSearchParams(window.location.search).get('dev') === '1') && !state._devHashHandled) {
       state._devHashHandled = true;
       state.authTab = 'dev';
@@ -1234,6 +1240,7 @@ async function showAuth() {
     const mode = isStudentRoute ? 'qr' : (state.authTab === 'dev' ? 'dev' : 'staff');
     if (typeof stopAuthQrCam === 'function') stopAuthQrCam();
     card.innerHTML = `
+      ${staffPreviewNote}
       <div style="text-align:center;margin-bottom:14px">
         <div style="display:inline-block;cursor:default" ${isStudentRoute ? '' : 'onclick="tapDevLogo()"'}>${vaiLogoSVG(44)}</div>
         <div class="brand-sub" style="margin-top:6px">Verified Attendance Intelligence</div>
