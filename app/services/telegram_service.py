@@ -755,10 +755,10 @@ class TelegramService(BaseService):
     def _send_welcome_unlinked(self, chat_id: str, msg_id: int) -> None:
         self._reply(
             chat_id, msg_id,
-            "👋 <b>أهلاً بك في بوت VAI الذكي لإدارة الحضور</b>\n\n"
-            "اختر طريقة تسجيل الدخول المناسبة لحسابك:",
-            [[{"text": "🎓 دخول الطالب (برمز QR البطاقة)", "callback_data": "auth:stu_login"}],
-             [{"text": "🔐 دخول الأستاذ / المشرف", "callback_data": "auth:login"}]],
+            "👋 <b>أهلاً بك في بوت VAI System</b>\n\n"
+            "لربط حساب الطالب تلقائياً، افتح حسابك في بوابة الطالب واضغط على <b>«ربط حسابي ببوت تيليجرام»</b>، "
+            "أو اضغط أدناه للدخول عبر رمز البطاقة:",
+            [[{"text": "🎓 دخول الطالب (برمز QR البطاقة)", "callback_data": "auth:stu_login"}]],
         )
 
     def _perform_student_qr_login(self, chat_id: str, msg_id: int, qr_payload: str) -> None:
