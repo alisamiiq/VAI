@@ -1063,18 +1063,32 @@ class TestVAICore(unittest.TestCase):
             req_json(c_col, "GET", "/api/reports?type=daily")
             self.assertGreater(len(req_bytes(c_col, "/api/reports/excel?type=daily")), 500)
             self.assertGreater(len(req_bytes(c_col, "/api/reports/excel-all")), 500)
+            self.assertEqual(len(req_json(c_col, "GET", f"/api/students?department_id={dept['id']}")), 1)
+            stu_xlsx = req_bytes(c_col, "/api/students/export-excel")
+            self.assertTrue(stu_xlsx.startswith(b"PK\x03\x04") and len(stu_xlsx) > 500)
+            student_portal_html = req_bytes(new_client(), "/student")
+            self.assertIn(b"auth-screen", student_portal_html)
             req_json(c_col, "GET", "/api/settings")
             self.assertIn(b"students", req_bytes(c_col, "/api/backup/json"))
 
             # 3. Doctor & Student QR logins over HTTP
+            from urllib.error import HTTPError
             c_doc = new_client()
             req_json(c_doc, "POST", "/api/auth/login", {"username": "drzaid", "password": "DoctorPass123"})
             self.assertEqual(len(req_json(c_doc, "GET", "/api/lectures")), 1)
+            with self.assertRaises(HTTPError) as ctx_doc_exp:
+                req_bytes(c_doc, "/api/students/export-excel")
+            self.assertEqual(ctx_doc_exp.exception.code, 403)
+            ctx_doc_exp.exception.close()
 
             c_stu = new_client()
             req_json(c_stu, "POST", "/api/auth/login-qr", {"qr_payload": card["qr_payload"]})
             req_json(c_stu, "GET", "/api/students/me/profile")
             self.assertEqual(len(req_json(c_stu, "GET", "/api/materials")), 1)
+            with self.assertRaises(HTTPError) as ctx_stu_exp:
+                req_bytes(c_stu, "/api/students/export-excel")
+            self.assertEqual(ctx_stu_exp.exception.code, 403)
+            ctx_stu_exp.exception.close()
 
             # 4. Cascade delete both College Accounts cleanly -> all developer totals zero
             req_json(c_dev, "DELETE", f"/api/platform/colleges/{col['id']}")

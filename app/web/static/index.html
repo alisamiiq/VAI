@@ -610,6 +610,7 @@
       <section class="page" id="page-colleges"></section>
       <section class="page" id="page-master"></section>
       <section class="page" id="page-departments"></section>
+      <section class="page" id="page-students"></section>
       <section class="page" id="page-materials"></section>
       <section class="page" id="page-subjects"></section>
       <section class="page" id="page-lectures"></section>
@@ -962,6 +963,7 @@ const NAV_SPECS = [
   ['dashboard', 'Dashboard', 'dashboard', () => true],
   ['colleges', 'Colleges', 'building', () => !!state.user?.is_platform_developer],
   ['departments', 'Departments', 'sections', () => !state.user?.is_platform_developer && hasAny('manage_sections','manage_students','view_students','view_department_data','view_assigned_subjects','record_attendance')],
+  ['students', 'Students', 'students', () => !state.user?.is_platform_developer && hasPerm('manage_students')],
   ['materials', 'Materials', 'materials', () => !state.user?.is_platform_developer],
   ['subjects', 'Subjects', 'subjects', () => !state.user?.is_platform_developer && hasAny('manage_subjects','view_assigned_subjects','view_department_data')],
   ['lectures', 'Lectures', 'lectures', () => !state.user?.is_platform_developer && hasAny('manage_lectures','manage_assigned_lectures','record_attendance','view_department_data')],
@@ -1131,7 +1133,7 @@ function navigate(key, opts = {}) {
 
   const loaders = {
     dashboard: loadDashboard, colleges: loadColleges, master: loadMaster,
-    departments: loadDepartments, materials: loadMaterials, subjects: loadSubjects,
+    departments: loadDepartments, students: loadStudents, materials: loadMaterials, subjects: loadSubjects,
     lectures: loadLectures, attendance: loadAttendance, reports: loadReports, accounts: loadAccounts, settings: loadSettings,
   };
   loaders[key]?.();
@@ -1222,23 +1224,23 @@ async function showAuth() {
       }
     };
   } else {
-    if ((window.location.hash === '#dev' || new URLSearchParams(window.location.search).get('dev') === '1') && !state._devHashHandled) {
+    const isStudentRoute = window.location.pathname.replace(/\/+$/, '') === '/student'
+      || new URLSearchParams(window.location.search).get('student') === '1'
+      || window.location.hash === '#student';
+    if (!isStudentRoute && (window.location.hash === '#dev' || new URLSearchParams(window.location.search).get('dev') === '1') && !state._devHashHandled) {
       state._devHashHandled = true;
       state.authTab = 'dev';
     }
-    const mode = state.authTab || 'staff';
+    const mode = isStudentRoute ? 'qr' : (state.authTab === 'dev' ? 'dev' : 'staff');
     if (typeof stopAuthQrCam === 'function') stopAuthQrCam();
     card.innerHTML = `
       <div style="text-align:center;margin-bottom:14px">
-        <div style="display:inline-block;cursor:default" onclick="tapDevLogo()">${vaiLogoSVG(44)}</div>
+        <div style="display:inline-block;cursor:default" ${isStudentRoute ? '' : 'onclick="tapDevLogo()"'}>${vaiLogoSVG(44)}</div>
         <div class="brand-sub" style="margin-top:6px">Verified Attendance Intelligence</div>
-        <h2 style="margin-top:12px;font-size:20px">${mode === 'dev' ? (ar ? 'بوابة المطور الخاصة' : 'Developer Console Login') : (ar ? 'تسجيل الدخول' : 'VAI Login')}</h2>
-        <p class="muted" style="margin-top:4px">${mode === 'dev' ? (ar ? 'دخول حصري لمطور المنصة لإدارة الحسابات والتحكم الشامل' : 'Exclusive developer access') : mode === 'qr' ? (ar ? 'امسح بطاقة حضور المحاضرات (QR) للدخول مباشرةً' : 'Scan your VAI Lecture Attendance Card (QR) to sign in') : (ar ? 'سجّل الدخول بحساب الكلية أو الأستاذ' : 'Sign in with your college or staff account')}</p>
+        <h2 style="margin-top:12px;font-size:20px">${mode === 'dev' ? (ar ? 'بوابة المطور الخاصة' : 'Developer Console Login') : mode === 'qr' ? (ar ? 'بوابة دخول الطالب' : 'Student Portal Login') : (ar ? 'تسجيل الدخول' : 'VAI Login')}</h2>
+        <p class="muted" style="margin-top:4px">${mode === 'dev' ? (ar ? 'دخول حصري لمطور المنصة لإدارة الحسابات والتحكم الشامل' : 'Exclusive developer access') : mode === 'qr' ? (ar ? 'امسح بطاقة حضور المحاضرات (QR) للدخول إلى حسابك ومتابعة الحضور' : 'Scan your VAI Lecture Attendance Card (QR) to sign in') : (ar ? 'سجّل الدخول بحساب الكلية أو الأستاذ' : 'Sign in with your college or staff account')}</p>
       </div>
-      ${mode === 'dev' ? `<div style="text-align:center;margin-bottom:12px"><button type="button" class="btn btn-ghost btn-sm" onclick="state.authTab='staff';showAuth()">${ar ? '→ العودة لتسجيل الدخول العادي' : '← Back to Standard Login'}</button></div>` : `<div class="tabs" style="justify-content:center;margin-bottom:14px">
-        <button type="button" class="tab-btn ${mode==='staff'?'active':''}" onclick="state.authTab='staff';showAuth()">${ar ? 'تسجيل الدخول' : 'Account Login'}</button>
-        <button type="button" class="tab-btn ${mode==='qr'?'active':''}" onclick="state.authTab='qr';showAuth()">${ar ? 'دخول الطالب (QR)' : 'Student QR'}</button>
-      </div>`}
+      ${mode === 'dev' ? `<div style="text-align:center;margin-bottom:12px"><button type="button" class="btn btn-ghost btn-sm" onclick="state.authTab='staff';showAuth()">${ar ? '→ العودة لتسجيل الدخول العادي' : '← Back to Standard Login'}</button></div>` : ''}
       <div class="err-banner" id="auth-err" role="alert"></div>
       ${(mode === 'staff' || mode === 'dev') ? `<form id="login-form">
         <div class="field"><label class="field-lbl">Username</label><input name="username" required autocomplete="username" placeholder="Enter username"/></div>
@@ -1417,9 +1419,13 @@ function enterApp(user) {
 }
 
 document.getElementById('logout-btn').onclick = async () => {
+  const wasStudent = state.user?.role === 'Student';
   await api('/auth/logout', { method: 'POST' }).catch(() => {});
   resetSessionState();
   toast('Signed out.', 'info');
+  if (wasStudent && window.location.pathname.replace(/\/+$/, '') !== '/student') {
+    try { history.replaceState({}, '', '/student'); } catch (_) {}
+  }
   showAuth();
 };
 
@@ -2005,8 +2011,142 @@ async function delMaterial(id) {
 
 const STAGES_AR = ['المرحلة الأولى', 'المرحلة الثانية', 'المرحلة الثالثة', 'المرحلة الرابعة', 'المرحلة الخامسة', 'المرحلة السادسة'];
 
-function renderStudentsTable(rows) {
-  const host = document.getElementById('st-host'), can = hasPerm('manage_students');
+function copyStudentPortalLink() {
+  const url = `${window.location.origin}/student`;
+  const ar = state.lang === 'ar';
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(
+      () => toast(ar ? `تم نسخ رابط بوابة الطلبة: ${url}` : `Copied Student Portal link: ${url}`, 'success'),
+      () => prompt(ar ? 'انسخ رابط بوابة الطلبة:' : 'Copy Student Portal link:', url)
+    );
+  } else {
+    prompt(ar ? 'انسخ رابط بوابة الطلبة:' : 'Copy Student Portal link:', url);
+  }
+}
+
+async function loadStudents() {
+  const el = document.getElementById('page-students');
+  const ar = state.lang === 'ar';
+  if (!hasPerm('manage_students')) {
+    el.innerHTML = `<div class="glass empty-state">${icon('shield', 38)}<div class="section-title">${ar ? 'غير مصرح' : 'Access Restricted'}</div><div class="muted">${ar ? 'هذا القسم متاح لصاحب الحساب الرئيسي فقط.' : 'This section is available to the college account owner only.'}</div></div>`;
+    return;
+  }
+  const [depts, secs, students] = await Promise.all([
+    api('/departments').catch(() => []),
+    api('/sections').catch(() => []),
+    api('/students').catch(() => []),
+  ]);
+  window._sectionsCache = secs;
+  window._studentsCache = students;
+  window._allStudentsDepts = depts;
+  const f = state._allStFilter || (state._allStFilter = { q: '', deptId: '', secId: '', gender: '', status: '' });
+  el.innerHTML = `
+    <div class="page-head">
+      <div>
+        <div class="page-title">${ar ? 'الطلاب' : 'Students'}</div>
+        <div class="page-sub">${ar ? 'إدارة جميع الطلبة في الكلية، الاستيراد والتصدير عبر Excel، ومشاركة رابط بوابة الطالب.' : 'Manage all students across the college, import/export Excel, and share the dedicated student portal link.'}</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="copyStudentPortalLink()">${icon('send', 15)}<span>${ar ? 'نسخ رابط بوابة الطلبة' : 'Copy Student Link'}</span></button>
+        <a class="btn btn-ghost btn-sm" href="/api/students/excel-template" download>${icon('download', 15)}<span>${ar ? 'قالب Excel' : 'Template'}</span></a>
+        <button type="button" class="btn btn-ghost btn-sm" id="all-st-export-btn" onclick="exportAllStudentsExcel()">${icon('download', 15)}<span>${ar ? 'تصدير كل الطلبة (Excel)' : 'Export Excel'}</span></button>
+        <button type="button" class="btn" onclick="openImportStudentsModal()">${icon('materials', 15)}<span>${ar ? 'استيراد Excel' : 'Import Excel'}</span></button>
+        <button type="button" class="btn btn-primary" onclick="editStudent()">${icon('plus', 15)}<span>${ar ? 'إضافة طالب' : 'Add Student'}</span></button>
+      </div>
+    </div>
+    <div class="glass toolbar" style="gap:8px;flex-wrap:wrap;margin-bottom:14px">
+      <input id="all-st-q" placeholder="${ar ? 'ابحث باسم الطالب أو الرقم الجامعي...' : 'Search by name or student ID...'}" value="${esc(f.q)}" style="flex:1;min-width:200px"/>
+      <select id="all-st-dept" style="min-width:165px">
+        <option value="">${ar ? 'كل الأقسام' : 'All Departments'}</option>
+        ${depts.map(d => `<option value="${d.id}" ${String(f.deptId)===String(d.id)?'selected':''}>${esc(d.name)}</option>`).join('')}
+      </select>
+      <select id="all-st-sec" style="min-width:155px"></select>
+      <select id="all-st-gen" style="min-width:120px">
+        <option value="">${ar ? 'كل الأجناس' : 'All Genders'}</option>
+        <option value="ذكر" ${f.gender==='ذكر'?'selected':''}>${ar ? 'ذكر' : 'Male'}</option>
+        <option value="أنثى" ${f.gender==='أنثى'?'selected':''}>${ar ? 'أنثى' : 'Female'}</option>
+      </select>
+      <select id="all-st-st" style="min-width:125px">
+        <option value="">${ar ? 'كل الحالات' : 'All Statuses'}</option>
+        <option value="active" ${f.status==='active'?'selected':''}>${ar ? 'نشط' : 'Active'}</option>
+        <option value="suspended" ${f.status==='suspended'?'selected':''}>${ar ? 'معلّق' : 'Suspended'}</option>
+        <option value="graduated" ${f.status==='graduated'?'selected':''}>${ar ? 'متخرج' : 'Graduated'}</option>
+        <option value="withdrawn" ${f.status==='withdrawn'?'selected':''}>${ar ? 'منسحب' : 'Withdrawn'}</option>
+      </select>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">
+      <div class="muted" id="all-st-count"></div>
+      <div class="muted" style="font-size:12px">${ar ? 'رابط دخول الطالب المعزول:' : 'Student Portal URL:'} <code class="mono" style="color:var(--cyan)">/student</code></div>
+    </div>
+    <div id="all-st-host"></div>`;
+
+  const dSel = document.getElementById('all-st-dept');
+  const sSel = document.getElementById('all-st-sec');
+  const qIn = document.getElementById('all-st-q');
+  const gSel = document.getElementById('all-st-gen');
+  const stSel = document.getElementById('all-st-st');
+
+  function syncAllStSecs(keepSec = false) {
+    const depId = dSel.value;
+    const filtered = depId ? secs.filter(x => String(x.department_id) === String(depId)) : secs;
+    const prev = keepSec ? f.secId : '';
+    sSel.innerHTML = `<option value="">${ar ? 'كل الشعب' : 'All Sections'}</option>` +
+      filtered.map(s => `<option value="${s.id}" ${String(prev)===String(s.id)?'selected':''}>${esc(depId ? s.name : s.label)}</option>`).join('');
+    if (!keepSec) f.secId = '';
+  }
+
+  function applyAllStFilter() {
+    f.q = (qIn.value || '').trim();
+    f.deptId = dSel.value;
+    f.secId = sSel.value;
+    f.gender = gSel.value;
+    f.status = stSel.value;
+    const q = f.q.toLowerCase();
+    const list = (window._studentsCache || []).filter(s => {
+      if (f.deptId && String(s.department_id) !== String(f.deptId)) return false;
+      if (f.secId && String(s.section_id) !== String(f.secId)) return false;
+      if (f.gender && (s.gender || '') !== f.gender) return false;
+      if (f.status && s.status !== f.status) return false;
+      if (q) {
+        const hay = `${s.full_name || ''} ${s.student_number || ''} ${s.department || ''} ${s.section || ''} ${s.phone || ''} ${s.email || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const cnt = document.getElementById('all-st-count');
+    if (cnt) cnt.textContent = ar ? `عدد الطلبة: ${list.length} من ${window._studentsCache.length}` : `Showing ${list.length} of ${window._studentsCache.length} students`;
+    renderStudentsTable(list, 'all-st-host');
+  }
+
+  dSel.onchange = () => { syncAllStSecs(false); applyAllStFilter(); };
+  sSel.onchange = applyAllStFilter;
+  gSel.onchange = applyAllStFilter;
+  stSel.onchange = applyAllStFilter;
+  qIn.oninput = applyAllStFilter;
+  syncAllStSecs(true);
+  applyAllStFilter();
+}
+
+function exportAllStudentsExcel() {
+  const f = state._allStFilter || {};
+  const qs = new URLSearchParams();
+  if (f.q) qs.set('search', f.q);
+  if (f.deptId) qs.set('department_id', f.deptId);
+  if (f.secId) qs.set('section_id', f.secId);
+  if (f.gender) qs.set('gender', f.gender);
+  if (f.status) qs.set('status', f.status);
+  const url = '/api/students/export-excel' + (qs.toString() ? '?' + qs.toString() : '');
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'VAI_All_Students.xlsx';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function renderStudentsTable(rows, hostId = 'st-host') {
+  const host = document.getElementById(hostId), can = hasPerm('manage_students');
+  if (!host) return;
   const ar = state.lang === 'ar';
   if (!rows.length) {
     host.innerHTML = `<div class="glass empty-state">${icon('students', 38)}<div class="section-title">${ar ? 'لا يوجد طلبة بعد' : 'No Students Yet'}</div><div class="muted">${ar ? 'أضف أول طالب لبدء تتبع الحضور ببطاقات QR و NFC.' : 'Add your first student to begin tracking QR & NFC attendance.'}</div>${can ? `<button class="btn btn-primary" onclick="editStudent(null, state.selSecId || null, state.selDeptName || '')">${ar ? 'إضافة طالب' : 'Add Student'}</button>` : ''}</div>`;
@@ -2072,7 +2212,7 @@ async function transferSingleModal(studentId, studentName) {
       closeModal();
       toast(ar ? 'تم نقل الطالب مع جميع بياناته.' : 'Student transferred.', 'success');
       refreshNavDeptTree();
-      loadDepartments();
+      if (state.page === 'students') loadStudents(); else loadDepartments();
     } catch (err) { modalError(err.message); }
   };
 }
@@ -2162,7 +2302,7 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
 
   document.getElementById('st-form').onsubmit = async e => {
     e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
-    try { await api(s ? `/students/${s.id}` : '/students', { method: s ? 'PUT' : 'POST', body: fd }); closeModal(); toast('Student saved.', 'success'); refreshNavDeptTree(); loadDepartments(); }
+    try { await api(s ? `/students/${s.id}` : '/students', { method: s ? 'PUT' : 'POST', body: fd }); closeModal(); toast('Student saved.', 'success'); refreshNavDeptTree(); if (state.page === 'students') loadStudents(); else loadDepartments(); }
     catch (err) { modalError(err.message); }
   };
 }
@@ -2256,7 +2396,7 @@ async function openImportStudentsModal(defaultDept = '', defaultSecId = null) {
         : '';
       toast(ar ? `تم استيراد ${data.added} طالب بنجاح${dist ? ' (' + dist + ')' : ''}${data.skipped ? ' — تم تخطي ' + data.skipped + ' مكرر' : ''}.` : `Imported ${data.added} student(s)${dist ? ' (' + dist + ')' : ''} (${data.skipped} skipped).`, 'success');
       refreshNavDeptTree();
-      loadDepartments();
+      if (state.page === 'students') loadStudents(); else loadDepartments();
     } catch (err) {
       modalError(err.message);
       if (btn) { btn.disabled = false; btn.textContent = ar ? 'استيراد الطلبة الآن' : 'Import Now'; }
@@ -2283,13 +2423,13 @@ async function importStudentsExcel(input, defaultDept = '', defaultSecId = null)
     if (!res.ok) throw new Error(localizeMsg(data.error || 'Import failed'));
     toast(ar ? `تم استيراد ${data.added} طالب بنجاح (${data.skipped} مكرر).` : `Imported ${data.added} student(s) (${data.skipped} skipped).`, 'success');
     refreshNavDeptTree();
-    loadDepartments();
+    if (state.page === 'students') loadStudents(); else loadDepartments();
   } catch (err) { toast(err.message, 'error'); }
   input.value = '';
 }
 async function delStudent(id) {
   if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذا الطالب وسجلاته؟':'Delete this student and their records?'))) return;
-  try { await api(`/students/${id}`, { method: 'DELETE' }); toast('Student removed.', 'warning'); refreshNavDeptTree(); loadDepartments(); }
+  try { await api(`/students/${id}`, { method: 'DELETE' }); toast('Student removed.', 'warning'); refreshNavDeptTree(); if (state.page === 'students') loadStudents(); else loadDepartments(); }
   catch (e) { toast(e.message, 'error'); }
 }
 function buildLuxuryCardFaces(d, s, ar) {

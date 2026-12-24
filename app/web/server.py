@@ -433,9 +433,51 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             if res == "students":
                 if method == "GET" and len(parts) == 2:
                     self._send_json(services.students.list_students(
-                        search=qs.get("search", ""), section_id=_parse_int(qs.get("section_id")),
+                        search=qs.get("search", ""),
+                        department_id=_parse_int(qs.get("department_id")),
+                        section_id=_parse_int(qs.get("section_id")),
                         status=qs.get("status") or None,
                     ))
+                    return
+                if method == "GET" and len(parts) == 3 and parts[2] == "export-excel":
+                    services.auth.current_principal().require(P.MANAGE_STUDENTS)
+                    rows = services.students.list_students(
+                        search=qs.get("search", ""),
+                        department_id=_parse_int(qs.get("department_id")),
+                        section_id=_parse_int(qs.get("section_id")),
+                        status=qs.get("status") or None,
+                    )
+                    gender_f = (qs.get("gender") or "").strip()
+                    if gender_f:
+                        rows = [r for r in rows if (r.get("gender") or "").strip() == gender_f]
+                    cols = ["التسلسل", "الرقم الجامعي", "اسم الطالب", "الجنس", "القسم", "الشعبة", "المرحلة", "الهاتف", "البريد الإلكتروني", "الحالة"]
+                    data_rows = [
+                        [
+                            i,
+                            r.get("student_number") or "",
+                            r.get("full_name") or "",
+                            r.get("gender") or "",
+                            r.get("department") or "",
+                            r.get("section") or "",
+                            r.get("stage") or "",
+                            r.get("phone") or "",
+                            r.get("email") or "",
+                            r.get("status") or "",
+                        ]
+                        for i, r in enumerate(rows, start=1)
+                    ]
+                    cfg = services.settings.get_all()
+                    uni = str(cfg.get("university_name") or "VAI")
+                    col = str(cfg.get("college_name") or "")
+                    banner = f"{uni} — {col}" if col else uni
+                    with tempfile.TemporaryDirectory() as td:
+                        out = export_full_workbook([("الطلاب", cols, data_rows)], Path(td) / "VAI_All_Students.xlsx", university_name=banner)
+                        payload = out.read_bytes()
+                    self._send_bytes(
+                        payload,
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        filename="VAI_All_Students.xlsx",
+                    )
                     return
                 if method == "POST" and len(parts) == 2:
                     sid = services.students.save_student(None, self._read_json())
