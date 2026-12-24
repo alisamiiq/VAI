@@ -14,6 +14,7 @@ from app.services.base import MemoryTokenStore, ServiceContext, TokenStore
 from app.services.dashboard_service import DashboardService
 from app.services.lecture_service import LectureService
 from app.services.material_service import MaterialService
+from app.services.notification_service import NotificationService
 from app.services.platform_service import PlatformService
 from app.services.role_service import RoleService
 from app.services.section_service import SectionService
@@ -53,6 +54,8 @@ class ServiceContainer:
         self.sync = SyncService(self.ctx)
         self.telegram = TelegramService(self.ctx, self)
         self.ctx.telegram = self.telegram  # type: ignore[attr-defined]
+        self.notifications = NotificationService(self.ctx, self)
+        self.ctx.notifications = self.notifications  # type: ignore[attr-defined]
 
         self.biometric: IBiometricService = (
             WindowsFingerprintService() if self.config.biometric_provider == "windows" else MockBiometricService()

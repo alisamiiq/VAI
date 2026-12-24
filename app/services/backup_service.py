@@ -16,7 +16,7 @@ from app.services import scope
 from app.services.base import BaseService
 
 _SECRET_SETTING_KEYS = frozenset({
-    "telegram_bot_token", "telegram_webhook_secret", "cloud_sync_url",
+    "telegram_bot_token", "telegram_webhook_secret", "cloud_sync_url", "vapid_private_key",
 })
 
 

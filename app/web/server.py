@@ -288,7 +288,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             self._svc = _get_services(self._study_mode)
             self._bind_token(self._svc, token)
 
-            if method == "GET" and path in ("/manifest.json", "/sw.js"):
+            if method == "GET" and path in ("/manifest.json", "/student-manifest.json", "/sw.js"):
                 fpath = (STATIC_DIR / path.lstrip("/")).resolve()
                 if fpath.is_file():
                     ctype = "application/manifest+json; charset=utf-8" if path.endswith(".json") else "application/javascript; charset=utf-8"
@@ -310,8 +310,16 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 return
 
             if method == "GET" and not path.startswith("/api"):
-                html = (STATIC_DIR / "index.html").read_bytes()
-                self._send_bytes(html, "text/html; charset=utf-8")
+                html_bytes = (STATIC_DIR / "index.html").read_bytes()
+                if path == "/student" or path.startswith("/student/") or qs.get("student") == "1":
+                    html_bytes = html_bytes.replace(
+                        b'href="/manifest.json"', b'href="/student-manifest.json"', 1
+                    ).replace(
+                        b"<title>VAI \xe2\x80\x94 \xd9\x86\xd8\xb8\xd8\xa7\xd9\x85 \xd8\xa5\xd8\xaf\xd8\xa7\xd8\xb1\xd8\xa9 \xd8\xa7\xd9\x84\xd8\xad\xd8\xb6\xd9\x88\xd8\xb1 \xd8\xa7\xd9\x84\xd8\xac\xd8\xa7\xd9\x85\xd8\xb9\xd9\x8a</title>",
+                        b"<title>VAI \xe2\x80\x94 \xd8\xa8\xd9\x88\xd8\xa7\xd8\xa8\xd8\xa9 \xd8\xa7\xd9\x84\xd8\xb7\xd8\xa7\xd9\x84\xd8\xa8</title>",
+                        1,
+                    )
+                self._send_bytes(html_bytes, "text/html; charset=utf-8")
                 return
 
             try:
@@ -1289,6 +1297,40 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     p = services.auth.current_principal()
                     self._send_json(services.telegram.create_student_deeplink(p.user_id, college_id=p.college_id))
                     return
+
+            if res == "notifications":
+                sub = parts[2] if len(parts) > 2 else ""
+                if method == "GET" and sub == "vapid-key":
+                    self._send_json(services.notifications.public_config())
+                    return
+                if method == "POST" and sub == "subscribe":
+                    ua = self.headers.get("User-Agent") or ""
+                    self._send_json(services.notifications.subscribe(self._read_json(), user_agent=ua))
+                    return
+                if method == "POST" and sub == "unsubscribe":
+                    b = self._read_json()
+                    self._send_json(services.notifications.unsubscribe(str(b.get("endpoint") or "")))
+                    return
+                if method == "GET" and sub == "inbox":
+                    self._send_json(services.notifications.inbox())
+                    return
+                if method == "POST" and sub == "read-all":
+                    self._send_json(services.notifications.mark_all_read())
+                    return
+                if method == "GET" and sub == "sent":
+                    self._send_json(services.notifications.sent_overview())
+                    return
+                if method == "POST" and sub == "send":
+                    self._send_json(services.notifications.send_notification(self._read_json()), status=201)
+                    return
+                nid = _parse_int(sub)
+                if nid is not None:
+                    if method == "POST" and len(parts) == 4 and parts[3] == "read":
+                        self._send_json(services.notifications.mark_read(nid))
+                        return
+                    if method == "DELETE" and len(parts) == 3:
+                        self._send_json(services.notifications.delete_notification(nid))
+                        return
 
             raise NotFoundError("Endpoint not found.")
 

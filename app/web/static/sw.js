@@ -1,10 +1,17 @@
-/* VAI Lightweight Service Worker — caches static UI shell, never caches /api/ responses */
-const CACHE = 'vai-shell-v39';
-const STATIC_ASSETS = ['/static/vai-icon.svg', '/manifest.json'];
+/* VAI PWA Service Worker — static shell cache + Web Push (RFC 8291) notifications */
+const CACHE = 'vai-shell-v40';
+const STATIC_ASSETS = [
+  '/static/vai-icon.svg',
+  '/static/vai-icon-180.png',
+  '/static/vai-icon-192.png',
+  '/static/vai-icon-512.png',
+  '/manifest.json',
+  '/student-manifest.json',
+];
 
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE).then(cache => cache.addAll(STATIC_ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE).then(cache => cache.addAll(STATIC_ASSETS).catch(() => {})).then(() => self.skipWaiting())
   );
 });
 
@@ -19,7 +26,7 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
-  if (url.pathname.startsWith('/static/') || url.pathname === '/manifest.json') {
+  if (url.pathname.startsWith('/static/') || url.pathname === '/manifest.json' || url.pathname === '/student-manifest.json') {
     event.respondWith(
       caches.open(CACHE).then(cache =>
         cache.match(event.request).then(cached => {
@@ -32,4 +39,55 @@ self.addEventListener('fetch', event => {
       )
     );
   }
+});
+
+self.addEventListener('push', event => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch (_) {
+    data = { body: event.data ? event.data.text() : '' };
+  }
+  const title = data.title || 'VAI — إشعار جديد';
+  const body = data.body || 'لديك إشعار جديد في بوابة الطالب.';
+  const url = data.url || '/student#notifications';
+  const urgent = data.priority === 'urgent';
+  const opts = {
+    body,
+    icon: '/static/vai-icon-192.png',
+    badge: '/static/vai-icon-192.png',
+    dir: 'rtl',
+    lang: 'ar',
+    tag: data.tag || 'vai-notification',
+    renotify: true,
+    requireInteraction: urgent,
+    vibrate: urgent ? [220, 90, 220, 90, 220] : [160, 80, 160],
+    data: { url, id: data.id || null },
+  };
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, opts),
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+        for (const c of clients) {
+          try { c.postMessage({ type: 'vai:push', payload: data }); } catch (_) {}
+        }
+      }),
+    ])
+  );
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/student#notifications';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+      for (const client of clients) {
+        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+          try { client.postMessage({ type: 'vai:open-notifications', url: targetUrl }); } catch (_) {}
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+    })
+  );
 });

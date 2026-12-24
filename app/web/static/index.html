@@ -7,7 +7,9 @@
 <meta name="theme-color" content="#090b10" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="VAI Student" />
 <link rel="manifest" href="/manifest.json" />
+<link rel="apple-touch-icon" href="/static/vai-icon-180.png" />
 <link rel="icon" href="/static/vai-icon.svg" type="image/svg+xml" />
 <title>VAI — نظام إدارة الحضور الجامعي</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -2121,6 +2123,50 @@
   @media (prefers-reduced-motion: reduce) {
     .vai-dev-credit-inner::after { animation: none !important; }
   }
+  /* PWA & Notifications Center */
+  .nav-badge {
+    min-width: 19px; height: 19px; padding: 0 6px; border-radius: 999px;
+    background: var(--danger); color: #fff; font-size: 10.5px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center; line-height: 1;
+  }
+  .mobile-bell-btn { position: relative; padding: 6px 8px; }
+  .mobile-bell-dot {
+    position: absolute; top: 3px; inset-inline-end: 3px; min-width: 15px; height: 15px;
+    padding: 0 4px; border-radius: 999px; background: var(--danger); color: #fff;
+    font-size: 9.5px; font-weight: 700; display: none; align-items: center; justify-content: center;
+  }
+  .mobile-bell-dot.show { display: inline-flex; }
+  .notif-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 14px 18px; border-radius: 22px;
+  }
+  .notif-banner.urgent {
+    background: rgba(239, 68, 68, 0.12) !important;
+    border: 1px solid rgba(239, 68, 68, 0.36) !important;
+  }
+  [data-theme="light"] .notif-banner.urgent {
+    background: rgba(254, 226, 226, 0.78) !important;
+    border-color: rgba(220, 38, 38, 0.34) !important;
+  }
+  .notif-card {
+    padding: 16px 18px; display: flex; flex-direction: column; gap: 8px;
+    transition: transform 0.18s var(--ease-out), border-color 0.18s ease;
+  }
+  .notif-card.unread { border-color: rgba(59, 130, 246, 0.42) !important; }
+  .notif-card.urgent { border-color: rgba(239, 68, 68, 0.44) !important; }
+  .notif-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .notif-body { font-size: 13.5px; line-height: 1.65; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+  .notif-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+  .pwa-chip {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px; width: 100%;
+    margin-top: 10px; padding: 9px 14px; border-radius: 999px; cursor: pointer;
+    background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16);
+    color: var(--text); font-size: 12.5px; font-weight: 600; transition: background 0.18s ease, transform 0.18s ease;
+  }
+  .pwa-chip:hover { background: rgba(255, 255, 255, 0.14); transform: translateY(-1px); }
+  [data-theme="light"] .pwa-chip {
+    background: rgba(255, 255, 255, 0.74); border-color: rgba(15, 23, 42, 0.10); color: #0f172a;
+  }
 </style>
 </head>
 <body>
@@ -2179,6 +2225,10 @@
       </button>
       <div id="mobile-logo-slot" style="display:flex;align-items:center"></div>
       <div style="display:flex;gap:6px;align-items:center">
+        <button type="button" class="btn btn-ghost btn-sm mobile-bell-btn" id="mobile-bell-btn" onclick="navigate('notifications')" aria-label="الإشعارات" style="display:none">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span class="mobile-bell-dot" id="mobile-bell-dot"></span>
+        </button>
         <button type="button" class="btn btn-ghost btn-sm" id="mobile-lang-btn" onclick="toggleLang()">EN</button>
         <button type="button" class="btn btn-ghost btn-sm" id="mobile-theme-btn" onclick="document.getElementById('theme-toggle-btn').click()" style="padding:6px 8px"></button>
       </div>
@@ -2230,6 +2280,7 @@
       <section class="page" id="page-lectures"></section>
       <section class="page" id="page-attendance"></section>
       <section class="page" id="page-reports"></section>
+      <section class="page" id="page-notifications"></section>
       <section class="page" id="page-accounts"></section>
       <section class="page" id="page-settings"></section>
       <footer class="vai-app-footer" aria-label="developed By :: Ali Sami - علي سامي">
@@ -2296,6 +2347,8 @@ const ICONS = {
   file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
+  bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+  phone: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><line x1="11" y1="18" x2="13" y2="18"/>',
   qr: '<rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M14 14h3v3h-3zM18 14h3v3M14 18v3h3M18 18h3v3"/>',
 };
 function icon(name, size = 18) {
@@ -2329,6 +2382,9 @@ function resetSessionState() {
   if (typeof stopAuthQrCam === 'function') stopAuthQrCam();
   document.getElementById('app-shell')?.classList.remove('student-app');
   document.body.classList.remove('student-mode');
+  const mbell = document.getElementById('mobile-bell-btn');
+  if (mbell) mbell.style.display = 'none';
+  if (typeof setUnreadBadge === 'function') setUnreadBadge(0);
   state.user = null;
   state.activeLectureId = null;
   state.selDeptId = null;
@@ -2603,6 +2659,7 @@ const NAV_SPECS = [
   ['lectures', 'Lectures', 'lectures', () => !state.user?.is_platform_developer && hasAny('manage_lectures','manage_assigned_lectures','record_attendance','view_department_data')],
   ['attendance', 'Attendance', 'attendance', () => !state.user?.is_platform_developer && hasAny('record_attendance','view_attendance','manage_attendance','view_own_attendance','view_own_records')],
   ['reports', 'Reports', 'reports', () => !state.user?.is_platform_developer && hasPerm('view_reports')],
+  ['notifications', 'Notifications', 'bell', () => state.user?.role === 'Student' || !!state.user?.is_platform_developer || hasAny('manage_settings','manage_students','manage_sections','manage_lectures')],
   ['master', 'Master Oversight', 'shield', () => !state.user?.is_platform_developer && !!state.user?.is_primary],
   ['accounts', 'Accounts', 'accounts', () => hasAny('manage_users','manage_roles','view_audit_logs')],
   ['settings', 'Settings', 'settings', () => true],
@@ -2616,7 +2673,9 @@ function buildNav() {
     const btn = document.createElement('button');
     btn.className = 'nav-item' + (allowed ? '' : ' hidden') + (key === 'departments' && state.deptMenuOpen ? ' expanded' : '');
     btn.dataset.page = key;
-    const chev = key === 'departments' ? `<span class="nav-chev">▾</span>` : '';
+    const chev = key === 'departments'
+      ? `<span class="nav-chev">▾</span>`
+      : (key === 'notifications' ? `<span class="nav-badge" id="nav-notif-badge" style="display:none">0</span>` : '');
     btn.innerHTML = `<span class="nav-lbl">${icon(ic, 17)}<span>${label}</span></span>${chev}`;
     btn.onclick = () => {
       if (key === 'departments') {
@@ -2768,7 +2827,7 @@ function navigate(key, opts = {}) {
   const loaders = {
     dashboard: loadDashboard, colleges: loadColleges, master: loadMaster,
     departments: loadDepartments, students: loadStudents, materials: loadMaterials, schedules: loadSchedules, subjects: loadSubjects,
-    lectures: loadLectures, attendance: loadAttendance, reports: loadReports, accounts: loadAccounts, settings: loadSettings,
+    lectures: loadLectures, attendance: loadAttendance, reports: loadReports, notifications: loadNotifications, accounts: loadAccounts, settings: loadSettings,
   };
   loaders[key]?.();
 }
@@ -2821,11 +2880,15 @@ async function showAuth() {
     screen.classList.remove('student-portal');
     card.classList.remove('student-card', 'is-success');
     screen.classList.add('active');
+    const hasOfflineCard = !!localStorage.getItem('vai_offline_card');
     card.innerHTML = `<div style="text-align:center;padding:12px 0">
       ${vaiLogoSVG(42)}
       <h2 style="margin-top:14px;font-size:18px">${ar ? 'تعذّر الاتصال بالخادم' : 'Unable to Reach Server'}</h2>
       <p class="muted" style="margin:8px 0 16px">${esc(err.message)}</p>
-      <button type="button" class="btn btn-primary" onclick="showAuth()">${ar ? 'إعادة المحاولة' : 'Retry'}</button>
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary" onclick="showAuth()">${ar ? 'إعادة المحاولة' : 'Retry'}</button>
+        ${hasOfflineCard ? `<button type="button" class="btn" onclick="openOfflineStudentCard()">${icon('qr', 15)} <span>${ar ? 'عرض بطاقة الحضور (بدون إنترنت)' : 'Show Offline QR Card'}</span></button>` : ''}
+      </div>
     </div>`;
     return;
   }
@@ -2966,7 +3029,8 @@ async function showAuth() {
             <span class="stu-feat-ico">${icon('calendar', 14)}</span>
             <span>${ar ? 'سجل وجدول' : 'Logs & Schedule'}</span>
           </div>
-        </div>`;
+        </div>
+        ${!isPwaStandalone() ? `<button type="button" class="pwa-chip stu-anim stu-d5" id="stu-login-install-btn" onclick="triggerPwaInstall()">${icon('phone', 15)}<span>${ar ? 'تثبيت بوابة الطالب كتطبيق على هاتفك' : 'Install Student Portal App'}</span></button>` : ''}`;
     } else {
       card.innerHTML = `
         ${staffPreviewNote}
@@ -3178,14 +3242,32 @@ function enterApp(user) {
   buildNav();
   const deptSpec = NAV_SPECS.find(x => x[0] === 'departments');
   if (deptSpec && deptSpec[3]()) refreshNavDeptTree();
+  const notifSpec = NAV_SPECS.find(x => x[0] === 'notifications');
+  const canNotif = !!(notifSpec && notifSpec[3]());
+  const mbell = document.getElementById('mobile-bell-btn');
+  if (mbell) mbell.style.display = canNotif ? 'inline-flex' : 'none';
   document.getElementById('app-shell').classList.add('active');
-  try { history.replaceState(_historySnapshot('dashboard'), '', '#dashboard'); } catch (_) {}
-  requestAnimationFrame(() => navigate('dashboard', { push: false }));
+  const rawHash = (window.location.hash || '').replace(/^#/, '');
+  const initialPage = (rawHash && document.getElementById('page-' + rawHash) && NAV_SPECS.some(x => x[0] === rawHash && x[3]())) ? rawHash : 'dashboard';
+  try { history.replaceState(_historySnapshot(initialPage), '', '#' + initialPage); } catch (_) {}
+  requestAnimationFrame(() => navigate(initialPage, { push: false }));
+  if (isStuApp) {
+    refreshUnreadBadge();
+    syncWebPushSilent();
+  }
+  updatePwaInstallButtons();
   if (user.is_platform_developer) initAutoSyncLoop();
 }
 
 document.getElementById('logout-btn').onclick = async () => {
   const wasStudent = state.user?.role === 'Student';
+  try {
+    if ('serviceWorker' in navigator && 'PushManager' in window) {
+      const reg = await navigator.serviceWorker.getRegistration('/');
+      const sub = await reg?.pushManager?.getSubscription();
+      if (sub?.endpoint) await api('/notifications/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {});
+    }
+  } catch (_) {}
   await api('/auth/logout', { method: 'POST' }).catch(() => {});
   resetSessionState();
   toast('Signed out.', 'info');
@@ -3261,13 +3343,46 @@ async function loadDashboard() {
     const ar = state.lang === 'ar';
     let profHTML = `<div class="glass" style="padding:28px"><div class="section-title">${ar ? 'حضورك الشخصي' : 'Your Attendance'}</div><p class="muted" style="margin-top:6px">${ar ? 'افتح قسم الحضور من القائمة الجانبية لعرض سجلاتك.' : 'Open the Attendance tab in the sidebar to view your attendance history.'}</p></div>`;
     try {
-      const [p, mats, mySched] = await Promise.all([
+      const [p, mats, mySched, inboxData] = await Promise.all([
         api('/students/me/profile'),
         api('/materials').catch(() => []),
         api('/schedules').catch(() => null),
+        api('/notifications/inbox').catch(() => ({ items: [], unread_count: 0, my_devices: 0 })),
       ]);
+      setUnreadBadge(inboxData?.unread_count || 0);
       const s = p.student, st = p.stats;
       const card = await api(`/students/${s.id}/id-card`).catch(() => null);
+      if (card) {
+        try { localStorage.setItem('vai_offline_card', JSON.stringify({ card, student: s, saved_at: Date.now() })); } catch (_) {}
+      }
+      const urgentUnreads = (inboxData?.items || []).filter(n => n.priority === 'urgent' && !n.is_read).slice(0, 2);
+      const urgentHTML = urgentUnreads.map(n => `<div class="glass notif-banner urgent stu-sec-anim" id="urgent-banner-${n.id}">
+        <div style="min-width:0;flex:1">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="badge b-absent">${ar ? 'إعلان عاجل' : 'Urgent'}</span>
+            <b>${esc(n.title)}</b>
+            <span class="muted" style="font-size:11.5px">· ${esc(n.sender_name || '')}</span>
+          </div>
+          <div class="notif-body" style="margin-top:6px;font-size:13px">${esc(n.body)}</div>
+        </div>
+        <button type="button" class="btn btn-sm" onclick="markNotifRead(${n.id}, true)">${icon('check', 14)} <span>${ar ? 'تمت القراءة' : 'Acknowledge'}</span></button>
+      </div>`).join('');
+      const pushState = await getWebPushClientState();
+      const pushBarHTML = (!pushState.subscribed && pushState.status !== 'denied' && pushState.status !== 'unsupported') ? `
+        <div class="glass notif-banner stu-sec-anim" id="stu-push-bar" style="animation-delay:40ms">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
+            <span class="kpi-ico">${icon('bell', 16)}</span>
+            <div style="min-width:0">
+              <div style="font-weight:700;font-size:13.5px">${pushState.needsIosInstall ? (ar ? 'ثبّت التطبيق لتصلك إشعارات الكلية' : 'Install App to Enable Push Alerts') : (ar ? 'تفعيل إشعارات الكلية والمحاضرات' : 'Enable College & Lecture Push Alerts')}</div>
+              <div class="muted" style="font-size:12px">${pushState.needsIosInstall ? (ar ? 'في آيفون: اضغط زر المشاركة ثم «إضافة إلى الشاشة الرئيسية» لتفعيل الإشعارات الفورية.' : 'On iPhone: tap Share then Add to Home Screen to receive push notifications.') : (ar ? 'تصلك تبليغات الكلية والمطور وتنبيهات الغياب فوراً على شاشة هاتفك.' : 'Receive college announcements and absence alerts directly on your device.')}</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${pushState.needsIosInstall
+              ? `<button type="button" class="btn btn-primary btn-sm" onclick="triggerPwaInstall()">${icon('phone', 14)} <span>${ar ? 'طريقة التثبيت' : 'How to Install'}</span></button>`
+              : `<button type="button" class="btn btn-primary btn-sm" onclick="enableWebPush(this)">${icon('bell', 14)} <span>${ar ? 'تفعيل الإشعارات' : 'Enable Push'}</span></button>`}
+          </div>
+        </div>` : '';
       const absPct = st.expected > 0 ? Math.round((1000 * st.absent) / st.expected) / 10 : 0;
       const warnTone = absPct >= 20 ? '' : absPct >= 15 ? 'tone-amber' : 'tone-blue';
       const warnColor = absPct >= 20 ? 'var(--danger)' : absPct >= 15 ? 'var(--amber)' : 'var(--cyan)';
@@ -3357,6 +3472,8 @@ async function loadDashboard() {
       </div>`;
       const instSub = [s.department, s.stage, s.section].filter(Boolean).join(' · ');
       profHTML = `
+        ${urgentHTML}
+        ${pushBarHTML}
         ${warnHTML}
         <div class="stu-hero-grid">
           ${qrCardHTML}
@@ -3394,12 +3511,17 @@ async function loadDashboard() {
           </div>
         </div>`;
     } catch (_) {}
+    const unreadCnt = state.unreadNotifs || 0;
     el.innerHTML = `<div class="hero-banner stu-sec-anim">
       <div>
         <div class="page-title">${ar ? 'مرحباً' : greet}، ${esc(state.user.name)}</div>
         <div class="page-sub">${ar ? 'بوابة الطالب — ملخص الحضور والبطاقة الرقمية' : 'Student Portal — Attendance & Digital ID'}</div>
       </div>
-      <button type="button" class="btn btn-primary btn-sm" onclick="openStudentTelegramBot(this)">${icon('send', 14)} <span>${ar ? 'ربط تيليجرام' : 'Connect Telegram'}</span></button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn btn-sm" onclick="navigate('notifications')">${icon('bell', 14)} <span>${ar ? 'الإشعارات' : 'Alerts'}</span>${unreadCnt ? `<span class="nav-badge">${unreadCnt}</span>` : ''}</button>
+        ${!isPwaStandalone() ? `<button type="button" class="btn btn-sm" onclick="triggerPwaInstall()">${icon('phone', 14)} <span>${ar ? 'تثبيت التطبيق' : 'Install App'}</span></button>` : ''}
+        <button type="button" class="btn btn-primary btn-sm" onclick="openStudentTelegramBot(this)">${icon('send', 14)} <span>${ar ? 'ربط تيليجرام' : 'Connect Telegram'}</span></button>
+      </div>
     </div>${profHTML}`;
     el.querySelectorAll('.stu-summary-rate[data-stu-fallback]').forEach(v => {
       if (v.dataset.stuFallback !== '—') {
@@ -6894,7 +7016,7 @@ const AR_DICT = {
   "Sign In": "تسجيل الدخول", "Verifying...": "جارٍ التحقق...", "Show": "إظهار", "Sign Out": "تسجيل الخروج",
   "Light Glass": "المظهر الفاتح", "Dark Glass": "المظهر الداكن",
   "Dashboard": "لوحة التحكم", "Colleges": "حسابات الكليات", "Departments": "الأقسام", "Materials": "الملفات والملازم", "Schedules": "الجدول الأسبوعي", "Students": "الطلاب", "Subjects": "المواد الدراسية", "Sections": "الشعب",
-  "Lectures": "المحاضرات", "Attendance": "الحضور", "Reports": "التقارير", "Master Oversight": "الرقابة الشاملة", "Accounts": "الحسابات", "Settings": "الإعدادات",
+  "Lectures": "المحاضرات", "Attendance": "الحضور", "Reports": "التقارير", "Notifications": "الإشعارات", "Master Oversight": "الرقابة الشاملة", "Accounts": "الحسابات", "Settings": "الإعدادات",
   "Welcome to VAI — Verified Attendance Intelligence": "مرحبًا بك في VAI — نظام الذكاء الموثّق للحضور الجامعي",
   "Refresh": "تحديث", "Total Students": "إجمالي الطلاب", "Present Today": "الحضور اليوم", "Absent Today": "الغياب اليوم",
   "Attendance Rate": "نسبة الحضور", "Active Lectures": "المحاضرات النشطة", "Daily Attendance": "الحضور اليومي",
@@ -7066,25 +7188,467 @@ function setLang(lang) {
 }
 function toggleLang() { setLang(state.lang === 'ar' ? 'en' : 'ar'); }
 
-/* ---------- PWA Service Worker & Install Prompt ---------- */
+/* ---------- PWA Install, Offline Card & Web Push Engine ---------- */
 let _deferredPwaPrompt = null;
+function isPwaStandalone() {
+  return !!(window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone === true);
+}
+function isIosDevice() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function updatePwaInstallButtons() {
+  const btn = document.getElementById('pwa-install-btn');
+  if (!btn) return;
+  const show = !isPwaStandalone() && (!!_deferredPwaPrompt || isIosDevice() || state.user?.role === 'Student');
+  btn.style.display = show ? 'inline-flex' : 'none';
+}
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
   _deferredPwaPrompt = e;
-  const btn = document.getElementById('pwa-install-btn');
-  if (btn) btn.style.display = 'inline-flex';
+  updatePwaInstallButtons();
 });
-async function installPwaApp() {
-  if (!_deferredPwaPrompt) return;
-  _deferredPwaPrompt.prompt();
-  await _deferredPwaPrompt.userChoice.catch(() => {});
+window.addEventListener('appinstalled', () => {
   _deferredPwaPrompt = null;
-  const btn = document.getElementById('pwa-install-btn');
-  if (btn) btn.style.display = 'none';
+  updatePwaInstallButtons();
+  document.getElementById('stu-login-install-btn')?.remove();
+  toast(state.lang === 'ar' ? 'تم تثبيت تطبيق VAI بنجاح!' : 'VAI App installed!', 'success');
+});
+async function installPwaApp() { return triggerPwaInstall(); }
+async function triggerPwaInstall() {
+  const ar = state.lang === 'ar';
+  if (_deferredPwaPrompt) {
+    _deferredPwaPrompt.prompt();
+    const res = await _deferredPwaPrompt.userChoice.catch(() => ({}));
+    if (res?.outcome === 'accepted') {
+      _deferredPwaPrompt = null;
+      updatePwaInstallButtons();
+    }
+    return;
+  }
+  const ios = isIosDevice();
+  openModal(
+    ar ? 'تثبيت تطبيق VAI على هاتفك' : 'Install VAI App',
+    ios
+      ? `<div style="display:flex;flex-direction:column;gap:12px;line-height:1.7">
+          <p class="muted" style="font-size:13px">${ar ? 'لتثبيت بوابة الطالب كتطبيق حقيقي على آيفون وتفعيل الإشعارات الفورية:' : 'To install on iPhone/iPad and enable push alerts:'}</p>
+          <div class="feed-row" style="margin:0"><b>1.</b> <span style="flex:1">${ar ? 'افتح الرابط في متصفح <b>Safari</b> واضغط على زر <b>المشاركة (Share ⬆️)</b> أسفل الشاشة.' : 'Open in Safari and tap the Share button.'}</span></div>
+          <div class="feed-row" style="margin:0"><b>2.</b> <span style="flex:1">${ar ? 'اختر <b>«إضافة إلى الشاشة الرئيسية» (Add to Home Screen)</b> ثم اضغط <b>إضافة</b>.' : 'Tap "Add to Home Screen", then Add.'}</span></div>
+          <div class="feed-row" style="margin:0"><b>3.</b> <span style="flex:1">${ar ? 'افتح التطبيق من الشاشة الرئيسية واضغط <b>«تفعيل الإشعارات»</b>.' : 'Launch from Home Screen and tap Enable Push.'}</span></div>
+          <div style="text-align:end;margin-top:4px"><button type="button" class="btn btn-primary btn-sm" onclick="closeModal()">${ar ? 'حسناً' : 'Got it'}</button></div>
+        </div>`
+      : `<div style="display:flex;flex-direction:column;gap:12px;line-height:1.7">
+          <p class="muted" style="font-size:13px">${ar ? 'يمكنك تثبيت بوابة الطالب كتطبيق على جهازك بخطوتين:' : 'Install the Student Portal app in 2 steps:'}</p>
+          <div class="feed-row" style="margin:0"><b>1.</b> <span style="flex:1">${ar ? 'افتح قائمة المتصفح (⋮ في Chrome/Edge).' : 'Open the browser menu (⋮ in Chrome/Edge).'}</span></div>
+          <div class="feed-row" style="margin:0"><b>2.</b> <span style="flex:1">${ar ? 'اختر <b>«تثبيت التطبيق» (Install app)</b> أو <b>«الإضافة إلى الشاشة الرئيسية»</b>.' : 'Choose "Install app" or "Add to Home Screen".'}</span></div>
+          <div style="text-align:end;margin-top:4px"><button type="button" class="btn btn-primary btn-sm" onclick="closeModal()">${ar ? 'حسناً' : 'Got it'}</button></div>
+        </div>`
+  );
 }
+
+function openOfflineStudentCard() {
+  const ar = state.lang === 'ar';
+  try {
+    const cached = JSON.parse(localStorage.getItem('vai_offline_card') || 'null');
+    if (!cached?.card || !cached?.student) {
+      toast(ar ? 'لا توجد بطاقة محفوظة على هذا الجهاز بعد.' : 'No offline card cached yet.', 'warning');
+      return;
+    }
+    const { front } = buildLuxuryCardFaces(cached.card, cached.student, ar);
+    openModal(
+      ar ? 'بطاقة الحضور (الوضع بدون إنترنت)' : 'Attendance Card (Offline)',
+      `<div style="display:flex;flex-direction:column;align-items:center;gap:12px">
+        <div class="vai-card-inline" style="width:100%" oncontextmenu="return false">${front}</div>
+        <div class="muted" style="font-size:12px;text-align:center">${ar ? 'يمكنك عرض هذا الرمز للأستاذ لتسجيل حضورك حتى بدون اتصال بالإنترنت.' : 'Show this QR code to your instructor even while offline.'}</div>
+      </div>`,
+      { wide: true }
+    );
+  } catch (_) {}
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+async function _getOrRegisterSw() {
+  if (!('serviceWorker' in navigator)) return null;
+  let reg = await navigator.serviceWorker.getRegistration('/').catch(() => null);
+  if (!reg) reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => null);
+  if (reg && !reg.active) {
+    await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise(r => setTimeout(r, 3000)),
+    ]).catch(() => {});
+  }
+  return reg;
+}
+
+async function getWebPushClientState() {
+  const iosNeedsInstall = isIosDevice() && !isPwaStandalone();
+  if (iosNeedsInstall) return { supported: true, subscribed: false, status: 'ios-install', needsIosInstall: true };
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    return { supported: false, subscribed: false, status: 'unsupported', needsIosInstall: false };
+  }
+  const perm = Notification.permission;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/');
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    return { supported: true, subscribed: !!(sub && perm === 'granted'), status: perm, needsIosInstall: false, sub };
+  } catch (_) {
+    return { supported: true, subscribed: false, status: perm, needsIosInstall: false };
+  }
+}
+
+async function syncWebPushSilent() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+    const reg = await _getOrRegisterSw();
+    if (!reg || !reg.pushManager) return;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const cfg = await api('/notifications/vapid-key').catch(() => null);
+      if (!cfg?.supported || !cfg?.public_key) return;
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(cfg.public_key),
+      });
+    }
+    if (sub) {
+      await api('/notifications/subscribe', { method: 'POST', body: sub.toJSON() }).catch(() => {});
+    }
+  } catch (_) {}
+}
+
+async function enableWebPush(btn) {
+  const ar = state.lang === 'ar';
+  if (isIosDevice() && !isPwaStandalone()) {
+    triggerPwaInstall();
+    return;
+  }
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    toast(ar ? 'متصفحك الحالي لا يدعم إشعارات Web Push.' : 'Your browser does not support Web Push.', 'warning');
+    return;
+  }
+  if (btn) btn.disabled = true;
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      toast(ar ? 'تم رفض إذن الإشعارات. يمكنك تفعيله من إعدادات المتصفح.' : 'Notification permission denied.', 'warning');
+      return;
+    }
+    const cfg = await api('/notifications/vapid-key');
+    if (!cfg?.supported || !cfg?.public_key) {
+      throw new Error(ar ? 'خادم الإشعارات غير جاهز حالياً.' : 'Push server not configured.');
+    }
+    const reg = await _getOrRegisterSw();
+    if (!reg || !reg.pushManager) {
+      throw new Error(ar ? 'تعذر تشغيل Service Worker في هذا المتصفح.' : 'Service Worker unavailable.');
+    }
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(cfg.public_key),
+      });
+    }
+    await api('/notifications/subscribe', { method: 'POST', body: sub.toJSON() });
+    document.getElementById('stu-push-bar')?.remove();
+    toast(ar ? 'تم تفعيل إشعارات التطبيق بنجاح! ستصلك تنبيهات الكلية فوراً.' : 'Push notifications enabled!', 'success');
+    if (state.page === 'notifications') loadNotifications();
+  } catch (err) {
+    toast(err.message || (ar ? 'تعذر تفعيل الإشعارات.' : 'Failed to enable push.'), 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function disableWebPush(btn) {
+  const ar = state.lang === 'ar';
+  if (btn) btn.disabled = true;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/');
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    if (sub) {
+      await api('/notifications/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {});
+      await sub.unsubscribe().catch(() => {});
+    }
+    toast(ar ? 'تم إيقاف إشعارات هذا الجهاز.' : 'Push notifications disabled for this device.', 'info');
+    if (state.page === 'notifications') loadNotifications();
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function setUnreadBadge(cnt) {
+  state.unreadNotifs = Number(cnt) || 0;
+  const navB = document.getElementById('nav-notif-badge');
+  if (navB) {
+    navB.textContent = state.unreadNotifs > 99 ? '99+' : String(state.unreadNotifs);
+    navB.style.display = state.unreadNotifs > 0 ? 'inline-flex' : 'none';
+  }
+  const mobDot = document.getElementById('mobile-bell-dot');
+  if (mobDot) {
+    mobDot.textContent = state.unreadNotifs > 9 ? '9+' : String(state.unreadNotifs);
+    mobDot.classList.toggle('show', state.unreadNotifs > 0);
+  }
+}
+
+async function refreshUnreadBadge() {
+  if (!state.user || state.user.role !== 'Student') return;
+  try {
+    const data = await api('/notifications/inbox');
+    setUnreadBadge(data?.unread_count || 0);
+  } catch (_) {}
+}
+
+async function markNotifRead(id, removeBanner = false) {
+  try {
+    await api(`/notifications/${id}/read`, { method: 'POST', body: {} });
+    if (removeBanner) document.getElementById(`urgent-banner-${id}`)?.remove();
+    setUnreadBadge(Math.max(0, (state.unreadNotifs || 0) - 1));
+    if (state.page === 'notifications') loadNotifications();
+  } catch (_) {}
+}
+
+async function markAllNotifsRead() {
+  try {
+    await api('/notifications/read-all', { method: 'POST', body: {} });
+    setUnreadBadge(0);
+    toast(state.lang === 'ar' ? 'تم تحديد جميع الإشعارات كمقروءة.' : 'All notifications marked as read.', 'success');
+    if (state.page === 'notifications') loadNotifications();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+/* ---------- Notifications Center Page (Student Inbox + Dev/College Broadcast) ---------- */
+async function loadNotifications() {
+  const el = document.getElementById('page-notifications');
+  const ar = state.lang === 'ar';
+  const u = state.user;
+  if (!u) return;
+
+  // Student View: Push Toggle + Inbox
+  if (u.role === 'Student') {
+    const [inbox, pushSt] = await Promise.all([
+      api('/notifications/inbox').catch(() => ({ items: [], unread_count: 0, my_devices: 0 })),
+      getWebPushClientState(),
+    ]);
+    setUnreadBadge(inbox.unread_count || 0);
+    const items = inbox.items || [];
+    const statusText = pushSt.subscribed
+      ? (ar ? 'مفعّلة على هذا الجهاز — ستصلك الإشعارات حتى لو التطبيق مغلق' : 'Active on this device')
+      : pushSt.needsIosInstall
+        ? (ar ? 'يتطلب التثبيت على الشاشة الرئيسية أولاً (آيفون/آيباد)' : 'Install to Home Screen first (iOS)')
+        : pushSt.status === 'denied'
+          ? (ar ? 'مرفوضة من إعدادات المتصفح — فعّل الإذن من إعدادات الموقع' : 'Blocked in browser settings')
+          : (ar ? 'غير مفعّلة بعد — اضغط لتفعيل إشعارات الكلية الفورية' : 'Not enabled yet');
+    const actionBtn = pushSt.subscribed
+      ? `<button type="button" class="btn btn-sm" onclick="disableWebPush(this)">${ar ? 'إيقاف على هذا الجهاز' : 'Disable'}</button>`
+      : pushSt.needsIosInstall
+        ? `<button type="button" class="btn btn-primary btn-sm" onclick="triggerPwaInstall()">${icon('phone', 14)} <span>${ar ? 'تثبيت التطبيق' : 'Install App'}</span></button>`
+        : `<button type="button" class="btn btn-primary btn-sm" onclick="enableWebPush(this)">${icon('bell', 14)} <span>${ar ? 'تفعيل الإشعارات' : 'Enable Push'}</span></button>`;
+
+    el.innerHTML = `
+      <div class="page-header stu-sec-anim">
+        <div>
+          <div class="page-title">${ar ? 'الإشعارات والتبليغات' : 'Notifications'}</div>
+          <div class="page-sub">${ar ? 'تبليغات الكلية والمطور وتنبيهات الحضور والغياب' : 'College announcements and attendance alerts'}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${(inbox.unread_count || 0) > 0 ? `<button type="button" class="btn btn-sm" onclick="markAllNotifsRead()">${icon('check', 14)} <span>${ar ? 'تحديد الكل كمقروء' : 'Mark All Read'}</span></button>` : ''}
+          ${!isPwaStandalone() ? `<button type="button" class="btn btn-sm" onclick="triggerPwaInstall()">${icon('phone', 14)} <span>${ar ? 'تثبيت التطبيق' : 'Install App'}</span></button>` : ''}
+        </div>
+      </div>
+      <div class="glass notif-banner stu-sec-anim">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
+          <span class="kpi-ico" style="color:${pushSt.subscribed ? 'var(--emerald)' : 'var(--cyan)'}">${icon('bell', 16)}</span>
+          <div style="min-width:0">
+            <div style="font-weight:700;font-size:13.5px">${ar ? 'حالة الإشعارات الفورية (Web Push)' : 'Push Notifications Status'}</div>
+            <div class="muted" style="font-size:12px">${statusText}</div>
+          </div>
+        </div>
+        ${actionBtn}
+      </div>
+      ${items.length ? `<div style="display:flex;flex-direction:column;gap:12px">${items.map(n => `
+        <div class="glass notif-card ${!n.is_read ? 'unread' : ''} ${n.priority === 'urgent' ? 'urgent' : ''}" ${!n.is_read ? `style="cursor:pointer" onclick="markNotifRead(${n.id})"` : ''}>
+          <div class="notif-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              ${n.priority === 'urgent' ? `<span class="badge b-absent">${ar ? 'عاجل' : 'Urgent'}</span>` : ''}
+              ${!n.is_read ? `<span class="badge b-scheduled">${ar ? 'جديد' : 'New'}</span>` : ''}
+              <b style="font-size:14.5px">${esc(n.title)}</b>
+            </div>
+            <span class="muted mono" style="font-size:11.5px">${esc(n.created_at)}</span>
+          </div>
+          <div class="notif-body">${esc(n.body)}</div>
+          <div class="notif-meta">
+            <span>${esc(n.sender_name || 'VAI')}</span>
+            ${n.sender_role ? `<span>· ${esc(n.sender_role)}</span>` : ''}
+            ${n.target_label ? `<span>· ${esc(n.target_label)}</span>` : ''}
+          </div>
+        </div>`).join('')}</div>`
+      : `<div class="glass empty-state">${icon('bell', 38)}<div class="section-title">${ar ? 'لا توجد إشعارات بعد' : 'No Notifications Yet'}</div><div class="muted">${ar ? 'عندما ترسل كليتك أو المطور إشعاراً سيظهر هنا فوراً.' : 'Announcements from your college will appear here.'}</div></div>`}`;
+    return;
+  }
+
+  // Developer & College Admin / Staff Broadcast Console
+  const isDev = !!u.is_platform_developer;
+  const [ov, colleges, depts, secs, stus] = await Promise.all([
+    api('/notifications/sent').catch(() => ({ stats: {}, items: [] })),
+    isDev ? api('/platform/colleges').catch(() => []) : Promise.resolve([]),
+    !isDev ? api('/departments').catch(() => []) : Promise.resolve([]),
+    !isDev ? api('/sections').catch(() => []) : Promise.resolve([]),
+    !isDev ? api('/students').catch(() => []) : Promise.resolve([]),
+  ]);
+  const st = ov.stats || {};
+  const items = ov.items || [];
+  const targetOpts = isDev
+    ? `<option value="all">${ar ? 'جميع طلاب المنصة (كل الكليات)' : 'All Platform Students'}</option>
+       <option value="college">${ar ? 'كلية محددة' : 'Specific College'}</option>`
+    : `<option value="college">${ar ? 'جميع طلاب الكلية' : 'All College Students'}</option>
+       <option value="department">${ar ? 'قسم محدد' : 'Specific Department'}</option>
+       <option value="section">${ar ? 'شعبة محددة' : 'Specific Section'}</option>
+       <option value="student">${ar ? 'طالب محدد' : 'Specific Student'}</option>`;
+
+  el.innerHTML = `
+    <div class="page-header">
+      <div>
+        <div class="page-title">${ar ? 'مركز الإشعارات للطلاب' : 'Student Notifications Center'}</div>
+        <div class="page-sub">${isDev ? (ar ? 'أرسل إشعارات فورية (Web Push) لجميع طلاب المنصة أو لكلية محددة' : 'Broadcast Web Push notifications across the platform or to a specific college') : (ar ? 'أرسل تبليغات وإشعارات فورية (Web Push) لطلاب كليتك أو قسم أو شعبة محددة' : 'Send instant Web Push announcements to your college students')}</div>
+      </div>
+      <button type="button" class="btn btn-sm" onclick="loadNotifications()">${ar ? 'تحديث' : 'Refresh'}</button>
+    </div>
+    <div class="kpi-grid cols-3">
+      <div class="glass kpi-card"><div class="kpi-label"><span>${ar ? 'الأجهزة المشتركة (Push)' : 'Subscribed Devices'}</span><span class="kpi-ico">${icon('phone', 16)}</span></div><div class="kpi-val">${st.subscribed_devices || 0}</div></div>
+      <div class="glass kpi-card"><div class="kpi-label"><span>${ar ? 'الطلاب المفعّلون للإشعارات' : 'Subscribed Students'}</span><span class="kpi-ico">${icon('students', 16)}</span></div><div class="kpi-val">${st.subscribed_students || 0}</div></div>
+      <div class="glass kpi-card"><div class="kpi-label"><span>${ar ? 'الإشعارات المرسلة' : 'Sent Announcements'}</span><span class="kpi-ico">${icon('bell', 16)}</span></div><div class="kpi-val">${st.total_sent || 0}</div></div>
+    </div>
+    <div class="glass" style="padding:20px">
+      <div class="section-title" style="margin-bottom:14px">${ar ? 'إرسال إشعار جديد للطلاب' : 'Send New Notification'}</div>
+      <form id="notif-send-form" style="display:flex;flex-direction:column;gap:12px">
+        <div class="split-2">
+          <div class="field" style="margin:0"><label class="field-lbl">${ar ? 'الفئة المستهدفة' : 'Target Audience'}</label>
+            <select name="target_type" id="notif-target-type">${targetOpts}</select>
+          </div>
+          <div class="field" style="margin:0"><label class="field-lbl">${ar ? 'الأولوية' : 'Priority'}</label>
+            <select name="priority">
+              <option value="normal">${ar ? 'إشعار عادي' : 'Normal Notification'}</option>
+              <option value="urgent">${ar ? 'عاجل ومثبّت أعلى شاشة الطالب' : 'Urgent (Pinned Banner)'}</option>
+            </select>
+          </div>
+        </div>
+        ${isDev ? `<div class="field" id="notif-pick-college" style="display:none;margin:0"><label class="field-lbl">${ar ? 'اختر الكلية' : 'Select College'}</label>
+          <select name="college_id"><option value="">—</option>${(colleges || []).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
+        </div>` : `
+        <div class="field" id="notif-pick-dept" style="display:none;margin:0"><label class="field-lbl">${ar ? 'اختر القسم' : 'Select Department'}</label>
+          <select name="department_id"><option value="">—</option>${(depts || []).map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select>
+        </div>
+        <div class="field" id="notif-pick-sec" style="display:none;margin:0"><label class="field-lbl">${ar ? 'اختر الشعبة' : 'Select Section'}</label>
+          <select name="section_id"><option value="">—</option>${(secs || []).map(s => `<option value="${s.id}">${esc(s.department ? `${s.department} — ${s.name}` : s.name)}</option>`).join('')}</select>
+        </div>
+        <div class="field" id="notif-pick-stu" style="display:none;margin:0"><label class="field-lbl">${ar ? 'اختر الطالب' : 'Select Student'}</label>
+          <select name="student_id"><option value="">—</option>${(stus || []).slice(0, 300).map(s => `<option value="${s.id}">${esc(s.full_name)} (${esc(s.student_number)})</option>`).join('')}</select>
+        </div>`}
+        <div class="field" style="margin:0"><label class="field-lbl">${ar ? 'عنوان الإشعار *' : 'Title *'}</label>
+          <input name="title" required maxlength="200" placeholder="${ar ? 'مثال: تنبيه بخصوص موعد المحاضرة أو الامتحان' : 'e.g. Important Schedule Update'}"/>
+        </div>
+        <div class="field" style="margin:0"><label class="field-lbl">${ar ? 'نص الإشعار *' : 'Message *'}</label>
+          <textarea name="body" required rows="3" maxlength="2000" placeholder="${ar ? 'اكتب تفاصيل التبليغ للطلاب...' : 'Write your message for students...'}"></textarea>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:4px">
+          <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
+            <input type="checkbox" name="also_telegram" value="1" style="width:16px;height:16px;flex-shrink:0;margin:0;accent-color:var(--cyan)"/>
+            <span>${ar ? 'إرسال نسخة أيضاً عبر بوت التليجرام للطلاب المرتبطين' : 'Also mirror to linked Telegram bot chats'}</span>
+          </label>
+          <button type="submit" class="btn btn-primary" id="notif-submit-btn">${icon('send', 15)} <span>${ar ? 'إرسال الإشعار الآن' : 'Send Notification'}</span></button>
+        </div>
+      </form>
+    </div>
+    <div class="glass" style="padding:20px">
+      <div class="section-title" style="margin-bottom:14px">${ar ? `سجل الإشعارات المرسلة (${items.length})` : `Sent History (${items.length})`}</div>
+      ${items.length ? `<div style="display:flex;flex-direction:column;gap:10px">${items.map(n => `
+        <div class="feed-row" style="flex-direction:column;align-items:stretch;gap:8px;margin:0">
+          <div class="notif-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              ${n.priority === 'urgent' ? `<span class="badge b-absent">${ar ? 'عاجل' : 'Urgent'}</span>` : ''}
+              <b>${esc(n.title)}</b>
+              <span class="code-pill">${esc(n.target_label)}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="muted mono" style="font-size:11.5px">${esc(n.created_at)}</span>
+              <button type="button" class="btn btn-danger btn-sm" onclick="deleteSentNotif(${n.id})">${ar ? 'حذف' : 'Delete'}</button>
+            </div>
+          </div>
+          <div class="notif-body" style="font-size:13px">${esc(n.body)}</div>
+          <div class="notif-meta">
+            <span>${ar ? `إشعار جهاز: ${n.push_sent}` : `Push: ${n.push_sent}`}</span>
+            ${n.telegram_sent ? `<span>· ${ar ? `تيليجرام: ${n.telegram_sent}` : `Telegram: ${n.telegram_sent}`}</span>` : ''}
+            <span>· ${ar ? `قرأه: ${n.read_count} طالب` : `Read: ${n.read_count}`}</span>
+          </div>
+        </div>`).join('')}</div>`
+      : `<div class="muted">${ar ? 'لم ترسل أي إشعارات بعد.' : 'No announcements sent yet.'}</div>`}
+    </div>`;
+
+  const sel = document.getElementById('notif-target-type');
+  const syncPickers = () => {
+    const v = sel?.value || '';
+    const toggle = (id, show) => { const x = document.getElementById(id); if (x) x.style.display = show ? '' : 'none'; };
+    toggle('notif-pick-college', v === 'college' && isDev);
+    toggle('notif-pick-dept', v === 'department');
+    toggle('notif-pick-sec', v === 'section');
+    toggle('notif-pick-stu', v === 'student');
+  };
+  if (sel) { sel.onchange = syncPickers; syncPickers(); }
+
+  document.getElementById('notif-send-form').onsubmit = async e => {
+    e.preventDefault();
+    const btn = document.getElementById('notif-submit-btn');
+    btn.disabled = true;
+    try {
+      const fd = Object.fromEntries(new FormData(e.target));
+      fd.also_telegram = !!e.target.querySelector('[name="also_telegram"]')?.checked;
+      const res = await api('/notifications/send', { method: 'POST', body: fd });
+      toast(
+        ar
+          ? `تم نشر الإشعار بنجاح! (وصول فوري: ${res.push_sent} جهاز${res.telegram_sent ? ` · تيليجرام: ${res.telegram_sent}` : ''})`
+          : `Notification sent! (Push: ${res.push_sent}${res.telegram_sent ? ` · Telegram: ${res.telegram_sent}` : ''})`,
+        'success'
+      );
+      loadNotifications();
+    } catch (err) {
+      toast(err.message, 'error');
+      btn.disabled = false;
+    }
+  };
+}
+
+async function deleteSentNotif(id) {
+  try {
+    await api(`/notifications/${id}`, { method: 'DELETE' });
+    toast(state.lang === 'ar' ? 'تم حذف الإشعار.' : 'Notification deleted.', 'warning');
+    loadNotifications();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+  });
+  navigator.serviceWorker.addEventListener('message', ev => {
+    const msg = ev.data || {};
+    if (msg.type === 'vai:push') {
+      const pl = msg.payload || {};
+      toast(pl.title ? `${pl.title}: ${pl.body || ''}` : (pl.body || 'إشعار جديد'), pl.priority === 'urgent' ? 'warning' : 'info');
+      refreshUnreadBadge();
+      if (state.page === 'notifications') loadNotifications();
+    } else if (msg.type === 'vai:open-notifications' && state.user) {
+      navigate('notifications');
+    }
   });
 }
 

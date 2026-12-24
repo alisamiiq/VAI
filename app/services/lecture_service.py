@@ -258,6 +258,9 @@ class LectureService(BaseService):
         tg = getattr(self.ctx, "telegram", None)
         if tg is not None:
             tg.notify_lecture_closed(lecture_id, closed_by_user_id=p.user_id)
+        nt = getattr(self.ctx, "notifications", None)
+        if nt is not None:
+            nt.notify_lecture_closed_push(lecture_id)
         return self.get(lecture_id)
 
     # ---- helpers ------------------------------------------------------------
