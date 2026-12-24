@@ -82,6 +82,10 @@ class TelegramService(BaseService):
         except Exception:
             return False
 
+    def _root_bot_token(self) -> str:
+        tok = clean(self.ctx.settings.value_for_college(None, "telegram_bot_token"))
+        return tok or clean(os.environ.get("TELEGRAM_BOT_TOKEN"))
+
     def bot_token(self) -> str:
         tok = clean(self._setting("telegram_bot_token"))
         if tok or self._is_college_scoped():
@@ -650,56 +654,57 @@ class TelegramService(BaseService):
             self._api("deleteMessage", {"chat_id": str(chat_id), "message_id": message_id})
 
     def create_student_deeplink(self, user_id: int, *, college_id: int | None = None) -> dict:
-        """Create a short, single-use, 15-minute Telegram deep link that logs the student in on /start."""
+        """Create a short, single-use, 15-minute Telegram deep link pointing to the MAIN VAI System bot."""
         import json as _json
         import secrets as _secrets
         import time as _time
         from app.models import Setting
 
-        col_tok = _college_ctx.set(college_id)
-        try:
-            bot_token = self.bot_token()
-            if not bot_token:
-                raise ValidationError("لم يتم إعداد بوت تيليجرام لهذه الكلية بعد. تواصل مع الإدارة.")
-            # Fetch & cache bot username per college/token
-            bot_username = ""
-            cache_key = f"tg_bot_un:{college_id if college_id is not None else 'root'}"
+        bot_token = self._root_bot_token()
+        if not bot_token:
+            raise ValidationError("لم يتم إعداد بوت VAI System الرئيسي بعد.")
+        # Fetch & cache MAIN bot username globally
+        bot_username = ""
+        cache_key = "tg_bot_un:root"
+        with self._app.db.session() as s:
+            row = s.get(Setting, cache_key)
+            if row is not None:
+                try:
+                    obj = _json.loads(row.value)
+                    if obj.get("tok_tail") == bot_token[-8:] and obj.get("username"):
+                        bot_username = str(obj["username"])
+                except Exception:
+                    pass
+        if not bot_username:
+            url = f"https://api.telegram.org/bot{bot_token}/getMe"
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=8.0) as resp:
+                    me = _json.loads(resp.read().decode("utf-8"))
+            except Exception:
+                me = self._api("getMe", timeout=8.0)
+            bot_username = str((me.get("result") or {}).get("username") or "").strip().lstrip("@")
+            if not bot_username:
+                raise VAIError("تعذّر الحصول على معرّف بوت VAI System الرئيسي. تأكد من صحة رمز البوت.")
             with self._app.db.session() as s:
                 row = s.get(Setting, cache_key)
-                if row is not None:
-                    try:
-                        obj = _json.loads(row.value)
-                        if obj.get("tok_tail") == bot_token[-8:] and obj.get("username"):
-                            bot_username = str(obj["username"])
-                    except Exception:
-                        pass
-            if not bot_username:
-                me = self._api("getMe", timeout=8.0)
-                bot_username = str((me.get("result") or {}).get("username") or "").strip().lstrip("@")
-                if not bot_username:
-                    raise VAIError("تعذّر الحصول على معرّف بوت تيليجرام. تأكد من صحة رمز البوت.")
-                with self._app.db.session() as s:
-                    row = s.get(Setting, cache_key)
-                    val = _json.dumps({"username": bot_username, "tok_tail": bot_token[-8:]})
-                    if row is None:
-                        s.add(Setting(key=cache_key, value=val))
-                    else:
-                        row.value = val
+                val = _json.dumps({"username": bot_username, "tok_tail": bot_token[-8:]})
+                if row is None:
+                    s.add(Setting(key=cache_key, value=val))
+                else:
+                    row.value = val
 
-            token = "stu_" + _secrets.token_urlsafe(18).replace("-", "").replace("_", "")[:24]
-            payload = _json.dumps({
-                "user_id": int(user_id),
-                "college_id": college_id,
-                "exp": int(_time.time()) + 900,
-            })
-            with self._app.db.session() as s:
-                s.add(Setting(key=f"tg_dl:{token}", value=payload))
-            return {
-                "url": f"https://t.me/{bot_username}?start={token}",
-                "bot_username": bot_username,
-            }
-        finally:
-            _college_ctx.reset(col_tok)
+        token = "stu_" + _secrets.token_urlsafe(18).replace("-", "").replace("_", "")[:24]
+        payload = _json.dumps({
+            "user_id": int(user_id),
+            "college_id": college_id,
+            "exp": int(_time.time()) + 900,
+        })
+        with self._app.db.session() as s:
+            s.add(Setting(key=f"tg_dl:{token}", value=payload))
+        return {
+            "url": f"https://t.me/{bot_username}?start={token}",
+            "bot_username": bot_username,
+        }
 
     def _consume_student_deeplink(self, chat_id: str, msg_id: int, token: str) -> None:
         import json as _json
