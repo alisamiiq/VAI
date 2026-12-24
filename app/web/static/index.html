@@ -376,6 +376,8 @@
     color: #f8fafc; border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 18px 40px rgba(0,0,0,0.42); }
   .vai-card-face::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: #2563eb; }
   .vai-card-back { transform: rotateY(180deg); }
+  .vai-card-inline { width: 100%; max-width: 440px; margin: 0 auto; position: relative; }
+  .vai-card-inline .vai-card-face { position: relative; inset: auto; width: 100%; height: auto; min-height: 248px; }
 
   /* Segmented Tabs */
   .tabs { display: inline-flex; gap: 4px; padding: 3px; border-radius: 9px; background: rgba(148,163,184,0.08); border: 1px solid var(--border); }
@@ -1509,7 +1511,7 @@ async function loadDashboard() {
         </b> — ${ar ? `نسبة غيابك الحالية ${absPct}% (${st.absent} من ${st.expected} محاضرة).` : `Current absence rate: ${absPct}% (${st.absent} of ${st.expected} lectures).`}
       </div>` : '';
       const cardFaces = card ? buildLuxuryCardFaces(card, s, ar) : null;
-      const qrCardHTML = card ? `<div class="glass" style="padding:18px;display:flex;flex-direction:column;align-items:center;gap:14px">
+      const qrCardHTML = card ? `<div class="glass" style="padding:20px;display:flex;flex-direction:column;align-items:center;gap:16px;margin-bottom:4px;overflow:hidden">
         <div style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <div>
             <div class="section-title">${ar ? 'بطاقة حضور المحاضرات الرقمية' : 'Digital Lecture Attendance Card'}</div>
@@ -1520,7 +1522,7 @@ async function loadDashboard() {
             <button type="button" class="btn btn-sm btn-primary" onclick="openStudentTelegramBot(this)">${icon('send', 14)} ${ar ? 'ربط حسابي ببوت تيليجرام' : 'Connect to Telegram Bot'}</button>
           </div>
         </div>
-        <div style="max-width:440px;width:100%;display:flex;justify-content:center">${cardFaces.front}</div>
+        <div class="vai-card-inline">${cardFaces.front}</div>
       </div>` : '';
       const subjRows = (p.by_subject || []).map(b => {
         const rate = b.rate ?? 0;

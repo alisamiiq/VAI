@@ -862,7 +862,6 @@ class TelegramService(BaseService):
             chat_id, msg_id, int(uid),
             banner="✅ <b>تم ربط حسابك ببوت تيليجرام تلقائياً!</b>\n\n",
         )
-        self._send_student_qr_card(chat_id, int(uid))
 
     def _send_welcome_unlinked(self, chat_id: str, msg_id: int) -> None:
         self._reply(
@@ -934,7 +933,6 @@ class TelegramService(BaseService):
                 f"📊 نسبة الحضور: <b>{rate_val:.1f}%</b> ({ov.get('attended', 0)}/{ov.get('expected', 0)})"
             )
             btns = [
-                [{"text": "🪪 بطاقة QR الخاصة بي", "callback_data": "stu:mycard"}],
                 [{"text": "📚 الملفات والملازم (PDF)", "callback_data": "mat:menu"}],
                 [{"text": "🔄 تحديث", "callback_data": "nav:menu"},
                  {"text": "🚪 خروج", "callback_data": "auth:logout"}],
@@ -1032,9 +1030,6 @@ class TelegramService(BaseService):
         elif ns == "sec":
             self._handle_sections(chat_id, msg_id, p, parts[1:])
         elif ns == "stu":
-            if parts[1:2] == ["mycard"] and p.role == "Student":
-                self._send_student_qr_card(chat_id, p.user_id)
-                return
             self._handle_students(chat_id, msg_id, p, parts[1:])
         elif ns == "subj":
             self._handle_subjects(chat_id, msg_id, p, parts[1:])
