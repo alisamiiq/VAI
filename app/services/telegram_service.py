@@ -550,6 +550,19 @@ class TelegramService(BaseService):
                 if cmd == "/start" and arg1 and arg1.startswith("stu_"):
                     self._consume_student_deeplink(chat_id, 0, arg1)
                     return
+                # Auto-recognize platform developer by configured admin chat ID
+                if self._is_root_admin_chat(chat_id):
+                    dev_uid = self._find_root_dev_user_id()
+                    if dev_uid:
+                        if link.user_id != dev_uid:
+                            self._set_state(chat_id, "", {}, user_id=dev_uid)
+                        self._show_main_menu(chat_id, 0, dev_uid, banner="👑 <b>تم التعرف عليك تلقائياً كمطور المنصة الرئيسي!</b>\n\n")
+                        return
+                # Promoted bot admin/supervisor shortcut
+                b_role = self._bot_role_for_chat(chat_id)
+                if b_role and not link.user_id:
+                    self._handle_bot_panel(chat_id, 0, None, ["menu"], {})
+                    return
                 if not link.user_id:
                     self._send_welcome_unlinked(chat_id, 0)
                     return
@@ -629,6 +642,20 @@ class TelegramService(BaseService):
                 return
             if link.state == "plat_col_apass":
                 self._try_delete(chat_id, user_msg_id)
+
+        # Allow promoted bot admins/supervisors to use bot:* panel even without a web account link
+        if data.startswith("bot:") and self._bot_role_for_chat(chat_id):
+            self._answer_cb(cb_id)
+            if link.user_id:
+                self._run_authed(chat_id, msg_id, link.user_id,
+                                 lambda p: self._handle_bot_panel(chat_id, msg_id, p, data.split(":")[1:], state_data))
+            else:
+                self._handle_bot_panel(chat_id, msg_id, None, data.split(":")[1:], state_data)
+            return
+
+        if text and not data and link.state == "bot_bc_msg" and self._bot_role_for_chat(chat_id) in ("developer", "admin"):
+            self._handle_bot_broadcast_preview(chat_id, state_data, text)
+            return
 
         if not link.user_id:
             if cb_id:
@@ -835,9 +862,11 @@ class TelegramService(BaseService):
             text = (
                 f"{banner}👑 <b>لوحة مطور المنصة الرئيسي — VAI</b>\n"
                 f"👤 مرحباً <b>{_esc(p.name)}</b> (<code>{_esc(p.username)}</code>)\n"
-                f"إنشاء وإدارة حسابات الكليات ومتابعة التفاصيل:"
+                f"إنشاء وإدارة حسابات الكليات، البوت، المشتركين، والإذاعة:"
             )
             btns = [
+                [{"text": "🤖 إدارة البوت والإحصائيات", "callback_data": "bot:menu"},
+                 {"text": "📣 إذاعة للجميع", "callback_data": "bot:bc"}],
                 [{"text": "📊 إحصائيات المنصة", "callback_data": "plat:overview"},
                  {"text": "🏫 الحسابات والكليات", "callback_data": "plat:cols"}],
                 [{"text": "➕ إنشاء حساب جديد", "callback_data": "plat:add_col"},
@@ -900,6 +929,8 @@ class TelegramService(BaseService):
             self._render_dashboard(chat_id, msg_id, p)
         elif ns == "plat":
             self._handle_platform(chat_id, msg_id, p, parts[1:])
+        elif ns == "bot":
+            self._handle_bot_panel(chat_id, msg_id, p, parts[1:], prev_state_data or {})
         elif ns == "set":
             self._handle_settings(chat_id, msg_id, p, parts[1:])
         elif data == "nav:master":
@@ -924,6 +955,311 @@ class TelegramService(BaseService):
             self._handle_reports(chat_id, msg_id, p, parts[1:])
         elif ns == "acc":
             self._handle_accounts(chat_id, msg_id, p, parts[1:])
+
+    # ---- Bot Admin, Stats, Subscribers & Broadcast Panel ---------------
+    def _root_admin_chat_id(self) -> str:
+        cid = clean(self.ctx.settings.value_for_college(None, "telegram_admin_chat_id"))
+        return cid or clean(os.environ.get("TELEGRAM_ADMIN_CHAT_ID"))
+
+    def _is_root_admin_chat(self, chat_id: str) -> bool:
+        target = self._root_admin_chat_id()
+        return bool(target and str(chat_id).strip() == target.strip())
+
+    def _find_root_dev_user_id(self) -> int | None:
+        with self._app.db.session() as s:
+            q = (
+                select(User.id)
+                .join(Role, User.role_id == Role.id)
+                .where(
+                    User.is_active.is_(True),
+                    User.college_id.is_(None),
+                    User.university_id.is_(None),
+                    Role.name == "Administrator",
+                )
+                .order_by(User.id.asc())
+                .limit(1)
+            )
+            uid = s.scalar(q)
+            return int(uid) if uid is not None else None
+
+    def _bot_admins_list(self) -> list[dict[str, str]]:
+        from app.models import Setting
+        with self._app.db.session() as s:
+            row = s.get(Setting, "tg_bot_admins")
+            if row is None:
+                return []
+            try:
+                val = json.loads(row.value)
+                return val if isinstance(val, list) else []
+            except Exception:
+                return []
+
+    def _save_bot_admins(self, items: list[dict[str, str]]) -> None:
+        from app.models import Setting
+        with self._app.db.session() as s:
+            row = s.get(Setting, "tg_bot_admins")
+            raw = json.dumps(items, ensure_ascii=False)
+            if row is None:
+                s.add(Setting(key="tg_bot_admins", value=raw))
+            else:
+                row.value = raw
+
+    def _bot_role_for_chat(self, chat_id: str, p=None) -> str | None:
+        cid = str(chat_id).strip()
+        if (p is not None and p.is_platform_developer) or self._is_root_admin_chat(cid):
+            return "developer"
+        for item in self._bot_admins_list():
+            if str(item.get("chat_id") or "").strip() == cid:
+                return "admin" if item.get("role") == "admin" else "supervisor"
+        return None
+
+    def _bot_subscriber_rows(self) -> list[dict[str, Any]]:
+        """Load every real Telegram subscriber with resolved role & last interaction."""
+        with self._app.db.session() as s:
+            links = list(s.scalars(select(TelegramLink).order_by(TelegramLink.last_interaction_at.desc())))
+            uids = {lk.user_id for lk in links if lk.user_id}
+            users_map: dict[int, tuple[User, str]] = {}
+            if uids:
+                for u, rname in s.execute(select(User, Role.name).join(Role, User.role_id == Role.id).where(User.id.in_(uids))):
+                    users_map[u.id] = (u, rname)
+            out: list[dict[str, Any]] = []
+            for lk in links:
+                u_info = users_map.get(lk.user_id) if lk.user_id else None
+                u_obj, rname = u_info if u_info else (None, "")
+                is_dev = bool(u_obj and u_obj.college_id is None and u_obj.university_id is None and rname == "Administrator")
+                cat = "dev" if is_dev else ("student" if rname == "Student" else ("staff" if u_obj else "unlinked"))
+                out.append({
+                    "chat_id": str(lk.chat_id),
+                    "name": (u_obj.name if u_obj else lk.telegram_name) or "مستخدم",
+                    "username": lk.telegram_username or "",
+                    "role": rname or "",
+                    "category": cat,
+                    "last_seen": lk.last_interaction_at,
+                })
+            return out
+
+    def _bot_target_chats(self, target: str) -> list[str]:
+        rows = self._bot_subscriber_rows()
+        if target == "students":
+            return [r["chat_id"] for r in rows if r["category"] == "student"]
+        if target == "staff":
+            return [r["chat_id"] for r in rows if r["category"] in ("staff", "dev")]
+        return [r["chat_id"] for r in rows]
+
+    def _handle_bot_panel(self, chat_id: str, msg_id: int, p, args: list[str],
+                          prev_state_data: dict[str, Any]) -> None:
+        role = self._bot_role_for_chat(chat_id, p)
+        if not role:
+            self._reply(chat_id, msg_id, "🚫 هذا القسم متاح للمطور وأدمنية البوت فقط.")
+            return
+        act = args[0] if args else "menu"
+        can_bc = role in ("developer", "admin")
+        is_dev = role == "developer"
+
+        if act == "menu":
+            rows = self._bot_subscriber_rows()
+            admins = self._bot_admins_list()
+            role_lbl = "المطور الرئيسي" if is_dev else ("أدمن البوت" if role == "admin" else "مشرف البوت")
+            text = (
+                f"🤖 <b>لوحة إدارة البوت — VAI System</b>\n"
+                f"🔑 الصلاحية: <b>{role_lbl}</b>\n\n"
+                f"👥 إجمالي المشتركين الحقيقيين: <b>{len(rows)}</b>\n"
+                f"🎓 الطلاب المرتبطون: <b>{sum(1 for r in rows if r['category']=='student')}</b>\n"
+                f"👮 الأدمنية والمشرفون: <b>{len(admins)}</b>"
+            )
+            btns: list[list[dict[str, str]]] = [
+                [{"text": "📈 إحصائيات البوت", "callback_data": "bot:stats"},
+                 {"text": "👥 قائمة المشتركين", "callback_data": "bot:subs:0"}],
+            ]
+            if can_bc:
+                btns.append([{"text": "📣 إذاعة رسالة للمشتركين", "callback_data": "bot:bc"}])
+            if is_dev:
+                btns.append([{"text": "👮 إدارة الأدمنية والمشرفين", "callback_data": "bot:admins"}])
+            if p is not None:
+                btns.append([{"text": "🔙 القائمة الرئيسية", "callback_data": "nav:menu"}])
+            self._reply(chat_id, msg_id, text, btns)
+            return
+
+        if act == "stats":
+            rows = self._bot_subscriber_rows()
+            now = datetime.now()
+            active_24h = sum(1 for r in rows if r["last_seen"] and (now - r["last_seen"]).total_seconds() <= 86400)
+            active_7d = sum(1 for r in rows if r["last_seen"] and (now - r["last_seen"]).total_seconds() <= 7 * 86400)
+            n_stu = sum(1 for r in rows if r["category"] == "student")
+            n_staff = sum(1 for r in rows if r["category"] == "staff")
+            n_dev = sum(1 for r in rows if r["category"] == "dev")
+            n_un = sum(1 for r in rows if r["category"] == "unlinked")
+            admins = self._bot_admins_list()
+            text = (
+                "📈 <b>إحصائيات مستخدمي البوت الحقيقية</b>\n\n"
+                f"👥 إجمالي المشتركين: <b>{len(rows)}</b>\n"
+                f"🎓 طلاب مرتبطون بحساب: <b>{n_stu}</b>\n"
+                f"👨‍🏫 أساتذة وإدارات كليات: <b>{n_staff}</b>\n"
+                f"👑 حساب المطور: <b>{n_dev}</b>\n"
+                f"🌐 زوار ضغطوا Start فقط: <b>{n_un}</b>\n\n"
+                f"⚡ نشط آخر 24 ساعة: <b>{active_24h}</b>\n"
+                f"🗓️ نشط آخر 7 أيام: <b>{active_7d}</b>\n"
+                f"👮 الأدمنية والمشرفون المعيّنون: <b>{len(admins)}</b>"
+            )
+            self._reply(chat_id, msg_id, text, [
+                [{"text": "👥 عرض المشتركين", "callback_data": "bot:subs:0"},
+                 {"text": "🔄 تحديث", "callback_data": "bot:stats"}],
+                [{"text": "🔙 لوحة البوت", "callback_data": "bot:menu"}],
+            ])
+            return
+
+        if act == "subs":
+            page = int(args[1]) if len(args) > 1 and args[1].isdigit() else 0
+            per = 10
+            rows = self._bot_subscriber_rows()
+            total = len(rows)
+            pages = max(1, (total + per - 1) // per)
+            page = max(0, min(page, pages - 1))
+            chunk = rows[page * per:(page + 1) * per]
+            cat_lbl = {"dev": "👑 مطور", "student": "🎓 طالب", "staff": "👨‍🏫 إدارة/أستاذ", "unlinked": "🌐 زائر"}
+            lines = [f"👥 <b>المشتركون في البوت ({total}) — صفحة {page + 1}/{pages}</b>\n"]
+            if not chunk:
+                lines.append("لا يوجد مشتركون مسجّلون بعد.")
+            for idx, r in enumerate(chunk, start=page * per + 1):
+                un = f"@{_esc(r['username'])}" if r["username"] else "بدون يوزر"
+                dt = r["last_seen"].strftime("%Y-%m-%d %H:%M") if r["last_seen"] else "—"
+                lines.append(f"{idx}. <b>{_esc(r['name'])}</b> ({un})\n    {cat_lbl.get(r['category'], '')} · ID: <code>{r['chat_id']}</code> · {dt}")
+            nav: list[dict[str, str]] = []
+            if page > 0:
+                nav.append({"text": "◀ السابق", "callback_data": f"bot:subs:{page - 1}"})
+            if page + 1 < pages:
+                nav.append({"text": "التالي ▶", "callback_data": f"bot:subs:{page + 1}"})
+            btns = ([nav] if nav else []) + [[{"text": "🔙 لوحة البوت", "callback_data": "bot:menu"}]]
+            self._reply(chat_id, msg_id, "\n".join(lines), btns)
+            return
+
+        if act == "bc":
+            if not can_bc:
+                self._reply(chat_id, msg_id, "🚫 الإذاعة متاحة للمطور وأدمن البوت فقط.")
+                return
+            rows = self._bot_subscriber_rows()
+            n_all = len(rows)
+            n_stu = sum(1 for r in rows if r["category"] == "student")
+            n_staff = sum(1 for r in rows if r["category"] in ("staff", "dev"))
+            self._reply(
+                chat_id, msg_id,
+                "📣 <b>قسم الإذاعة للمشتركين</b>\n\nاختر الفئة التي تريد إرسال الرسالة لها:",
+                [
+                    [{"text": f"📣 جميع المشتركين ({n_all})", "callback_data": "bot:bc_to:all"}],
+                    [{"text": f"🎓 الطلاب فقط ({n_stu})", "callback_data": "bot:bc_to:students"}],
+                    [{"text": f"👨‍🏫 الأساتذة والإدارة ({n_staff})", "callback_data": "bot:bc_to:staff"}],
+                    [{"text": "🔙 لوحة البوت", "callback_data": "bot:menu"}],
+                ],
+            )
+            return
+
+        if act == "bc_to":
+            if not can_bc:
+                self._reply(chat_id, msg_id, "🚫 غير مصرح.")
+                return
+            target = args[1] if len(args) > 1 and args[1] in ("all", "students", "staff") else "all"
+            self._set_state(chat_id, "bot_bc_msg", {"target": target})
+            self._reply(
+                chat_id, msg_id,
+                "✍️ <b>أرسل الآن نص رسالة الإذاعة:</b>\n"
+                "(ستظهر لك معاينة وتأكيد قبل الإرسال الفعلي)",
+                [[{"text": "❌ إلغاء", "callback_data": "bot:menu"}]],
+            )
+            return
+
+        if act == "bc_send":
+            if not can_bc:
+                self._reply(chat_id, msg_id, "🚫 غير مصرح.")
+                return
+            msg_text = str(prev_state_data.get("text") or "").strip()
+            target = str(prev_state_data.get("target") or "all")
+            if not msg_text:
+                self._reply(chat_id, msg_id, "⚠️ لا توجد رسالة إذاعة جاهزة. ابدأ من قسم الإذاعة.",
+                            [[{"text": "📣 الإذاعة", "callback_data": "bot:bc"}]])
+                return
+            cids = self._bot_target_chats(target)
+            sent = failed = 0
+            for tcid in cids:
+                res = self._send(tcid, msg_text)
+                if res.get("ok"):
+                    sent += 1
+                else:
+                    failed += 1
+            if p is not None:
+                with self._app.db.session() as s:
+                    self.audit(s, "telegram.broadcast", principal=p, details={"target": target, "sent": sent, "failed": failed})
+            self._reply(
+                chat_id, msg_id,
+                "✅ <b>تم إرسال الإذاعة بنجاح!</b>\n\n"
+                f"📨 تم الوصول إلى: <b>{sent}</b>\n"
+                f"⚠️ فشل الإرسال (محظور/مغلق): <b>{failed}</b>",
+                [[{"text": "📣 إذاعة جديدة", "callback_data": "bot:bc"},
+                  {"text": "🔙 لوحة البوت", "callback_data": "bot:menu"}]],
+            )
+            return
+
+        if act == "admins":
+            if not is_dev:
+                self._reply(chat_id, msg_id, "🚫 إدارة الأدمنية والمشرفين متاحة للمطور الرئيسي فقط.")
+                return
+            admins = self._bot_admins_list()
+            lines = ["👮 <b>أدمنية ومشرفو البوت</b>\n"]
+            btns = []
+            if not admins:
+                lines.append("لا يوجد أدمنية أو مشرفون مضافون بعد.")
+            for a in admins:
+                rl = "أدمن (إذاعة + إحصائيات)" if a.get("role") == "admin" else "مشرف (إحصائيات + مشتركين)"
+                nm = _esc(a.get("name") or a.get("chat_id") or "")
+                cid_a = str(a.get("chat_id") or "")
+                lines.append(f"• <b>{nm}</b> (<code>{cid_a}</code>)\n   {rl}")
+                btns.append([{"text": f"🗑 إزالة {nm}", "callback_data": f"bot:adm_del:{cid_a}"}])
+            btns.append([
+                {"text": "➕ إضافة أدمن", "callback_data": "bot:adm_add:admin"},
+                {"text": "➕ إضافة مشرف", "callback_data": "bot:adm_add:supervisor"},
+            ])
+            btns.append([{"text": "🔙 لوحة البوت", "callback_data": "bot:menu"}])
+            self._reply(chat_id, msg_id, "\n".join(lines), btns)
+            return
+
+        if act == "adm_add":
+            if not is_dev:
+                self._reply(chat_id, msg_id, "🚫 للمطور فقط.")
+                return
+            new_role = "admin" if (len(args) > 1 and args[1] == "admin") else "supervisor"
+            rl = "أدمن" if new_role == "admin" else "مشرف"
+            self._set_state(chat_id, "bot_adm_add", {"role": new_role})
+            self._reply(
+                chat_id, msg_id,
+                f"➕ <b>إضافة {rl} جديد في البوت</b>\n\n"
+                "أرسل الآن <b>معرّف تيليجرام (Chat ID)</b> للشخص، أو <b>@username</b> الخاص به (يجب أن يكون قد ضغط Start بالبوت مسبقاً):",
+                [[{"text": "❌ إلغاء", "callback_data": "bot:admins"}]],
+            )
+            return
+
+        if act == "adm_del":
+            if not is_dev:
+                self._reply(chat_id, msg_id, "🚫 للمطور فقط.")
+                return
+            del_cid = args[1] if len(args) > 1 else ""
+            admins = [a for a in self._bot_admins_list() if str(a.get("chat_id") or "") != del_cid]
+            self._save_bot_admins(admins)
+            self._handle_bot_panel(chat_id, msg_id, p, ["admins"], {})
+            return
+
+    def _handle_bot_broadcast_preview(self, chat_id: str, state_data: dict[str, Any], text: str) -> None:
+        target = str(state_data.get("target") or "all")
+        t_lbl = {"all": "جميع المشتركين", "students": "الطلاب فقط", "staff": "الأساتذة والإدارة"}.get(target, "جميع المشتركين")
+        count = len(self._bot_target_chats(target))
+        self._set_state(chat_id, "", {"target": target, "text": text})
+        self._send(
+            chat_id,
+            f"📣 <b>معاينة رسالة الإذاعة قبل الإرسال</b>\n"
+            f"🎯 الفئة: <b>{t_lbl}</b> (<b>{count}</b> مستلم)\n"
+            f"━━━━━━━━━━━━\n{text}\n━━━━━━━━━━━━\n"
+            "هل تريد إرسال هذه الرسالة الآن؟",
+            [[{"text": f"✅ تأكيد وإرسال ({count})", "callback_data": "bot:bc_send"}],
+             [{"text": "❌ إلغاء", "callback_data": "bot:menu"}]],
+        )
 
     # ---- Platform Console (Developer -> Isolated College Accounts) -----
     def _handle_platform(self, chat_id: str, msg_id: int, p, args: list[str]) -> None:
@@ -1687,6 +2023,41 @@ class TelegramService(BaseService):
 
     # ---- Text State Flows ----------------------------------------------
     def _handle_text_state(self, chat_id: str, p, state: str, state_data: dict[str, Any], text: str) -> None:
+        if state == "bot_bc_msg":
+            if self._bot_role_for_chat(chat_id, p) in ("developer", "admin"):
+                self._handle_bot_broadcast_preview(chat_id, state_data, text)
+            return
+
+        if state == "bot_adm_add":
+            self._set_state(chat_id, "", {})
+            if self._bot_role_for_chat(chat_id, p) != "developer":
+                self._send(chat_id, "🚫 للمطور فقط.")
+                return
+            q_val = text.strip().lstrip("@")
+            target_row = None
+            rows = self._bot_subscriber_rows()
+            for r in rows:
+                if r["chat_id"] == q_val or (r["username"] and r["username"].lower() == q_val.lower()):
+                    target_row = r
+                    break
+            new_cid = target_row["chat_id"] if target_row else (q_val if q_val.lstrip("-").isdigit() else "")
+            if not new_cid:
+                self._send(chat_id, "⚠️ لم يتم العثور على هذا المستخدم. أرسل Chat ID رقمي أو @username لمشترك ضغط Start في البوت.",
+                           [[{"text": "🔙 الأدمنية والمشرفون", "callback_data": "bot:admins"}]])
+                return
+            new_role = "admin" if state_data.get("role") == "admin" else "supervisor"
+            new_name = (target_row["name"] if target_row else new_cid)
+            new_un = (target_row["username"] if target_row else "")
+            admins = [a for a in self._bot_admins_list() if str(a.get("chat_id") or "") != new_cid]
+            admins.append({"chat_id": new_cid, "role": new_role, "name": new_name, "username": new_un})
+            self._save_bot_admins(admins)
+            rl = "أدمن" if new_role == "admin" else "مشرف"
+            self._send(new_cid, f"🎉 <b>تمت ترقيتك إلى {rl} في بوت VAI System!</b>\nأرسل /start لفتح لوحة الإدارة.",
+                       [[{"text": "🤖 فتح لوحة البوت", "callback_data": "bot:menu"}]])
+            self._send(chat_id, f"✅ تمت إضافة <b>{_esc(new_name)}</b> (<code>{new_cid}</code>) كـ <b>{rl}</b> بنجاح.",
+                       [[{"text": "👮 إدارة الأدمنية والمشرفين", "callback_data": "bot:admins"}]])
+            return
+
         if state == "stu_search":
             self._set_state(chat_id, "", {})
             self._render_student_search(chat_id, 0, p, text)
