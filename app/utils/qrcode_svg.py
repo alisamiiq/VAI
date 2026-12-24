@@ -216,6 +216,48 @@ def qr_svg(text: str, *, dark: str = "#0F172A", light: str = "#FFFFFF", quiet: i
     )
 
 
+def qr_png(
+    text: str,
+    *,
+    scale: int = 12,
+    quiet: int = 4,
+    dark: tuple[int, int, int] = (15, 23, 42),
+    light: tuple[int, int, int] = (255, 255, 255),
+) -> bytes:
+    """Render a crisp RGB PNG QR code using pure Python stdlib (zero external deps)."""
+    import struct
+    import zlib
+
+    mat = qr_matrix(text)
+    n = len(mat)
+    full = n + quiet * 2
+    px = max(4, int(scale))
+    size = full * px
+    dark_px = bytes(dark)
+    light_px = bytes(light)
+    blank_row = b"\x00" + (light_px * size)
+
+    raw_rows: list[bytes] = [blank_row] * (quiet * px)
+    for row in mat:
+        line = bytearray([0])
+        line.extend(light_px * (quiet * px))
+        for on in row:
+            line.extend((dark_px if on else light_px) * px)
+        line.extend(light_px * (quiet * px))
+        row_bytes = bytes(line)
+        for _ in range(px):
+            raw_rows.append(row_bytes)
+    raw_rows.extend([blank_row] * (quiet * px))
+
+    def _chunk(ctype: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    idat = zlib.compress(b"".join(raw_rows), level=6)
+    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+
+
 def student_qr_payload(student_number: str, secret: str = "VAI-QR-KEY") -> str:
     """Compact signed QR payload: ``VAI:STU:<student_number>:<8-char-tag>``."""
     num = student_number.strip()

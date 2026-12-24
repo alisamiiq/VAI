@@ -198,6 +198,86 @@ class TelegramService(BaseService):
         except Exception as exc:
             return {"ok": False, "description": str(exc)}
 
+    def _send_photo(self, chat_id: str, filename: str, png_bytes: bytes,
+                    caption: str = "", buttons: list[list[dict[str, str]]] | None = None,
+                    *, timeout: float = 20.0) -> dict[str, Any]:
+        token = self.bot_token()
+        if not token:
+            return {"ok": False, "description": "Telegram bot token is not configured."}
+        boundary = f"----VAIBoundary{uuid.uuid4().hex}"
+        parts: list[bytes] = []
+
+        def add_field(name: str, val: str) -> None:
+            parts.append(
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{val}\r\n".encode("utf-8")
+            )
+
+        add_field("chat_id", str(chat_id))
+        if caption:
+            add_field("caption", caption[:1024])
+            add_field("parse_mode", "HTML")
+        if buttons:
+            add_field("reply_markup", json.dumps({"inline_keyboard": buttons}, ensure_ascii=False))
+
+        parts.append(
+            (
+                f"--{boundary}\r\n"
+                f"Content-Disposition: form-data; name=\"photo\"; filename=\"{filename}\"\r\n"
+                f"Content-Type: image/png\r\n\r\n"
+            ).encode("utf-8")
+            + png_bytes
+            + b"\r\n"
+        )
+        parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+        body = b"".join(parts)
+
+        url = f"https://api.telegram.org/bot{token}/sendPhoto"
+        req = urllib.request.Request(
+            url, data=body, method="POST",
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                     "Content-Length": str(len(body))},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", "replace")
+            try:
+                return json.loads(raw)
+            except Exception:
+                return {"ok": False, "description": f"HTTP {exc.code}: {raw[:200]}"}
+        except Exception as exc:
+            return {"ok": False, "description": str(exc)}
+
+    def _send_student_qr_card(self, chat_id: str, user_id: int) -> None:
+        """Render the student's signed VAI QR card as a crisp PNG and send it as a Telegram photo."""
+        def _do(p) -> None:
+            if p is None or p.role != "Student":
+                return
+            from app.utils.qrcode_svg import qr_png, student_qr_payload
+            prof = self._app.students.profile()
+            st = prof["student"]
+            secret = self.ctx.config.auth_secret or "VAI-QR-KEY"
+            payload = student_qr_payload(st["student_number"], secret=secret)
+            png_bytes = qr_png(payload, scale=12, quiet=4)
+            caption = (
+                f"🪪 <b>بطاقة حضور المحاضرات — VAI</b>\n"
+                f"👤 <b>{_esc(st['full_name'])}</b>\n"
+                f"🆔 الرقم الجامعي: <code>{_esc(st['student_number'])}</code>\n"
+                f"🏢 القسم: {_esc(st['department'])}\n"
+                f"🏫 الشعبة: {_esc(st['section'])}"
+                + (f" · {_esc(st.get('stage'))}" if st.get("stage") else "")
+                + "\n\n💡 وجّه هذه الصورة لكاميرا الأستاذ لتسجيل حضورك فوراً."
+            )
+            self._send_photo(
+                chat_id, f"VAI_Card_{st['student_number']}.png", png_bytes, caption
+            )
+
+        try:
+            self._run_authed(chat_id, 0, user_id, _do)
+        except Exception as exc:
+            _log.warning("Could not send student QR card photo: %s", exc)
+
     def _send(self, chat_id: str, text: str, buttons: list[list[dict[str, str]]] | None = None) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "chat_id": str(chat_id),
@@ -776,6 +856,7 @@ class TelegramService(BaseService):
             chat_id, msg_id, int(uid),
             banner="✅ <b>تم ربط حسابك ببوت تيليجرام تلقائياً!</b>\n\n",
         )
+        self._send_student_qr_card(chat_id, int(uid))
 
     def _send_welcome_unlinked(self, chat_id: str, msg_id: int) -> None:
         self._reply(
@@ -847,6 +928,7 @@ class TelegramService(BaseService):
                 f"📊 نسبة الحضور: <b>{rate_val:.1f}%</b> ({ov.get('attended', 0)}/{ov.get('expected', 0)})"
             )
             btns = [
+                [{"text": "🪪 بطاقة QR الخاصة بي", "callback_data": "stu:mycard"}],
                 [{"text": "📚 الملفات والملازم (PDF)", "callback_data": "mat:menu"}],
                 [{"text": "🔄 تحديث", "callback_data": "nav:menu"},
                  {"text": "🚪 خروج", "callback_data": "auth:logout"}],
@@ -944,6 +1026,9 @@ class TelegramService(BaseService):
         elif ns == "sec":
             self._handle_sections(chat_id, msg_id, p, parts[1:])
         elif ns == "stu":
+            if parts[1:2] == ["mycard"] and p.role == "Student":
+                self._send_student_qr_card(chat_id, p.user_id)
+                return
             self._handle_students(chat_id, msg_id, p, parts[1:])
         elif ns == "subj":
             self._handle_subjects(chat_id, msg_id, p, parts[1:])
