@@ -3003,6 +3003,15 @@ async function renderScanner() {
     state.activeLectureId = openLecs.length ? (openLecs.find(l => l.status === 'active') || openLecs[0]).id : null;
   }
   const snap = state.activeLectureId ? await api(`/attendance/session/${state.activeLectureId}`).catch(() => null) : null;
+  window._scanSnap = snap ? {
+    lecture_id: snap.lecture?.id,
+    present: Number(snap.present || 0),
+    late: Number(snap.late || 0),
+    remaining: Number(snap.remaining || 0),
+    enrolled: Number(snap.enrolled || 0),
+    feed: Array.isArray(snap.feed) ? snap.feed.slice() : [],
+  } : null;
+  if (window._recentScans) window._recentScans.clear();
   const isLive = snap && snap.lecture.status === 'active';
   const mode = state.scanMode === 'nfc' ? 'nfc' : 'camera';
   state.scanMode = mode;
@@ -3095,6 +3104,45 @@ function setScanMode(mode) {
 }
 
 let _nfcAbort = null;
+const _recentScans = window._recentScans = new Map();
+const _SCAN_DEDUP_MS = 1800;
+
+function unlockScanAudio() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    const ctx = window._vaiAudio || (window._vaiAudio = new AC());
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  } catch (_) {}
+}
+function _shouldSkipScan(key) {
+  if (!key) return true;
+  const now = Date.now();
+  const last = _recentScans.get(key);
+  if (last && now - last < _SCAN_DEDUP_MS) return true;
+  _recentScans.set(key, now);
+  if (_recentScans.size > 160) {
+    for (const [k, t] of _recentScans) {
+      if (now - t > _SCAN_DEDUP_MS * 2) _recentScans.delete(k);
+    }
+  }
+  return false;
+}
+function _renderScanStatsAndFeed() {
+  const s = window._scanSnap;
+  if (!s) return;
+  const ar = state.lang === 'ar';
+  const statsEl = document.getElementById('sc-stats');
+  if (statsEl) {
+    statsEl.innerHTML = ar
+      ? `الحضور: <b>${s.present}</b> · متأخر: <b>${s.late}</b> · المتبقي: <b>${s.remaining}</b> / ${s.enrolled}`
+      : `Present: <b>${s.present}</b> · Late: <b>${s.late}</b> · Remaining: <b>${s.remaining}</b> / ${s.enrolled}`;
+  }
+  const feedEl = document.getElementById('sc-feed');
+  if (feedEl) {
+    feedEl.innerHTML = s.feed.slice(0, 80).map(r => `<tr><td>${esc(r.student)}</td><td>${esc(String(r.time || '').slice(11, 16))}</td><td><span class="badge b-${r.status}">${r.status}</span></td></tr>`).join('') || '<tr><td colspan="3" class="muted">No scans yet</td></tr>';
+  }
+}
+
 function stopNfcReader() {
   if (_nfcAbort) { try { _nfcAbort.abort(); } catch (_) {} _nfcAbort = null; }
   const btn = document.getElementById('nfc-toggle-btn');
@@ -3102,6 +3150,7 @@ function stopNfcReader() {
 }
 async function toggleNfcReader() {
   const ar = state.lang === 'ar';
+  unlockScanAudio();
   if (_nfcAbort) { stopNfcReader(); return; }
   if (!('NDEFReader' in window)) {
     toast(ar ? 'متصفح هذا الجهاز لا يدعم Web NFC المباشر (يعمل على Android Chrome، أو استخدم قارئ NFC USB أدناه).' : 'Web NFC requires Android Chrome; use USB NFC input below.', 'warning');
@@ -3114,7 +3163,7 @@ async function toggleNfcReader() {
     await ndef.scan({ signal: _nfcAbort.signal });
     const btn = document.getElementById('nfc-toggle-btn');
     if (btn) btn.textContent = ar ? 'إيقاف قارئ NFC' : 'Stop NFC Reader';
-    toast(ar ? 'قارئ NFC مفعّل — قرّب بطاقة الطالب من الهاتف.' : 'NFC Reader active — tap student card.', 'success');
+    toast(ar ? 'وضع القراءة السريعة NFC مفعّل — مرّر بطاقات الطلبة تباعًا.' : 'Rapid NFC active — tap student cards.', 'success');
     ndef.onreading = ev => {
       let txt = '';
       try {
@@ -3140,26 +3189,27 @@ async function toggleNfcReader() {
     toast(err.message || 'NFC error', 'error');
   }
 }
-async function triggerNfcScan(forcedUid = null, forcedPayload = '') {
+function triggerNfcScan(forcedUid = null, forcedPayload = '') {
   const ar = state.lang === 'ar';
   if (!state.activeLectureId) { toast(ar ? 'اختر محاضرة أولًا.' : 'Select a lecture first.', 'warning'); return; }
+  unlockScanAudio();
   const inp = document.getElementById('nfc-scan-in');
   const uid = (forcedUid !== null ? forcedUid : (inp?.value || '')).trim();
   const payload = (forcedPayload || '').trim();
-  if (inp && forcedUid === null) inp.value = '';
+  if (inp && forcedUid === null) { inp.value = ''; inp.focus(); }
   if (!uid && !payload) return;
-  const ring = document.getElementById('scanner-ring'), head = document.getElementById('sc-head'), sub = document.getElementById('sc-sub');
+  const dedupKey = `nfc:${payload || uid}`;
+  if (_shouldSkipScan(dedupKey)) return;
+  const ring = document.getElementById('scanner-ring'), head = document.getElementById('sc-head');
   setRingState(ring, 'state-scanning');
-  head.textContent = ar ? 'جارٍ قراءة بطاقة NFC...' : 'Reading NFC Card...'; head.style.color = 'var(--violet)';
-  sub.textContent = ar ? 'جارٍ التحقق من البطاقة' : 'Verifying NFC card';
-  try {
-    const res = await api('/attendance/scan-nfc', { method: 'POST', body: { lecture_id: state.activeLectureId, nfc_uid: uid, qr_payload: payload } });
-    await showScanOutcome(res);
-  } catch (err) { toast(err.message, 'error'); }
-  inp?.focus();
+  if (head) { head.textContent = ar ? 'جارٍ التحقق...' : 'Verifying...'; head.style.color = 'var(--violet)'; }
+  const lid = state.activeLectureId;
+  api('/attendance/scan-nfc', { method: 'POST', body: { lecture_id: lid, nfc_uid: uid, qr_payload: payload } })
+    .then(res => showScanOutcome(res, lid))
+    .catch(err => { _recentScans.delete(dedupKey); toast(err.message, 'error'); });
 }
 
-let _camStream = null, _camLoopId = null, _lastQr = { code: '', at: 0 };
+let _camStream = null, _camLoopId = null, _qrDetector = null;
 async function populateCameraList() {
   const sel = document.getElementById('cam-sel');
   if (!sel || !navigator.mediaDevices?.enumerateDevices) return;
@@ -3184,12 +3234,13 @@ function stopQrCamera() {
 async function toggleQrCamera() {
   if (_camStream) { stopQrCamera(); return; }
   if (!navigator.mediaDevices?.getUserMedia) { toast('Camera API is not available in this browser.', 'error'); return; }
+  unlockScanAudio();
   const sel = document.getElementById('cam-sel'), video = document.getElementById('qr-video'), canvas = document.getElementById('qr-canvas'), box = document.getElementById('cam-box'), btn = document.getElementById('cam-toggle-btn'), st = document.getElementById('cam-status');
   try {
     const devId = sel?.value;
     const constraints = devId
-      ? { video: { deviceId: { exact: devId }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }
-      : { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
+      ? { video: { deviceId: { exact: devId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false }
+      : { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false };
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia(constraints);
@@ -3200,41 +3251,73 @@ async function toggleQrCamera() {
       stream.getTracks().forEach(t => t.stop());
       return;
     }
+    // Try continuous autofocus when supported for instant QR lock
+    try {
+      const vt = stream.getVideoTracks()[0];
+      const caps = vt?.getCapabilities?.();
+      if (caps?.focusMode?.includes('continuous')) {
+        vt.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+      }
+    } catch (_) {}
     _camStream = stream;
     video.srcObject = _camStream;
     await video.play();
     if (!_camStream) return;
     if (box) box.classList.add('live');
     if (btn) btn.textContent = state.lang === 'ar' ? 'إيقاف الكاميرا' : 'Stop Camera';
-    if (st) { st.style.display = 'block'; st.textContent = state.lang === 'ar' ? 'وجّه بطاقة QR أمام الكاميرا...' : 'Hold QR card in front of camera...'; }
-    await ensureJsQR();
-    if (!_camStream) return;
-    await populateCameraList();
+    const ar = state.lang === 'ar';
 
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    let lastTick = 0;
-    const scanFrame = async (ts) => {
-      if (!_camStream) return;
-      if (ts - lastTick >= 120 && video.readyState >= 2 && video.videoWidth > 0) {
-        lastTick = ts;
-        const scale = Math.min(1, 640 / video.videoWidth);
-        const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
-        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-        ctx.drawImage(video, 0, 0, w, h);
-        const img = ctx.getImageData(0, 0, w, h);
-        let val = '';
-        if (typeof window.jsQR === 'function') {
-          const hit = window.jsQR(img.data, w, h, { inversionAttempts: 'attemptBoth' });
-          if (hit && hit.data) val = hit.data.trim();
+    // Prefer GPU/native BarcodeDetector (~3-8ms/frame); fall back to tuned jsQR (~25-40ms/frame)
+    let useNative = false;
+    if (typeof window.BarcodeDetector === 'function') {
+      try {
+        if (!_qrDetector) {
+          const fmts = await window.BarcodeDetector.getSupportedFormats?.();
+          if (!fmts || fmts.includes('qr_code')) {
+            _qrDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
+          }
         }
-        if (val) {
-          const now = Date.now();
-          if (val !== _lastQr.code || now - _lastQr.at > 2600) {
-            _lastQr = { code: val, at: now };
-            if (st) { st.textContent = (state.lang === 'ar' ? 'تمت القراءة: ' : 'Detected: ') + val; st.style.color = '#34d399'; }
-            const inp = document.getElementById('qr-scan-in');
-            if (inp) { inp.value = val; await triggerQrScan(); }
-            setTimeout(() => { if (st && _camStream) { st.textContent = state.lang === 'ar' ? 'وجّه رمز QR أمام الكاميرا...' : 'Hold QR code in front of camera...'; st.style.color = '#38bdf8'; } }, 1800);
+        if (_qrDetector) useNative = true;
+      } catch (_) { _qrDetector = null; }
+    }
+    if (st) {
+      st.style.display = 'block';
+      st.textContent = ar ? (useNative ? 'المسح الفائق مفعّل — مرّر بطاقات QR...' : 'المسح السريع مفعّل — مرّر بطاقات QR...') : (useNative ? 'Turbo QR active — hold cards...' : 'Fast QR active — hold cards...');
+    }
+    if (!useNative) {
+      await ensureJsQR();
+      if (!_camStream) return;
+    }
+    populateCameraList();
+
+    const ctx = useNative ? null : canvas.getContext('2d', { willReadFrequently: true });
+    let lastTick = 0, detectBusy = false, frameCount = 0;
+    const scanFrame = (ts) => {
+      if (!_camStream) return;
+      if (video.readyState >= 2 && video.videoWidth > 0) {
+        if (useNative && _qrDetector && !detectBusy && ts - lastTick >= 28) {
+          lastTick = ts;
+          detectBusy = true;
+          _qrDetector.detect(video).then(codes => {
+            if (codes && codes.length) {
+              for (const c of codes) {
+                const val = (c.rawValue || '').trim();
+                if (val) dispatchQrInstant(val, st);
+              }
+            }
+          }).catch(() => { useNative = false; }).finally(() => { detectBusy = false; });
+        } else if (!useNative && typeof window.jsQR === 'function' && ts - lastTick >= 40) {
+          lastTick = ts;
+          frameCount++;
+          const scale = Math.min(1, 480 / video.videoWidth);
+          const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
+          if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+          ctx.drawImage(video, 0, 0, w, h);
+          const img = ctx.getImageData(0, 0, w, h);
+          const hit = window.jsQR(img.data, w, h, { inversionAttempts: (frameCount % 10 === 0) ? 'attemptBoth' : 'dontInvert' });
+          if (hit && hit.data) {
+            const val = hit.data.trim();
+            if (val) dispatchQrInstant(val, st);
           }
         }
       }
@@ -3248,20 +3331,27 @@ async function toggleQrCamera() {
   }
 }
 
-async function triggerQrScan() {
+function dispatchQrInstant(val, st) {
+  const dedupKey = `qr:${val}`;
+  if (_shouldSkipScan(dedupKey)) return;
+  if (st) {
+    st.textContent = (state.lang === 'ar' ? 'تم التقاط البطاقة!' : 'Captured!');
+    st.style.color = '#34d399';
+  }
+  triggerQrScan(val, dedupKey);
+}
+
+function triggerQrScan(forcedCode = null, dedupKey = null) {
   const inp = document.getElementById('qr-scan-in');
-  const code = (inp?.value || '').trim();
+  const code = (forcedCode !== null ? forcedCode : (inp?.value || '')).trim();
   if (!code) return;
-  inp.value = '';
-  const ring = document.getElementById('scanner-ring'), head = document.getElementById('sc-head'), sub = document.getElementById('sc-sub');
-  setRingState(ring, 'state-scanning');
-  if (head) { head.textContent = state.lang === 'ar' ? 'جارٍ قراءة رمز QR...' : 'Scanning QR Code...'; head.style.color = 'var(--violet)'; }
-  if (sub) sub.textContent = state.lang === 'ar' ? 'جارٍ التحقق من بطاقة الحضور' : 'Verifying Student ID Card';
-  await new Promise(r => setTimeout(r, 220));
-  try {
-    const res = await api('/attendance/scan-qr', { method: 'POST', body: { lecture_id: state.activeLectureId, qr_payload: code } });
-    await showScanOutcome(res);
-  } catch (err) { toast(err.message, 'error'); }
+  if (inp) inp.value = '';
+  const lid = state.activeLectureId;
+  if (!lid) return;
+  const key = dedupKey || `qr:${code}`;
+  api('/attendance/scan-qr', { method: 'POST', body: { lecture_id: lid, qr_payload: code } })
+    .then(res => showScanOutcome(res, lid))
+    .catch(err => { _recentScans.delete(key); toast(err.message, 'error'); });
 }
 
 function setRingState(el, st) {
@@ -3271,17 +3361,25 @@ function setRingState(el, st) {
 }
 
 function playScanTone(kind) {
+  try {
+    if (navigator.vibrate) {
+      if (kind === 'success') navigator.vibrate(35);
+      else if (kind === 'warning') navigator.vibrate([30, 40, 30]);
+      else navigator.vibrate(90);
+    }
+  } catch (_) {}
   if (state.soundMuted) return;
   try {
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
     const ctx = window._vaiAudio || (window._vaiAudio = new AC());
-    const freqs = kind === 'success' ? [660, 880] : kind === 'warning' ? [440, 390] : [260];
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    const freqs = kind === 'success' ? [740, 988] : kind === 'warning' ? [440, 380] : [250];
     freqs.forEach((f, idx) => {
       const osc = ctx.createOscillator(), g = ctx.createGain();
       osc.type = 'sine'; osc.frequency.value = f;
-      const t0 = ctx.currentTime + idx * 0.09;
-      g.gain.setValueAtTime(0.001, t0); g.gain.exponentialRampToValueAtTime(0.11, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
-      osc.connect(g); g.connect(ctx.destination); osc.start(t0); osc.stop(t0 + 0.15);
+      const t0 = ctx.currentTime + idx * 0.055;
+      g.gain.setValueAtTime(0.001, t0); g.gain.exponentialRampToValueAtTime(0.12, t0 + 0.012); g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.09);
+      osc.connect(g); g.connect(ctx.destination); osc.start(t0); osc.stop(t0 + 0.095);
     });
   } catch (_) {}
 }
@@ -3317,39 +3415,50 @@ function localizeScanResult(res) {
   return { title: titles[res.outcome] || res.title, message: msg, status: stMap[res.status] || res.status || '' };
 }
 
-async function showScanOutcome(res) {
+function showScanOutcome(res, expectedLectureId = null) {
+  if (expectedLectureId && state.activeLectureId !== expectedLectureId) return;
   const ring = document.getElementById('scanner-ring'), head = document.getElementById('sc-head'), sub = document.getElementById('sc-sub'), box = document.getElementById('sc-result');
+  const st = document.getElementById('cam-status');
   const ar = state.lang === 'ar';
   const loc = localizeScanResult(res);
   if (res.ok) {
     playScanTone('success');
-    setRingState(ring, 'state-success'); head.textContent = ar ? 'تم التحقق بنجاح' : 'SUCCESS'; head.style.color = 'var(--emerald)';
-    sub.textContent = `${res.student.full_name} · ${loc.status}`;
-    box.innerHTML = `<b style="color:var(--emerald)">${ar ? 'تم تسجيل الحضور' : 'VERIFIED'}</b> | <b>${esc(res.student.full_name)}</b> (${esc(res.student.student_number)}) · ${esc(res.lecture.subject_code)} · ${esc(res.student.section)} · <b>${esc(loc.status.toUpperCase())}</b>`;
-    toast((ar ? 'تم تسجيل حضور: ' : 'Attendance recorded: ') + res.student.full_name, 'success');
-    const lid = res.lecture?.id || state.activeLectureId;
-    if (lid) {
-      const snap = await api(`/attendance/session/${lid}`);
-      document.getElementById('sc-stats').innerHTML = ar
-        ? `الحضور: <b>${snap.present}</b> · متأخر: <b>${snap.late}</b> · المتبقي: <b>${snap.remaining}</b> / ${snap.enrolled}`
-        : `Present: <b>${snap.present}</b> · Late: <b>${snap.late}</b> · Remaining: <b>${snap.remaining}</b> / ${snap.enrolled}`;
-      document.getElementById('sc-feed').innerHTML = snap.feed.map(r => `<tr><td>${esc(r.student)}</td><td>${esc(String(r.time).slice(11,16))}</td><td><span class="badge b-${r.status}">${r.status}</span></td></tr>`).join('');
+    setRingState(ring, 'state-success');
+    if (head) { head.textContent = ar ? 'تم التحقق بنجاح' : 'SUCCESS'; head.style.color = 'var(--emerald)'; }
+    if (sub) sub.textContent = `${res.student.full_name} · ${loc.status}`;
+    if (box) box.innerHTML = `<b style="color:var(--emerald)">${ar ? 'تم تسجيل الحضور' : 'VERIFIED'}</b> | <b>${esc(res.student.full_name)}</b> (${esc(res.student.student_number)}) · ${esc(res.student.section)} · <b>${esc(loc.status)}</b>`;
+    if (st) { st.textContent = `✓ ${res.student.full_name}`; st.style.color = '#34d399'; }
+    // Instant local counter & feed update (zero extra HTTP round-trip!)
+    if (window._scanSnap && (!window._scanSnap.lecture_id || window._scanSnap.lecture_id === (res.lecture?.id || state.activeLectureId))) {
+      if (res.status === 'late') window._scanSnap.late += 1;
+      else window._scanSnap.present += 1;
+      if (window._scanSnap.remaining > 0) window._scanSnap.remaining -= 1;
+      window._scanSnap.feed.unshift({
+        student: res.student.full_name,
+        time: res.recorded_at || new Date().toISOString(),
+        status: res.status || 'present',
+      });
+      _renderScanStatsAndFeed();
     }
   } else if (['duplicate','not_assigned','inactive'].includes(res.outcome)) {
     playScanTone('warning');
-    setRingState(ring, 'state-warning'); head.textContent = loc.title; head.style.color = 'var(--amber)';
-    sub.textContent = loc.message; box.innerHTML = `<b style="color:var(--amber)">${esc(loc.title)}</b> — ${esc(loc.message)}`;
-    toast(loc.title, 'warning');
+    setRingState(ring, 'state-warning');
+    if (head) { head.textContent = loc.title; head.style.color = 'var(--amber)'; }
+    if (sub) sub.textContent = loc.message;
+    if (box) box.innerHTML = `<b style="color:var(--amber)">${esc(loc.title)}</b> — ${esc(loc.message)}`;
+    if (st) { st.textContent = loc.title; st.style.color = '#fbbf24'; }
   } else {
     playScanTone('error');
-    setRingState(ring, 'state-error'); head.textContent = loc.title; head.style.color = 'var(--danger)';
-    sub.textContent = loc.message; box.innerHTML = `<b style="color:var(--danger)">${esc(loc.title)}</b> — ${esc(loc.message)}`;
-    toast(loc.title, 'error');
+    setRingState(ring, 'state-error');
+    if (head) { head.textContent = loc.title; head.style.color = 'var(--danger)'; }
+    if (sub) sub.textContent = loc.message;
+    if (box) box.innerHTML = `<b style="color:var(--danger)">${esc(loc.title)}</b> — ${esc(loc.message)}`;
+    if (st) { st.textContent = loc.title; st.style.color = '#f87171'; }
   }
   if (window._scanResetTimer) clearTimeout(window._scanResetTimer);
   const wasNoSession = res.outcome === 'no_session';
   window._scanResetTimer = setTimeout(() => {
-    const rEl = document.getElementById('scanner-ring'), hEl = document.getElementById('sc-head');
+    const rEl = document.getElementById('scanner-ring'), hEl = document.getElementById('sc-head'), stEl = document.getElementById('cam-status');
     if (rEl && hEl) {
       if (wasNoSession) {
         setRingState(rEl, 'state-idle');
@@ -3357,12 +3466,16 @@ async function showScanOutcome(res) {
         hEl.style.color = 'var(--muted)';
       } else {
         setRingState(rEl, 'state-ready');
-        hEl.textContent = state.scanMode === 'camera' ? (ar ? 'جاهز لمسح QR بالكاميرا' : 'Ready for Camera QR')
-          : (ar ? 'جاهز لقراءة بطاقة NFC' : 'Ready for NFC Tap');
+        hEl.textContent = state.scanMode === 'camera' ? (ar ? 'جاهز لمسح البطاقة التالية' : 'Ready for Next Card')
+          : (ar ? 'جاهز لقراءة البطاقة التالية' : 'Ready for Next NFC Tap');
         hEl.style.color = 'var(--cyan)';
       }
     }
-  }, 2400);
+    if (stEl && _camStream) {
+      stEl.textContent = ar ? 'جاهز — مرّر البطاقة التالية...' : 'Ready — hold next card...';
+      stEl.style.color = '#38bdf8';
+    }
+  }, 450);
 }
 
 async function renderAttendanceRecords() {
