@@ -1508,15 +1508,19 @@ async function loadDashboard() {
           ${absPct >= 20 ? (ar ? 'تنبيه حرمان بالغياب (20%+)' : 'Dismissal Risk (20%+)') : absPct >= 15 ? (ar ? 'إنذار نهائي بالغياب (15%+)' : 'Final Absence Warning (15%+)') : (ar ? 'إنذار أولي بالغياب (10%+)' : 'First Absence Warning (10%+)')}
         </b> — ${ar ? `نسبة غيابك الحالية ${absPct}% (${st.absent} من ${st.expected} محاضرة).` : `Current absence rate: ${absPct}% (${st.absent} of ${st.expected} lectures).`}
       </div>` : '';
-      const qrCardHTML = card ? `<div class="glass" style="padding:18px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
-        <div>
-          <div class="section-title">${ar ? 'بطاقة حضور المحاضرات الرقمية (QR)' : 'Digital Lecture Attendance Card (QR)'}</div>
-          <div style="margin-top:6px;font-weight:700;font-size:15px">${esc(s.full_name)}</div>
-          <div class="muted" style="margin-top:2px">${esc(s.student_number)} · ${esc(s.department)} · ${esc(s.section)}</div>
-          <div class="muted" style="font-size:11.5px;margin-top:8px">${ar ? 'اعرض هذا الرمز مباشرةً على شاشة هاتفك لكاميرا الأستاذ لتسجيل حضورك.' : 'Show this QR code on your phone to the professor camera to check in.'}</div>
-          <button type="button" class="btn btn-sm btn-primary" style="margin-top:10px" onclick="openStudentTelegramBot(this)">${icon('send', 14)} ${ar ? 'ربط حسابي ببوت تيليجرام' : 'Connect to Telegram Bot'}</button>
+      const cardFaces = card ? buildLuxuryCardFaces(card, s, ar) : null;
+      const qrCardHTML = card ? `<div class="glass" style="padding:18px;display:flex;flex-direction:column;align-items:center;gap:14px">
+        <div style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <div class="section-title">${ar ? 'بطاقة حضور المحاضرات الرقمية' : 'Digital Lecture Attendance Card'}</div>
+            <div class="muted" style="font-size:12px">${ar ? 'اعرض بطاقتك مباشرةً لكاميرا الأستاذ لتسجيل حضورك، أو اربطها ببوت تيليجرام.' : 'Show your card to the professor camera or connect to Telegram Bot.'}</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm" onclick="viewIdCard(${s.id})">${icon('id', 14)} ${ar ? 'عرض / طباعة البطاقة' : 'View / Print Card'}</button>
+            <button type="button" class="btn btn-sm btn-primary" onclick="openStudentTelegramBot(this)">${icon('send', 14)} ${ar ? 'ربط حسابي ببوت تيليجرام' : 'Connect to Telegram Bot'}</button>
+          </div>
         </div>
-        <div style="background:#fff;padding:10px;border-radius:14px;width:136px;height:136px;display:flex;align-items:center;justify-content:center;flex-shrink:0">${card.qr_svg}</div>
+        <div style="max-width:440px;width:100%;display:flex;justify-content:center">${cardFaces.front}</div>
       </div>` : '';
       const subjRows = (p.by_subject || []).map(b => {
         const rate = b.rate ?? 0;

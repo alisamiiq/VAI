@@ -254,20 +254,26 @@ class TelegramService(BaseService):
         def _do(p) -> None:
             if p is None or p.role != "Student":
                 return
-            from app.utils.qrcode_svg import qr_png, student_qr_payload
+            from app.utils.qrcode_svg import student_card_png, student_qr_payload
             prof = self._app.students.profile()
             st = prof["student"]
+            cfg = self.ctx.settings.get_all()
+            inst_line = " — ".join(x for x in (cfg.get("university_name"), cfg.get("college_name")) if x)
             secret = self.ctx.config.auth_secret or "VAI-QR-KEY"
             payload = student_qr_payload(st["student_number"], secret=secret)
-            png_bytes = qr_png(payload, scale=12, quiet=4)
+            png_bytes = student_card_png(payload, st["student_number"])
             caption = (
                 f"🪪 <b>بطاقة حضور المحاضرات — VAI</b>\n"
+                + (f"🏛️ {_esc(inst_line)}\n" if inst_line else "")
+                + f"━━━━━━━━━━━━\n"
                 f"👤 <b>{_esc(st['full_name'])}</b>\n"
                 f"🆔 الرقم الجامعي: <code>{_esc(st['student_number'])}</code>\n"
                 f"🏢 القسم: {_esc(st['department'])}\n"
                 f"🏫 الشعبة: {_esc(st['section'])}"
                 + (f" · {_esc(st.get('stage'))}" if st.get("stage") else "")
-                + "\n\n💡 وجّه هذه الصورة لكاميرا الأستاذ لتسجيل حضورك فوراً."
+                + "\n━━━━━━━━━━━━\n"
+                "💡 وجّه هذه البطاقة لكاميرا الأستاذ لتسجيل حضورك فوراً.\n"
+                "⚠️ مخصصة لتسجيل حضور المحاضرات فقط."
             )
             self._send_photo(
                 chat_id, f"VAI_Card_{st['student_number']}.png", png_bytes, caption

@@ -258,6 +258,106 @@ def qr_png(
     return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
 
 
+def student_card_png(payload: str, student_number: str = "") -> bytes:
+    """Render a sleek dark-navy framed VAI Lecture Attendance Card PNG (pure Python stdlib)."""
+    import struct
+    import zlib
+
+    W, H = 680, 420
+    buf = bytearray(W * H * 3)
+
+    # Fill background with subtle deep-navy vertical gradient
+    for y in range(H):
+        t = y / max(1, H - 1)
+        r = int(11 + 8 * t)
+        g = int(18 + 14 * t)
+        b = int(34 + 22 * t)
+        row_start = y * W * 3
+        buf[row_start:row_start + W * 3] = bytes((r, g, b)) * W
+
+    def rect(x0: int, y0: int, x1: int, y1: int, col: tuple[int, int, int]) -> None:
+        cx0, cy0 = max(0, x0), max(0, y0)
+        cx1, cy1 = min(W, x1), min(H, y1)
+        if cx1 <= cx0 or cy1 <= cy0:
+            return
+        span = bytes(col) * (cx1 - cx0)
+        for yy in range(cy0, cy1):
+            idx = (yy * W + cx0) * 3
+            buf[idx:idx + len(span)] = span
+
+    def draw_line(x0: int, y0: int, x1: int, y1: int, thickness: int, col: tuple[int, int, int]) -> None:
+        steps = max(abs(x1 - x0), abs(y1 - y0), 1)
+        half = thickness // 2
+        for i in range(steps + 1):
+            px = int(x0 + (x1 - x0) * i / steps)
+            py = int(y0 + (y1 - y0) * i / steps)
+            rect(px - half, py - half, px + half + 1, py + half + 1, col)
+
+    cyan = (56, 189, 248)
+    slate_hi = (30, 41, 59)
+    border = (51, 65, 85)
+    white = (255, 255, 255)
+    dark_qr = (15, 23, 42)
+    emerald = (52, 211, 153)
+
+    # Outer sleek border & top header band
+    rect(16, 16, W - 16, 20, cyan)
+    rect(16, 20, W - 16, 86, slate_hi)
+    rect(16, 86, W - 16, 88, border)
+    rect(16, 16, 18, H - 16, border)
+    rect(W - 18, 16, W - 16, H - 16, border)
+    rect(16, H - 18, W - 16, H - 16, border)
+
+    # Geometric VAI Brand Mark (top-left)
+    draw_line(48, 36, 66, 70, 6, white)
+    draw_line(66, 70, 84, 36, 6, white)
+    draw_line(94, 70, 112, 36, 6, cyan)
+    draw_line(112, 36, 130, 70, 6, cyan)
+    draw_line(144, 36, 144, 70, 6, emerald)
+
+    # Accent pill on top-right
+    rect(W - 150, 42, W - 44, 66, (14, 165, 233))
+    rect(W - 148, 44, W - 46, 64, (15, 23, 42))
+    rect(W - 134, 51, W - 128, 57, emerald)
+
+    # Crisp large white QR card frame (centered-left / prominent)
+    mat = qr_matrix(payload)
+    n = len(mat)
+    quiet = 3
+    full = n + quiet * 2
+    cell = max(6, min(9, 250 // full))
+    qr_box = full * cell
+    qx = (W - qr_box) // 2
+    qy = 116
+    rect(qx - 14, qy - 14, qx + qr_box + 14, qy + qr_box + 14, cyan)
+    rect(qx - 11, qy - 11, qx + qr_box + 11, qy + qr_box + 11, white)
+    for r, row in enumerate(mat):
+        for c, on in enumerate(row):
+            if on:
+                xx = qx + (c + quiet) * cell
+                yy = qy + (r + quiet) * cell
+                rect(xx, yy, xx + cell, yy + cell, dark_qr)
+
+    # Bottom accent bar
+    rect(18, H - 46, W - 18, H - 18, slate_hi)
+    rect(W // 2 - 90, H - 34, W // 2 + 90, H - 30, cyan)
+
+    # Encode RGB PNG
+    raw = bytearray()
+    stride = W * 3
+    for y in range(H):
+        raw.append(0)
+        raw.extend(buf[y * stride:(y + 1) * stride])
+
+    def _chunk(ctype: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)
+    idat = zlib.compress(bytes(raw), level=6)
+    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+
+
 def student_qr_payload(student_number: str, secret: str = "VAI-QR-KEY") -> str:
     """Compact signed QR payload: ``VAI:STU:<student_number>:<8-char-tag>``."""
     num = student_number.strip()
