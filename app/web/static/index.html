@@ -1514,7 +1514,7 @@ async function loadDashboard() {
           <div style="margin-top:6px;font-weight:700;font-size:15px">${esc(s.full_name)}</div>
           <div class="muted" style="margin-top:2px">${esc(s.student_number)} · ${esc(s.department)} · ${esc(s.section)}</div>
           <div class="muted" style="font-size:11.5px;margin-top:8px">${ar ? 'اعرض هذا الرمز مباشرةً على شاشة هاتفك لكاميرا الأستاذ لتسجيل حضورك.' : 'Show this QR code on your phone to the professor camera to check in.'}</div>
-          <button type="button" class="btn btn-sm btn-primary" style="margin-top:10px" onclick="navigator.clipboard?.writeText(${jsAttr(card.qr_payload)}).then(()=>toast(${jsAttr(ar ? 'تم نسخ رمز دخول بوت تليجرام!' : 'Telegram login code copied!')},'success')).catch(()=>{})">${icon('send', 14)} ${ar ? 'نسخ رمز دخول بوت تليجرام' : 'Copy Telegram Bot Login Code'}</button>
+          <button type="button" class="btn btn-sm btn-primary" style="margin-top:10px" onclick="openStudentTelegramBot(this)">${icon('send', 14)} ${ar ? 'ربط حسابي ببوت تيليجرام' : 'Connect to Telegram Bot'}</button>
         </div>
         <div style="background:#fff;padding:10px;border-radius:14px;width:136px;height:136px;display:flex;align-items:center;justify-content:center;flex-shrink:0">${card.qr_svg}</div>
       </div>` : '';
@@ -2049,6 +2049,22 @@ async function delMaterial(id) {
 }
 
 const STAGES_AR = ['المرحلة الأولى', 'المرحلة الثانية', 'المرحلة الثالثة', 'المرحلة الرابعة', 'المرحلة الخامسة', 'المرحلة السادسة'];
+
+async function openStudentTelegramBot(btn) {
+  const ar = state.lang === 'ar';
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.textContent = ar ? 'جارٍ فتح البوت...' : 'Opening bot...'; }
+  try {
+    const res = await api('/telegram/student-link', { method: 'POST', body: {} });
+    if (res && res.url) {
+      window.location.href = res.url;
+    }
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+  }
+}
 
 function copyStudentPortalLink() {
   const url = `${window.location.origin}/student`;

@@ -1,5 +1,5 @@
 /* VAI Lightweight Service Worker — caches static UI shell, never caches /api/ responses */
-const CACHE = 'vai-shell-v28';
+const CACHE = 'vai-shell-v29';
 const STATIC_ASSETS = ['/static/vai-icon.svg', '/manifest.json'];
 
 self.addEventListener('install', event => {

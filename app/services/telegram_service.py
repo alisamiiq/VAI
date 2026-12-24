@@ -536,6 +536,9 @@ class TelegramService(BaseService):
 
             if cmd in ("/start", "/menu"):
                 self._set_state(chat_id, "", {})
+                if cmd == "/start" and arg1 and arg1.startswith("stu_"):
+                    self._consume_student_deeplink(chat_id, 0, arg1)
+                    return
                 if not link.user_id:
                     self._send_welcome_unlinked(chat_id, 0)
                     return
@@ -645,6 +648,96 @@ class TelegramService(BaseService):
     def _try_delete(self, chat_id: str, message_id: int) -> None:
         if message_id:
             self._api("deleteMessage", {"chat_id": str(chat_id), "message_id": message_id})
+
+    def create_student_deeplink(self, user_id: int, *, college_id: int | None = None) -> dict:
+        """Create a short, single-use, 15-minute Telegram deep link that logs the student in on /start."""
+        import json as _json
+        import secrets as _secrets
+        import time as _time
+        from app.models import Setting
+
+        col_tok = _college_ctx.set(college_id)
+        try:
+            bot_token = self._bot_token()
+            if not bot_token:
+                raise ValidationError("لم يتم إعداد بوت تيليجرام لهذه الكلية بعد. تواصل مع الإدارة.")
+            # Fetch & cache bot username per college/token
+            bot_username = ""
+            cache_key = f"tg_bot_un:{college_id if college_id is not None else 'root'}"
+            with self._app.db.session() as s:
+                row = s.get(Setting, cache_key)
+                if row is not None:
+                    try:
+                        obj = _json.loads(row.value)
+                        if obj.get("tok_tail") == bot_token[-8:] and obj.get("username"):
+                            bot_username = str(obj["username"])
+                    except Exception:
+                        pass
+            if not bot_username:
+                me = self._api("getMe", timeout=8.0)
+                bot_username = str((me.get("result") or {}).get("username") or "").strip().lstrip("@")
+                if not bot_username:
+                    raise VAIError("تعذّر الحصول على معرّف بوت تيليجرام. تأكد من صحة رمز البوت.")
+                with self._app.db.session() as s:
+                    row = s.get(Setting, cache_key)
+                    val = _json.dumps({"username": bot_username, "tok_tail": bot_token[-8:]})
+                    if row is None:
+                        s.add(Setting(key=cache_key, value=val))
+                    else:
+                        row.value = val
+
+            token = "stu_" + _secrets.token_urlsafe(18).replace("-", "").replace("_", "")[:24]
+            payload = _json.dumps({
+                "user_id": int(user_id),
+                "college_id": college_id,
+                "exp": int(_time.time()) + 900,
+            })
+            with self._app.db.session() as s:
+                s.add(Setting(key=f"tg_dl:{token}", value=payload))
+            return {
+                "url": f"https://t.me/{bot_username}?start={token}",
+                "bot_username": bot_username,
+            }
+        finally:
+            _college_ctx.reset(col_tok)
+
+    def _consume_student_deeplink(self, chat_id: str, msg_id: int, token: str) -> None:
+        import json as _json
+        import time as _time
+        from app.models import Setting
+
+        key = f"tg_dl:{token.strip()}"
+        data = None
+        with self._app.db.session() as s:
+            row = s.get(Setting, key)
+            if row is not None:
+                try:
+                    data = _json.loads(row.value)
+                except Exception:
+                    data = None
+                s.delete(row)
+        if not data or int(data.get("exp") or 0) < int(_time.time()):
+            self._reply(
+                chat_id, msg_id,
+                "⚠️ <b>انتهت صلاحية رابط الدخول أو تم استخدامه مسبقاً.</b>\n"
+                "افتح حسابك في الموقع واضغط على زر «ربط حسابي ببوت تيليجرام» مجدداً.",
+            )
+            return
+        uid = data.get("user_id")
+        col_id = _college_ctx.get()
+        if col_id is not None and data.get("college_id") is not None and int(data["college_id"]) != int(col_id):
+            self._reply(chat_id, msg_id, "❌ هذا الرابط لا ينتمي إلى هذه الكلية.")
+            return
+        with self._app.db.session() as s:
+            u = s.get(User, int(uid)) if uid else None
+            if u is None or not u.is_active:
+                self._reply(chat_id, msg_id, "❌ الحساب غير نشط أو غير موجود.")
+                return
+        self._set_state(chat_id, "", {}, user_id=int(uid))
+        self._show_main_menu(
+            chat_id, msg_id, int(uid),
+            banner="✅ <b>تم ربط حسابك ببوت تيليجرام تلقائياً!</b>\n\n",
+        )
 
     def _send_welcome_unlinked(self, chat_id: str, msg_id: int) -> None:
         self._reply(

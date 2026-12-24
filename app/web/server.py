@@ -1095,6 +1095,10 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     services.telegram.unlink_chat(str(b.get("chat_id") or ""))
                     self._send_json({"ok": True})
                     return
+                if method == "POST" and sub == "student-link":
+                    p = services.auth.current_principal()
+                    self._send_json(services.telegram.create_student_deeplink(p.user_id, college_id=p.college_id))
+                    return
 
             raise NotFoundError("Endpoint not found.")
 
