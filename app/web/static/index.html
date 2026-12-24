@@ -1750,6 +1750,8 @@ async function loadDepartments() {
           <div class="page-sub">${ar ? 'اختر شعبة لعرض طلابها وبطاقات الحضور (QR)' : 'Select a section to view its students and QR cards'}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${canStu ? `<button type="button" class="btn btn-emerald" onclick="openImportStudentsModal(${jsAttr(deptName)})">${icon('download', 14)} ${ar ? 'استيراد طلبة لكل الشعب (Excel)' : 'Import All Sections (Excel)'}</button>
+          <button type="button" class="btn" onclick="editStudent(null,null,${jsAttr(deptName)})">${ar ? 'إضافة طالب' : 'Add Student'}</button>` : ''}
           ${canSec ? `<button class="btn btn-primary" onclick="editSection(null,${jsAttr(deptName)})">${ar ? 'إضافة شعبة' : 'Add Section'}</button>` : ''}
         </div>
       </div>
@@ -2249,7 +2251,10 @@ async function openImportStudentsModal(defaultDept = '', defaultSecId = null) {
       if (res.status === 401) { resetSessionState(); showAuth(); return; }
       if (!res.ok) throw new Error(localizeMsg(data.error || 'Import failed'));
       closeModal();
-      toast(ar ? `تم استيراد ${data.added} طالب بنجاح (تم تخطي ${data.skipped} مكرر).` : `Imported ${data.added} student(s) (${data.skipped} skipped).`, 'success');
+      const dist = data.by_section && Object.keys(data.by_section).length
+        ? Object.entries(data.by_section).map(([k, v]) => `${ar ? 'شعبة' : 'Sec'} ${k}: ${v}`).join(' · ')
+        : '';
+      toast(ar ? `تم استيراد ${data.added} طالب بنجاح${dist ? ' (' + dist + ')' : ''}${data.skipped ? ' — تم تخطي ' + data.skipped + ' مكرر' : ''}.` : `Imported ${data.added} student(s)${dist ? ' (' + dist + ')' : ''} (${data.skipped} skipped).`, 'success');
       refreshNavDeptTree();
       loadDepartments();
     } catch (err) {

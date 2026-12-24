@@ -1490,6 +1490,32 @@ class TestVAICore(unittest.TestCase):
         self.assertEqual(res2["added"], 0)
         self.assertEqual(res2["skipped"], 4)
 
+        # Single Excel file across 6 existing sections (Arabic ordinals + Arabic-Indic digits + Western digits)
+        # MUST route every student STRICTLY to their exact existing section without creating duplicates!
+        dept2 = "تقنيات الذكاء"
+        self.svc.sections.create_department(dept2)
+        for sec_label in ("الشعبة الأولى", "الشعبة الثانية", "الشعبة الثالثة", "4", "5", "6"):
+            self.svc.sections.save_section(None, sec_label, dept2, [])
+        wb6 = Workbook()
+        ws6 = wb6.active
+        ws6.append(["التسلسل", "اسم الطالب", "الجنس", "الشعب"])
+        ws6.append([1, "طالب 1", "ذكر", 1])
+        ws6.append([2, "طالبة 2", "أنثى", "٢"])
+        ws6.append([3, "طالب 3", "ذكر", "شعبة 3"])
+        ws6.append([4, "طالبة 4", "أنثى", "الرابعة"])
+        ws6.append([5, "طالب 5", "ذكر", "الشعبة الخامسة"])
+        ws6.append([6, "طالبة 6", "أنثى", "6"])
+        buf6 = BytesIO()
+        wb6.save(buf6)
+        r6 = self.svc.students.import_from_excel(buf6.getvalue(), default_department=dept2)
+        self.assertEqual(r6["added"], 6)
+        secs_after = [x for x in self.svc.sections.list_sections() if x["department"] == dept2]
+        # Must remain EXACTLY 6 sections — zero duplicate sections created!
+        self.assertEqual(len(secs_after), 6)
+        for sc in secs_after:
+            self.assertEqual(sc["students"], 1, f"Expected 1 student in {sc['name']}, got {sc['students']}")
+        self.assertEqual(sum(r6["by_section"].values()), 6)
+
 
 if __name__ == "__main__":
     unittest.main()

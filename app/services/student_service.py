@@ -316,6 +316,35 @@ class StudentService(BaseService):
         return ""
 
     @staticmethod
+    def _normalise_digits(text: str) -> str:
+        trans = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+        return text.translate(trans)
+
+    @staticmethod
+    def _normalise_section_key(val: object) -> str:
+        """Canonicalize section labels so ``1``, ``١``, ``شعبة 1``, and ``الشعبة الأولى`` match cleanly."""
+        import re
+        s = StudentService._normalise_arabic_header(val)
+        s = StudentService._normalise_digits(s)
+        if not s:
+            return ""
+        # Strip common Arabic/English section prefixes
+        s = re.sub(r"^(الشعبه|الشعب|شعبه|شعب|رقم الشعبه|رقم الشعب|اسم الشعبه|section|sec|class|group)\s*", "", s).strip()
+        ordinals = {
+            "الاولي": "1", "اولي": "1", "الاول": "1", "اول": "1", "واحد": "1",
+            "الثانيه": "2", "ثانيه": "2", "الثاني": "2", "ثاني": "2", "اثنين": "2", "اثنان": "2",
+            "الثالثه": "3", "ثالثه": "3", "الثالث": "3", "ثالث": "3", "ثلاثه": "3",
+            "الرابعه": "4", "رابعه": "4", "الرابع": "4", "رابع": "4", "اربعه": "4",
+            "الخامسه": "5", "خامسه": "5", "الخامس": "5", "خامس": "5", "خمسه": "5",
+            "السادسه": "6", "سادسه": "6", "السادس": "6", "سادس": "6", "سته": "6",
+            "السابعه": "7", "سابعه": "7", "السابع": "7", "سابع": "7", "سبعه": "7",
+            "الثامنه": "8", "ثامنه": "8", "الثامن": "8", "ثامن": "8", "ثمانيه": "8",
+            "التاسعه": "9", "تاسعه": "9", "التاسع": "9", "تاسع": "9", "تسعه": "9",
+            "العاشره": "10", "عاشره": "10", "العاشر": "10", "عاشر": "10", "عشره": "10",
+        }
+        return ordinals.get(s, s)
+
+    @staticmethod
     def _cell_text(val: object) -> str:
         if val is None:
             return ""
@@ -425,6 +454,7 @@ class StudentService(BaseService):
             raise ValidationError("لم يتم العثور على عمود اسم الطالب في الملف. تأكد من وجود عمود (اسم الطالب / الاسم الكامل / Full Name).")
 
         added = skipped = 0
+        by_section: dict[str, int] = {}
         with self.db.session() as s:
             def_sec = s.get(Section, default_section_id) if default_section_id else None
             if default_section_id and def_sec is None:
@@ -436,6 +466,22 @@ class StudentService(BaseService):
             def_dept = def_sec.department if def_sec else (
                 SectionService.resolve_department(s, default_department, college_id=p.college_id) if clean(default_department) else None
             )
+
+            # Cache normalized section lookup per department so "1", "١", "شعبة 1", "الشعبة الأولى" map strictly
+            # to the existing section without creating duplicates or placing students in the wrong section.
+            sec_cache: dict[int, dict[str, Section]] = {}
+
+            def _dept_sec_map(dept_id: int) -> dict[str, Section]:
+                if dept_id not in sec_cache:
+                    existing_secs = list(s.scalars(select(Section).where(Section.department_id == dept_id)))
+                    m: dict[str, Section] = {}
+                    for sc in existing_secs:
+                        m[sc.name.strip().lower()] = sc
+                        k = self._normalise_section_key(sc.name)
+                        if k:
+                            m[k] = sc
+                    sec_cache[dept_id] = m
+                return sec_cache[dept_id]
 
             auto_seq = 0
             for row in rows[header_idx + 1:]:
@@ -453,16 +499,21 @@ class StudentService(BaseService):
                 phone_val = optional(self._cell_text(row[col_map["phone"]])) if "phone" in col_map and col_map["phone"] < len(row) else None
                 email_val = optional(self._cell_text(row[col_map["email"]])) if "email" in col_map and col_map["email"] < len(row) else None
 
-                # Resolve Department & Section (Excel row wins; falls back to selected default Department/Section)
+                # Resolve Department & Section strictly from each row's section value
                 dept = SectionService.resolve_department(s, dept_name, college_id=p.college_id) if dept_name else def_dept
                 sec = None
                 if sec_name and dept is not None:
-                    sec = s.scalar(select(Section).where(Section.department_id == dept.id,
-                                                         func.lower(Section.name) == sec_name.lower()))
+                    smap = _dept_sec_map(dept.id)
+                    sec_key = self._normalise_section_key(sec_name)
+                    sec = smap.get(sec_name.strip().lower()) or (smap.get(sec_key) if sec_key else None)
                     if sec is None:
-                        sec = Section(name=sec_name[:64], department_id=dept.id, stage=stage_val[:32])
+                        clean_sec_label = self._normalise_digits(sec_name.strip())[:64]
+                        sec = Section(name=clean_sec_label, department_id=dept.id, stage=stage_val[:32])
                         s.add(sec)
                         s.flush()
+                        smap[sec.name.strip().lower()] = sec
+                        if sec_key:
+                            smap[sec_key] = sec
                         if p.is_instructor_scoped:
                             self.audit(s, "section.created", principal=p, entity_type="section",
                                        entity_id=sec.id, details={"name": sec.name, "department": dept.name})
@@ -513,6 +564,8 @@ class StudentService(BaseService):
                     self.audit(s, "student.created", principal=p, entity_type="student",
                                entity_id=st_new.id, details={"student_number": st_new.student_number})
                 added += 1
+                sec_lbl = sec.name if sec is not None else "غير محدد"
+                by_section[sec_lbl] = by_section.get(sec_lbl, 0) + 1
             self.audit(s, "student.imported_excel", principal=p, entity_type="student",
-                       details={"added": added, "skipped": skipped, "columns": sorted(col_map.keys())})
-        return {"added": added, "skipped": skipped, "detected_columns": sorted(col_map.keys())}
+                       details={"added": added, "skipped": skipped, "columns": sorted(col_map.keys()), "by_section": by_section})
+        return {"added": added, "skipped": skipped, "detected_columns": sorted(col_map.keys()), "by_section": by_section}
