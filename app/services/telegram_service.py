@@ -658,7 +658,7 @@ class TelegramService(BaseService):
 
         col_tok = _college_ctx.set(college_id)
         try:
-            bot_token = self._bot_token()
+            bot_token = self.bot_token()
             if not bot_token:
                 raise ValidationError("لم يتم إعداد بوت تيليجرام لهذه الكلية بعد. تواصل مع الإدارة.")
             # Fetch & cache bot username per college/token
