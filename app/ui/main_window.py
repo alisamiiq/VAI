@@ -26,7 +26,7 @@ from app.ui.pages.students_page import StudentsPage
 from app.ui.pages.subjects_page import SubjectsPage
 from app.ui.theme import ThemeManager, ThemePalette, build_stylesheet
 from app.ui.widgets.background import DynamicBackground
-from app.ui.widgets.glass import GlassCard, LogoWidget
+from app.ui.widgets.glass import DeveloperCreditBadge, GlassCard, LogoWidget
 
 
 class _ActiveIndicator(QWidget):
@@ -191,10 +191,16 @@ class MainWindow(QMainWindow):
 
         lay.addWidget(self.sidebar)
 
-        # Pages stack
+        # Pages stack + persistent glass developer credit footer
+        right_col = QVBoxLayout()
+        right_col.setContentsMargins(0, 0, 0, 0)
+        right_col.setSpacing(10)
         self.page_stack = QStackedWidget()
         self.page_stack.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        lay.addWidget(self.page_stack, 1)
+        right_col.addWidget(self.page_stack, 1)
+        self.dev_credit = DeveloperCreditBadge(palette=self.theme.palette)
+        right_col.addWidget(self.dev_credit, alignment=Qt.AlignmentFlag.AlignCenter)
+        lay.addLayout(right_col, 1)
 
         self._pages = {
             "dashboard": DashboardPage(self.services, self.theme),
@@ -281,6 +287,7 @@ class MainWindow(QMainWindow):
         self.user_card.set_palette(palette)
         self.logo.set_palette(palette)
         self._indicator.set_palette(palette)
+        self.dev_credit.set_palette(palette)
         self.theme_btn.setText("  Light Glass" if palette.is_dark else "  Dark Glass")
         self.theme_btn.setIcon(render_icon("sun" if palette.is_dark else "moon", palette.cyan, 17))
         self.logout_btn.setIcon(render_icon("logout", palette.text_muted, 16))

@@ -9,7 +9,7 @@ from app.services.container import ServiceContainer
 from app.ui.animations import shake_widget, slide_fade_in
 from app.ui.icons import render_icon
 from app.ui.theme import ThemeManager
-from app.ui.widgets.glass import GlassCard, LogoWidget
+from app.ui.widgets.glass import DeveloperCreditBadge, GlassCard, LogoWidget
 
 
 class AuthView(QWidget):
@@ -26,10 +26,14 @@ class AuthView(QWidget):
         root = QVBoxLayout(self)
         root.setAlignment(Qt.AlignmentFlag.AlignCenter)
         root.setContentsMargins(24, 24, 24, 24)
+        root.setSpacing(14)
 
         self.card = GlassCard(palette=theme.palette, radius=22)
         self.card.setFixedWidth(430)
         root.addWidget(self.card, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        self.dev_credit = DeveloperCreditBadge(palette=theme.palette)
+        root.addWidget(self.dev_credit, alignment=Qt.AlignmentFlag.AlignCenter)
 
         self.card_layout = QVBoxLayout(self.card)
         self.card_layout.setContentsMargins(34, 34, 34, 34)
@@ -40,6 +44,7 @@ class AuthView(QWidget):
 
     def _on_theme(self, pal) -> None:
         self.card.set_palette(pal)
+        self.dev_credit.set_palette(pal)
         self.refresh_mode()
 
     def _clear_card(self) -> None:

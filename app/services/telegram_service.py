@@ -48,6 +48,9 @@ _COMMANDS = [
 ]
 
 
+_DEV_CREDIT_TG = "\n\n━━━━━━━━━━━━\n✨ <b>developed By :: Ali Sami - علي سامي</b>"
+
+
 def _esc(val: Any) -> str:
     return html.escape("" if val is None else str(val), quote=False)
 
@@ -950,7 +953,8 @@ class TelegramService(BaseService):
         self._reply(
             chat_id, msg_id,
             "👋 <b>أهلاً بك في بوت VAI System</b>\n\n"
-            "لربط حسابك بالبوت تلقائياً، افتح حسابك في بوابة الطالب واضغط على <b>«ربط حسابي ببوت تيليجرام»</b>.",
+            "لربط حسابك بالبوت تلقائياً، افتح حسابك في بوابة الطالب واضغط على <b>«ربط حسابي ببوت تيليجرام»</b>."
+            f"{_DEV_CREDIT_TG}",
         )
 
     def _perform_student_qr_login(self, chat_id: str, msg_id: int, qr_payload: str) -> None:
@@ -1014,6 +1018,7 @@ class TelegramService(BaseService):
                 f"👤 {_esc(st['full_name'])} (<code>{_esc(st['student_number'])}</code>)\n"
                 f"🏫 الشعبة: {_esc(st['section'])} | المرحلة: {_esc(st.get('stage') or '—')}\n"
                 f"📊 نسبة الحضور: <b>{rate_val:.1f}%</b> ({ov.get('attended', 0)}/{ov.get('expected', 0)})"
+                f"{_DEV_CREDIT_TG}"
             )
             btns = [
                 [{"text": "🗓️ الجدول الأسبوعي", "callback_data": "stu:schedule"},
@@ -1029,6 +1034,7 @@ class TelegramService(BaseService):
                 f"{banner}👑 <b>لوحة مطور المنصة الرئيسي — VAI</b>\n"
                 f"👤 مرحباً <b>{_esc(p.name)}</b> (<code>{_esc(p.username)}</code>)\n"
                 f"إنشاء وإدارة حسابات الكليات، البوت، المشتركين، والإذاعة:"
+                f"{_DEV_CREDIT_TG}"
             )
             btns = [
                 [{"text": "🤖 إدارة البوت والإحصائيات", "callback_data": "bot:menu"},
@@ -1056,6 +1062,7 @@ class TelegramService(BaseService):
             f"{inst_line}"
             f"👤 مرحباً <b>{_esc(p.name)}</b> (<code>{_esc(p.username)}</code>)\n"
             + ("💡 يمكنك تسمية كليتك الآن من الزر أدناه لتظهر في التقارير والبطاقات." if needs_naming else "اختر العملية المطلوبة من الأزرار أدناه:")
+            + _DEV_CREDIT_TG
         )
         rows: list[list[dict[str, str]]] = []
         if needs_naming:
@@ -1317,6 +1324,7 @@ class TelegramService(BaseService):
                 f"👥 إجمالي المشتركين الحقيقيين: <b>{len(rows)}</b>\n"
                 f"🎓 الطلاب المرتبطون: <b>{sum(1 for r in rows if r['category']=='student')}</b>\n"
                 f"👮 الأدمنية والمشرفون: <b>{len(admins)}</b>"
+                f"{_DEV_CREDIT_TG}"
             )
             btns: list[list[dict[str, str]]] = [
                 [{"text": "📈 إحصائيات البوت", "callback_data": "bot:stats"},
@@ -2262,6 +2270,7 @@ class TelegramService(BaseService):
             f"⏱️ حد التأخير: <b>{s.get('late_threshold_minutes')} دقيقة</b>\n"
             f"📌 الغياب التلقائي عند الإغلاق: {abs_ico}\n"
             f"📤 إرسال Excel تلقائياً عبر تليجرام: {tg_ico}"
+            f"{_DEV_CREDIT_TG}"
         )
         btns = [
             [{"text": "✏️ تعديل اسم الكلية", "callback_data": "set:college_name"},
