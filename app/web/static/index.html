@@ -1244,8 +1244,8 @@ async function showAuth() {
       <div style="text-align:center;margin-bottom:14px">
         <div style="display:inline-block;cursor:default" ${isStudentRoute ? '' : 'onclick="tapDevLogo()"'}>${vaiLogoSVG(44)}</div>
         <div class="brand-sub" style="margin-top:6px">Verified Attendance Intelligence</div>
-        <h2 style="margin-top:12px;font-size:20px">${mode === 'dev' ? (ar ? 'بوابة المطور الخاصة' : 'Developer Console Login') : mode === 'qr' ? (ar ? 'بوابة دخول الطالب' : 'Student Portal Login') : (ar ? 'تسجيل الدخول' : 'VAI Login')}</h2>
-        <p class="muted" style="margin-top:4px">${mode === 'dev' ? (ar ? 'دخول حصري لمطور المنصة لإدارة الحسابات والتحكم الشامل' : 'Exclusive developer access') : mode === 'qr' ? (ar ? 'امسح بطاقة حضور المحاضرات (QR) للدخول إلى حسابك ومتابعة الحضور' : 'Scan your VAI Lecture Attendance Card (QR) to sign in') : (ar ? 'سجّل الدخول بحساب الكلية أو الأستاذ' : 'Sign in with your college or staff account')}</p>
+        <h2 style="margin-top:12px;font-size:20px">${mode === 'dev' ? (ar ? 'بوابة المطور الخاصة' : 'Developer Console Login') : mode === 'qr' ? (ar ? 'بوابة دخول الطالب' : 'Student Portal Login') : (ar ? 'تسجيل الدخول' : 'Sign In')}</h2>
+        ${mode === 'dev' ? `<p class="muted" style="margin-top:4px">${ar ? 'دخول حصري لمطور المنصة لإدارة الحسابات والتحكم الشامل' : 'Exclusive developer access'}</p>` : mode === 'qr' ? `<p class="muted" style="margin-top:4px">${ar ? 'امسح بطاقة حضور المحاضرات (QR) للدخول إلى حسابك ومتابعة الحضور' : 'Scan your VAI Lecture Attendance Card (QR) to sign in'}</p>` : ''}
       </div>
       ${mode === 'dev' ? `<div style="text-align:center;margin-bottom:12px"><button type="button" class="btn btn-ghost btn-sm" onclick="state.authTab='staff';showAuth()">${ar ? '→ العودة لتسجيل الدخول العادي' : '← Back to Standard Login'}</button></div>` : ''}
       <div class="err-banner" id="auth-err" role="alert"></div>
@@ -1260,20 +1260,14 @@ async function showAuth() {
         <div id="auth-qr-cam-wrap" style="display:none;position:relative;border-radius:14px;overflow:hidden;margin-bottom:12px;border:1px solid var(--border-strong);background:#000">
           <video id="auth-qr-video" playsinline muted style="width:100%;max-height:220px;object-fit:cover;display:block"></video>
         </div>
-        <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
-          <button type="button" id="auth-qr-cam-btn" class="btn btn-emerald" style="flex:1;min-width:160px;height:42px" onclick="toggleAuthQrCam()">${icon('camera', 17)}<span>${ar ? 'فتح كاميرا مسح QR' : 'Scan QR with Camera'}</span></button>
-          <label class="btn" style="flex:1;min-width:150px;height:42px;cursor:pointer">${ar ? 'مسح من صورة / الاستوديو' : 'Scan QR Image'}<input type="file" accept="image/*" style="display:none" onchange="scanAuthQrFromImage(this)"/></label>
+        <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+          <button type="button" id="auth-qr-cam-btn" class="btn btn-emerald" style="flex:1;min-width:160px;height:44px" onclick="toggleAuthQrCam()">${icon('camera', 17)}<span>${ar ? 'فتح كاميرا مسح QR' : 'Scan QR with Camera'}</span></button>
+          <label class="btn" style="flex:1;min-width:150px;height:44px;cursor:pointer">${ar ? 'مسح من صورة / الاستوديو' : 'Scan QR Image'}<input type="file" accept="image/*" style="display:none" onchange="scanAuthQrFromImage(this)"/></label>
         </div>
-        <form id="qr-login-form">
-          <div class="field"><label class="field-lbl">${ar ? 'أو الصق رمز البطاقة / قارئ USB' : 'Or paste / scan QR payload'}</label>
-            <input id="qr-login-in" name="qr_payload" required autocomplete="off" placeholder="VAI:STU:..."/>
-          </div>
-          <label class="check-row" style="margin:2px 0 10px;padding:6px 2px;background:transparent;border:none;font-size:13px">
-            <input type="checkbox" id="qr-remember" checked/>
-            <span>${ar ? 'تذكر هذا الجهاز (إبقاء تسجيل الدخول 30 يوماً)' : 'Remember this device (keep signed in for 30 days)'}</span>
-          </label>
-          <button class="btn btn-primary" id="qr-login-btn" style="width:100%;height:42px" type="submit">${ar ? 'دخول الطالب' : 'Sign In as Student'}</button>
-        </form>
+        <label class="check-row" style="margin:6px 0 0;padding:6px 2px;background:transparent;border:none;font-size:13px;justify-content:center">
+          <input type="checkbox" id="qr-remember" checked/>
+          <span>${ar ? 'تذكر هذا الجهاز (إبقاء تسجيل الدخول 30 يوماً)' : 'Remember this device (keep signed in for 30 days)'}</span>
+        </label>
       </div>`}`;
     if (mode === 'staff' || mode === 'dev') {
       document.getElementById('login-form').onsubmit = async e => {
@@ -1295,11 +1289,6 @@ async function showAuth() {
           card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
           btn.disabled = false; btn.textContent = mode === 'dev' ? (ar ? 'دخول المطور' : 'Developer Sign In') : (ar ? 'تسجيل الدخول' : 'Sign In');
         }
-      };
-    } else {
-      document.getElementById('qr-login-form').onsubmit = async e => {
-        e.preventDefault();
-        await submitQrLogin(document.getElementById('qr-login-in')?.value || '');
       };
     }
   }
