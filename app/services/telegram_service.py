@@ -597,20 +597,14 @@ class TelegramService(BaseService):
         # Callback login trigger
         if data == "auth:login":
             self._answer_cb(cb_id)
+            if self._is_root_admin_chat(chat_id):
+                dev_uid = self._find_root_dev_user_id()
+                if dev_uid:
+                    self._set_state(chat_id, "", {}, user_id=dev_uid)
+                    self._show_main_menu(chat_id, msg_id, dev_uid, banner="👑 <b>تم تسجيل دخول المطور تلقائياً!</b>\n\n")
+                    return
             self._set_state(chat_id, "login_user", {})
             self._reply(chat_id, msg_id, "🔐 أرسل <b>اسم المستخدم (Username)</b> الخاص بحسابك في VAI:")
-            return
-
-        if data == "auth:stu_login":
-            self._answer_cb(cb_id)
-            self._set_state(chat_id, "stu_qr_login", {})
-            self._reply(
-                chat_id, msg_id,
-                "🎓 <b>تسجيل دخول الطالب</b>\n\n"
-                "أرسل الآن <b>رمز الـ QR الخاص ببطاقتك</b> (يبدأ بـ <code>VAI:STU:...</code>).\n"
-                "💡 يمكنك نسخه من بطاقتك داخل الموقع بضغطة زر أو مسح رمز QR البطاقة ولصقه هنا.",
-                [[{"text": "🔙 رجوع", "callback_data": "auth:welcome"}]],
-            )
             return
 
         if data == "auth:welcome":
@@ -622,7 +616,11 @@ class TelegramService(BaseService):
         if data == "auth:logout":
             self._answer_cb(cb_id, "تم تسجيل الخروج")
             self._set_state(chat_id, "", {}, user_id=None)
-            self._send_welcome_unlinked(chat_id, msg_id)
+            self._reply(
+                chat_id, msg_id,
+                "👋 <b>تم تسجيل الخروج من البوت بنجاح.</b>",
+                [[{"text": "🔐 تسجيل الدخول", "callback_data": "auth:login"}]],
+            )
             return
 
         # Stateful text input flows (login + forms)
@@ -783,9 +781,7 @@ class TelegramService(BaseService):
         self._reply(
             chat_id, msg_id,
             "👋 <b>أهلاً بك في بوت VAI System</b>\n\n"
-            "لربط حساب الطالب تلقائياً، افتح حسابك في بوابة الطالب واضغط على <b>«ربط حسابي ببوت تيليجرام»</b>، "
-            "أو اضغط أدناه للدخول عبر رمز البطاقة:",
-            [[{"text": "🎓 دخول الطالب (برمز QR البطاقة)", "callback_data": "auth:stu_login"}]],
+            "لربط حسابك بالبوت تلقائياً، افتح حسابك في بوابة الطالب واضغط على <b>«ربط حسابي ببوت تيليجرام»</b>.",
         )
 
     def _perform_student_qr_login(self, chat_id: str, msg_id: int, qr_payload: str) -> None:
