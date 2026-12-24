@@ -1016,7 +1016,8 @@ class TelegramService(BaseService):
                 f"📊 نسبة الحضور: <b>{rate_val:.1f}%</b> ({ov.get('attended', 0)}/{ov.get('expected', 0)})"
             )
             btns = [
-                [{"text": "📚 الملفات والملازم (PDF)", "callback_data": "mat:menu"}],
+                [{"text": "🗓️ الجدول الأسبوعي", "callback_data": "stu:schedule"},
+                 {"text": "📚 الملفات والملازم (PDF)", "callback_data": "mat:menu"}],
                 [{"text": "🔄 تحديث", "callback_data": "nav:menu"},
                  {"text": "🚪 خروج", "callback_data": "auth:logout"}],
             ]
@@ -1113,6 +1114,9 @@ class TelegramService(BaseService):
         elif ns == "sec":
             self._handle_sections(chat_id, msg_id, p, parts[1:])
         elif ns == "stu":
+            if parts[1:2] == ["schedule"] and p.role == "Student":
+                self._send_student_schedule(chat_id, msg_id, p)
+                return
             self._handle_students(chat_id, msg_id, p, parts[1:])
         elif ns == "subj":
             self._handle_subjects(chat_id, msg_id, p, parts[1:])
@@ -1210,6 +1214,88 @@ class TelegramService(BaseService):
         if target == "staff":
             return [r["chat_id"] for r in rows if r["category"] in ("staff", "dev")]
         return [r["chat_id"] for r in rows]
+
+    def _send_student_schedule(self, chat_id: str, msg_id: int, p) -> None:
+        """Send the student's section-specific (or department fallback) weekly schedule & photo."""
+        import base64 as _b64
+        from datetime import time as _time
+        from app.models import Setting as _Set
+
+        day_labels = [
+            ("sun", "الأحد"), ("mon", "الإثنين"), ("tue", "الثلاثاء"),
+            ("wed", "الأربعاء"), ("thu", "الخميس"), ("fri", "الجمعة"), ("sat", "السبت"),
+        ]
+
+        def _fmt_hhmm(raw: str) -> str:
+            if not raw or ":" not in raw:
+                return raw or "—"
+            try:
+                hh, mm = raw.split(":", 1)
+                return fmt_time(_time(int(hh), int(mm)))
+            except Exception:
+                return raw
+
+        with self.db.session() as s:
+            st = scope.own_student(s, p)
+            if st is None or not st.department_id:
+                self._reply(chat_id, msg_id, "⚠️ لا يوجد قسم مرتبط بحسابك حالياً.",
+                            [[{"text": "🔙 الرئيسية", "callback_data": "nav:menu"}]])
+                return
+            did = st.department_id
+            sid = st.section_id or 0
+            dname = st.department.name if st.department else ""
+            sname = st.section.name if st.section else ""
+
+            def _load_json(key: str):
+                row = s.get(_Set, key)
+                if row is None:
+                    return None
+                try:
+                    return json.loads(row.value)
+                except Exception:
+                    return None
+
+            data = _load_json(f"sched:d:{did}:s:{sid}")
+            if data is None and sid:
+                data = _load_json(f"sched:d:{did}:s:0")
+            img_obj = _load_json(f"sched_img:d:{did}:s:{sid}")
+            if img_obj is None and sid:
+                img_obj = _load_json(f"sched_img:d:{did}:s:0")
+
+        days = data.get("days") if isinstance(data, dict) and isinstance(data.get("days"), dict) else {}
+        header = f"🗓️ <b>الجدول الأسبوعي</b>\n🏢 {_esc(dname)}" + (f" · 🏫 {_esc(sname)}" if sname else "") + "\n"
+        lines = [header]
+        has_any_slot = False
+        for dk, dlbl in day_labels:
+            info = days.get(dk) if isinstance(days.get(dk), dict) else {}
+            if info.get("off"):
+                lines.append(f"• <b>{dlbl}:</b> يوم أوف / لا يوجد دوام")
+                continue
+            slots = info.get("slots") if isinstance(info.get("slots"), list) else []
+            if not slots:
+                continue
+            has_any_slot = True
+            lines.append(f"\n📌 <b>{dlbl}</b>")
+            for sl in slots:
+                subj = _esc(sl.get("subject") or "")
+                t1, t2 = _fmt_hhmm(sl.get("start") or ""), _fmt_hhmm(sl.get("end") or "")
+                room = _esc(sl.get("room") or "")
+                inst = _esc(sl.get("instructor") or "")
+                extra = " · ".join(x for x in (room, inst) if x)
+                lines.append(f"  ├ <b>{subj}</b> ({t1} - {t2})" + (f"\n  │   {extra}" if extra else ""))
+
+        if not has_any_slot and not img_obj:
+            lines.append("\nلم تتم إضافة جدول أسبوعي لشعبتك بعد.")
+
+        self._reply(chat_id, msg_id, "\n".join(lines), [[{"text": "🔙 الرئيسية", "callback_data": "nav:menu"}]])
+        if img_obj and img_obj.get("b64"):
+            try:
+                self._send_photo(
+                    chat_id, "weekly_schedule.png", _b64.b64decode(img_obj["b64"]),
+                    f"🗓️ صورة الجدول الأسبوعي — {_esc(dname)}" + (f" · {_esc(sname)}" if sname else ""),
+                )
+            except Exception:
+                pass
 
     def _handle_bot_panel(self, chat_id: str, msg_id: int, p, args: list[str],
                           prev_state_data: dict[str, Any]) -> None:

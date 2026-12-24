@@ -1511,9 +1511,10 @@ async function loadDashboard() {
     const ar = state.lang === 'ar';
     let profHTML = `<div class="glass" style="padding:28px"><div class="section-title">${ar ? 'حضورك الشخصي' : 'Your Attendance'}</div><p class="muted" style="margin-top:6px">${ar ? 'افتح قسم الحضور من القائمة الجانبية لعرض سجلاتك.' : 'Open the Attendance tab in the sidebar to view your attendance history.'}</p></div>`;
     try {
-      const [p, mats] = await Promise.all([
+      const [p, mats, mySched] = await Promise.all([
         api('/students/me/profile'),
         api('/materials').catch(() => []),
+        api('/schedules').catch(() => null),
       ]);
       const s = p.student, st = p.stats;
       const card = await api(`/students/${s.id}/id-card`).catch(() => null);
@@ -1571,10 +1572,29 @@ async function loadDashboard() {
           <span class="badge b-absent">${ar ? 'غائب' : 'Absent'}</span>
         </div>`).join('')}
       </div>` : '';
+      const _jsDayKeys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+      const _todayKey = _jsDayKeys[new Date().getDay()];
+      const _todayEntry = mySched?.days?.[_todayKey] || { off: false, slots: [] };
+      const _todayHasAny = mySched && (mySched.has_image || Object.values(mySched.days || {}).some(d => d?.slots?.length));
+      const schedDashHTML = _todayHasAny ? `<div class="glass" style="padding:18px 20px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+          <div class="section-title">${ar ? `جدول محاضرات اليوم (${_SCHED_DAYS.find(x=>x[0]===_todayKey)?.[1] || ''})` : "Today's Schedule"}</div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="navigate('schedules')">${ar ? 'الجدول الأسبوعي الكامل' : 'Full Schedule'}</button>
+        </div>
+        ${_todayEntry.off
+          ? `<span class="badge b-warning">${ar ? 'اليوم أوف / لا يوجد دوام' : 'Day Off'}</span>`
+          : ((_todayEntry.slots || []).length
+            ? _todayEntry.slots.map(sl => `<div class="feed-row" style="gap:8px;flex-wrap:wrap">
+                <div><b>${esc(sl.subject)}</b>${sl.instructor ? ` <span class="muted">· ${esc(sl.instructor)}</span>` : ''}
+                <div class="muted" style="font-size:12px">${_fmt12h(sl.start)} — ${_fmt12h(sl.end)}${sl.room ? ` · ${esc(sl.room)}` : ''}</div></div>
+              </div>`).join('')
+            : `<div class="muted" style="font-size:12.5px">${ar ? 'لا توجد محاضرات مضافة لليوم — اضغط لعرض الجدول الأسبوعي أو الصورة.' : 'No classes listed today — tap to view full schedule.'}</div>`)}
+      </div>` : '';
       profHTML = `
         ${warnHTML}
         ${qrCardHTML}
         ${recAbsHTML}
+        ${schedDashHTML}
         <div class="kpi-grid">
           <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'نسبة الحضور' : 'Attendance Rate'}</div><div class="kpi-val" style="color:var(--cyan)">${st.rate ?? '—'}%</div></div>
           <div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${ar ? 'حاضر' : 'Present'}</div><div class="kpi-val" style="color:var(--emerald)">${st.present}</div></div>
