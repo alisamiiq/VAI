@@ -378,10 +378,14 @@
   .vai-card-back { transform: rotateY(180deg); }
   .vai-card-inline { width: 100%; max-width: 460px; margin: 0 auto; position: relative; user-select: none; -webkit-user-select: none; }
   .vai-card-inline .vai-card-face { position: relative; inset: auto; width: 100%; height: auto; min-height: 262px; border-radius: 16px; overflow: hidden; }
-  @media (max-width: 480px) {
-    .vai-card-inline .vai-card-face { min-height: 0; }
-    .vai-card-inline .vai-card-face > div:first-child { padding: 11px 13px 9px !important; }
-    .vai-card-inline .vai-card-face > div:last-child { padding: 12px 13px 14px !important; gap: 10px !important; }
+  @media (max-width: 560px) {
+    .vai-card-inline .vai-card-face { min-height: 0; border-radius: 14px; }
+    .vai-card-inline .vai-card-face > div:first-child { padding: 10px 12px 8px !important; gap: 6px !important; }
+    .vai-card-inline .vai-card-face > div:first-child > div:first-child > div:first-child { font-size: 12px !important; }
+    .vai-card-inline .vai-card-face > div:last-child { padding: 11px 12px 13px !important; gap: 10px !important; align-items: center !important; }
+    .vai-card-inline .vai-card-face > div:last-child > div:first-child { gap: 7px !important; }
+    .vai-card-inline .vai-card-face > div:last-child > div:first-child > div:first-child > div:last-child { font-size: 14.5px !important; }
+    .vai-card-inline .vai-card-face > div:last-child > div:last-child > div { width: 82px !important; height: 82px !important; padding: 4px !important; border-radius: 10px !important; }
     .vai-card-inline .vai-card-face svg { max-width: 100%; height: auto; }
   }
   .vai-card-scene { user-select: none; -webkit-user-select: none; }
@@ -1525,7 +1529,6 @@ async function loadDashboard() {
             <div class="muted" style="font-size:12px">${ar ? 'اعرض بطاقتك مباشرةً لكاميرا الأستاذ لتسجيل حضورك، أو اربطها ببوت تيليجرام.' : 'Show your card to the professor camera or connect to Telegram Bot.'}</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" class="btn btn-sm" onclick="viewIdCard(${s.id})">${icon('id', 14)} ${ar ? 'عرض / طباعة البطاقة' : 'View / Print Card'}</button>
             <button type="button" class="btn btn-sm btn-primary" onclick="openStudentTelegramBot(this)">${icon('send', 14)} ${ar ? 'ربط حسابي ببوت تيليجرام' : 'Connect to Telegram Bot'}</button>
           </div>
         </div>
