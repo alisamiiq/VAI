@@ -2444,6 +2444,7 @@ function resetSessionState() {
   if (typeof stopFaceEnrollCam === 'function') stopFaceEnrollCam();
   if (typeof stopNfcReader === 'function') stopNfcReader();
   if (typeof stopAuthQrCam === 'function') stopAuthQrCam();
+  if (typeof stopAuthFaceCam === 'function') stopAuthFaceCam();
   document.getElementById('app-shell')?.classList.remove('student-app');
   document.body.classList.remove('student-mode');
   const mbell = document.getElementById('mobile-bell-btn');
@@ -3014,6 +3015,7 @@ async function showAuth() {
     }
     const mode = isStudentRoute ? 'qr' : (state.authTab === 'dev' ? 'dev' : 'staff');
     if (typeof stopAuthQrCam === 'function') stopAuthQrCam();
+  if (typeof stopAuthFaceCam === 'function') stopAuthFaceCam();
     screen.classList.toggle('student-portal', mode === 'qr');
     card.classList.toggle('student-card', mode === 'qr');
     card.classList.remove('is-success');
@@ -3058,7 +3060,7 @@ async function showAuth() {
         </div>
         <div style="text-align:center" class="stu-anim stu-d2">
           <h1 class="stu-title">${ar ? 'بوابة دخول الطالب' : 'Student Portal Login'}</h1>
-          <p class="stu-sub">${ar ? 'امسح رمز QR على بطاقة حضور المحاضرات للوصول السريع إلى حسابك وسجل حضورك' : 'Scan your VAI Lecture Attendance Card QR to access your attendance and schedule'}</p>
+          <p class="stu-sub">${ar ? 'امسح رمز QR على بطاقتك أو استخدم بصمة الوجه للوصول السريع إلى حسابك' : 'Scan your VAI card QR or use Face ID for instant access'}</p>
         </div>
         <div class="err-banner" id="auth-err" role="alert" style="margin-top:14px;margin-bottom:0"></div>
         <div id="qr-login-box" class="stu-anim stu-d3" style="margin-top:18px">
@@ -3073,10 +3075,11 @@ async function showAuth() {
                 <span class="stu-scan-beam" aria-hidden="true"></span>
               </div>
             </div>
-            <div class="stu-cam-hint">${ar ? 'وجّه رمز QR داخل الإطار' : 'Align QR code inside the frame'}</div>
+            <div class="stu-cam-hint" id="auth-cam-hint">${ar ? 'وجّه رمز QR داخل الإطار' : 'Align QR code inside the frame'}</div>
           </div>
           <div class="stu-actions" style="margin-top:0">
             <button type="button" id="auth-qr-cam-btn" class="stu-btn-primary" onclick="toggleAuthQrCam()">${icon('camera', 18)}<span>${ar ? 'فتح كاميرا مسح QR' : 'Scan QR with Camera'}</span></button>
+            <button type="button" id="auth-face-btn" class="stu-btn-secondary" onclick="toggleAuthFaceCam()">${icon('face', 18)}<span>${ar ? 'الدخول ببصمة الوجه' : 'Sign In with Face ID'}</span></button>
             <div class="stu-divider"><span>${ar ? 'أو' : 'or'}</span></div>
             <label class="stu-btn-secondary" id="auth-qr-upload-lbl" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.querySelector('input').click();}">
               ${icon('image', 17)}
@@ -3180,7 +3183,10 @@ function stopAuthQrCam() {
 }
 async function toggleAuthQrCam() {
   if (_authQrStream) { stopAuthQrCam(); return; }
+  if (typeof stopAuthFaceCam === 'function') stopAuthFaceCam();
   const errEl = document.getElementById('auth-err'); if (errEl) errEl.classList.remove('show');
+  const hint = document.getElementById('auth-cam-hint');
+  if (hint) hint.textContent = state.lang === 'ar' ? 'وجّه رمز QR داخل الإطار' : 'Align QR code inside the frame';
   const ar = state.lang === 'ar';
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     if (errEl) {
@@ -3289,6 +3295,111 @@ async function submitQrLogin(payload) {
     stopAuthQrCam();
     if (card) card.classList.add('is-success');
     setStuOverlay('success', ar ? 'تم التحقق بنجاح!' : 'Verified!', res.user?.name || (ar ? 'أهلاً بك في بوابة الطالب' : 'Welcome to Student Portal'));
+    await new Promise(r => setTimeout(r, 420));
+    enterApp(res.user);
+  } catch (err) {
+    setStuOverlay(null);
+    if (errEl) { errEl.textContent = err.message; errEl.classList.add('show'); }
+    if (card) { card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake'); }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+let _authFaceStream = null, _authFaceRaf = null;
+function stopAuthFaceCam() {
+  if (_authFaceRaf) { cancelAnimationFrame(_authFaceRaf); _authFaceRaf = null; }
+  if (_authFaceStream) { _authFaceStream.getTracks().forEach(t => t.stop()); _authFaceStream = null; }
+  if (!_authQrStream) {
+    const wrap = document.getElementById('auth-qr-cam-wrap');
+    if (wrap) { wrap.classList.remove('live'); wrap.style.display = ''; }
+    const stage = document.getElementById('stu-qr-stage');
+    if (stage) stage.classList.remove('hidden-cam');
+  }
+  const btn = document.getElementById('auth-face-btn');
+  if (btn) {
+    btn.classList.remove('cam-on');
+    btn.innerHTML = `${icon('face', 18)}<span>${state.lang === 'ar' ? 'الدخول ببصمة الوجه' : 'Sign In with Face ID'}</span>`;
+  }
+}
+async function toggleAuthFaceCam() {
+  if (_authFaceStream) { stopAuthFaceCam(); return; }
+  if (typeof stopAuthQrCam === 'function') stopAuthQrCam();
+  const errEl = document.getElementById('auth-err'); if (errEl) errEl.classList.remove('show');
+  const ar = state.lang === 'ar';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (errEl) {
+      errEl.textContent = ar ? 'المتصفح لا يدعم الكاميرا المباشرة هنا (استخدم HTTPS أو سجّل الدخول عبر بطاقة QR).' : 'Camera unavailable here. Use HTTPS or QR login.';
+      errEl.classList.add('show');
+    }
+    return;
+  }
+  try {
+    try {
+      _authFaceStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'user' } }, audio: false });
+    } catch (_) {
+      _authFaceStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    }
+    const vid = document.getElementById('auth-qr-video'), wrap = document.getElementById('auth-qr-cam-wrap');
+    const stage = document.getElementById('stu-qr-stage');
+    const hint = document.getElementById('auth-cam-hint');
+    vid.srcObject = _authFaceStream;
+    await vid.play();
+    if (stage) stage.classList.add('hidden-cam');
+    if (wrap) { wrap.style.display = ''; wrap.classList.add('live'); }
+    const btn = document.getElementById('auth-face-btn');
+    if (btn) {
+      btn.classList.add('cam-on');
+      btn.innerHTML = `<span class="stu-live-dot" aria-hidden="true"></span><span>${ar ? 'إيقاف كاميرا الوجه' : 'Stop Face Camera'}</span>`;
+    }
+    if (hint) hint.textContent = ar ? 'جارٍ تحميل محرك بصمة الوجه...' : 'Loading Face ID engine...';
+    await ensureFaceApi(msg => { if (hint && _authFaceStream) hint.textContent = msg; });
+    if (!_authFaceStream) return;
+    if (hint) hint.textContent = ar ? 'انظر مباشرةً للكاميرا بإضاءة واضحة...' : 'Look directly at the camera...';
+    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.55 });
+    let last = 0, busy = false;
+    const tick = now => {
+      if (!_authFaceStream) return;
+      if (!busy && now - last > 140 && vid.readyState >= 2 && vid.videoWidth) {
+        last = now;
+        busy = true;
+        window.faceapi.detectSingleFace(vid, opts).withFaceLandmarks(true).withFaceDescriptor()
+          .then(hit => {
+            if (!_authFaceStream) return;
+            if (hit && hit.descriptor) {
+              const vec = Array.from(hit.descriptor, x => Math.round(x * 100000) / 100000);
+              stopAuthFaceCam();
+              submitFaceLogin(vec);
+            }
+          })
+          .catch(() => {})
+          .finally(() => { busy = false; });
+      }
+      if (!_authFaceStream) return;
+      _authFaceRaf = requestAnimationFrame(tick);
+    };
+    _authFaceRaf = requestAnimationFrame(tick);
+  } catch (err) {
+    stopAuthFaceCam();
+    if (errEl) {
+      errEl.textContent = err?.message || (ar ? 'تعذّر فتح الكاميرا لتسجيل الدخول بالوجه.' : 'Could not open camera for Face ID.');
+      errEl.classList.add('show');
+    }
+  }
+}
+async function submitFaceLogin(descriptor) {
+  const card = document.getElementById('auth-card'), btn = document.getElementById('auth-face-btn'), errEl = document.getElementById('auth-err');
+  const ar = state.lang === 'ar';
+  const rememberMe = document.getElementById('qr-remember')?.checked !== false;
+  if (errEl) errEl.classList.remove('show');
+  if (btn) btn.disabled = true;
+  setStuOverlay('loading', ar ? 'جارٍ التحقق من بصمة الوجه...' : 'Verifying Face ID...', ar ? 'يتم تسجيل دخولك الآن' : 'Signing you in');
+  try {
+    const res = await api('/auth/login-face', { method: 'POST', body: { descriptor, study_mode: state.studyMode || 'morning', remember_me: rememberMe } });
+    if (res.study_mode) state.studyMode = res.study_mode;
+    stopAuthFaceCam();
+    if (card) card.classList.add('is-success');
+    setStuOverlay('success', ar ? 'تم التعرف على الوجه!' : 'Face Verified!', res.user?.name || (ar ? 'أهلاً بك في بوابة الطالب' : 'Welcome to Student Portal'));
     await new Promise(r => setTimeout(r, 420));
     enterApp(res.user);
   } catch (err) {

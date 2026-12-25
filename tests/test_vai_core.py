@@ -1621,6 +1621,38 @@ class TestVAICore(unittest.TestCase):
             scan3 = req("POST", "/api/attendance/scan-face", {"lecture_id": lec["id"], "descriptor": far_vec})[1]
             self.assertEqual(scan3["outcome"], "not_found")
 
+            # Student Portal Face ID login (isolated student cookie + 30-day remember_me)
+            stu_opener = build_opener(HTTPCookieProcessor(CookieJar()))
+            def stu_req(method: str, path: str, body: dict | None = None):
+                data = json.dumps(body).encode("utf-8") if body is not None else None
+                hdrs = {"X-VAI-Portal": "student"}
+                if method != "GET":
+                    hdrs["X-VAI-CSRF"] = "1"
+                if data is not None:
+                    hdrs["Content-Type"] = "application/json"
+                with stu_opener.open(Request(f"http://127.0.0.1:{port}{path}", data=data, headers=hdrs, method=method)) as r:
+                    raw = r.read()
+                    return r, (json.loads(raw.decode("utf-8")) if raw else {})
+
+            with self.assertRaises(HTTPError) as ctx_fbad:
+                stu_req("POST", "/api/auth/login-face", {"descriptor": [0.1] * 5})
+            self.assertEqual(ctx_fbad.exception.code, 400)
+            ctx_fbad.exception.close()
+
+            with self.assertRaises(HTTPError) as ctx_ffar:
+                stu_req("POST", "/api/auth/login-face", {"descriptor": far_vec})
+            self.assertEqual(ctx_ffar.exception.code, 401)
+            ctx_ffar.exception.close()
+
+            r_flogin, fdata = stu_req("POST", "/api/auth/login-face", {"descriptor": close_vec, "remember_me": True})
+            self.assertEqual(fdata["user"]["role"], "Student")
+            self.assertEqual(fdata["user"]["username"], "2026881")
+            set_cookie = r_flogin.headers.get("Set-Cookie", "")
+            self.assertIn("vai_student_session=", set_cookie)
+            self.assertIn("Max-Age=2592000", set_cookie)
+            _, prof_f = stu_req("GET", "/api/students/me/profile")
+            self.assertEqual(prof_f["student"]["id"], stu["id"])
+
             # Delete descriptor clears has_face
             clr = req("DELETE", f"/api/students/{stu['id']}/face")[1]
             self.assertFalse(clr["has_face"])

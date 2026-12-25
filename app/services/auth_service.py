@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import json
+import math
 import re
 import secrets
 import threading
@@ -312,6 +314,116 @@ class AuthService(BaseService):
     def issue_token_qr_login(self, qr_payload: str, *, client: str = "web",
                              remember_me: bool = False) -> tuple[str, Principal]:
         principal = self.login_by_qr(qr_payload, client=client, remember_me=remember_me)
+        return self.ctx.tokens.get() or "", principal
+
+    def login_by_face(self, descriptor: list[float], *, client: str = "web", create_session: bool = True,
+                      remember_me: bool = False, threshold: float = 0.45) -> Principal:
+        """Sign in an enrolled student directly using their 128-D face descriptor."""
+        from app.services.student_service import _validate_face_descriptor
+
+        probe = _validate_face_descriptor(descriptor)
+        throttle_key = "__face_login__"
+        self._apply_throttle(throttle_key)
+
+        now = datetime.now()
+        with self.db.session() as s:
+            candidates = list(s.scalars(
+                select(Student).where(
+                    Student.status == StudentStatus.ACTIVE,
+                    Student.face_descriptor.is_not(None),
+                )
+            ))
+            best_dist = float("inf")
+            second_dist = float("inf")
+            best_st: Student | None = None
+            for cand in candidates:
+                try:
+                    stored = json.loads(cand.face_descriptor or "")
+                    if not isinstance(stored, list) or len(stored) != 128:
+                        continue
+                    dist = math.sqrt(sum((a - float(b)) ** 2 for a, b in zip(probe, stored)))
+                except Exception:
+                    continue
+                if dist < best_dist:
+                    second_dist = best_dist
+                    best_dist = dist
+                    best_st = cand
+                elif dist < second_dist:
+                    second_dist = dist
+
+            if (
+                best_st is None
+                or best_dist > threshold
+                or (second_dist < float("inf") and (second_dist - best_dist) < 0.06)
+            ):
+                self._record_failure(throttle_key)
+                raise AuthenticationError(
+                    "لم يتم التعرف على الوجه. تأكد من تسجيل بصمة وجهك لدى الإدارة أو سجّل الدخول عبر بطاقة QR."
+                )
+
+            st_col_id = best_st.department.college_id if best_st.department else None
+            st_uni_id = None
+            if st_col_id is not None:
+                col = s.get(College, st_col_id)
+                if col is not None:
+                    st_uni_id = col.university_id
+                    if not col.is_active:
+                        raise AuthenticationError("تم إيقاف حساب هذه الكلية مؤقتاً.")
+                    if col.university and not col.university.is_active:
+                        raise AuthenticationError("تم إيقاف حساب هذه الجامعة مؤقتاً.")
+
+            uname = best_st.student_number.strip().lower()
+            stu_role = s.scalar(select(Role).where(Role.name == "Student"))
+            if stu_role is None:
+                raise AuthenticationError("Student role is not configured.")
+            user = s.scalar(select(User).where(User.username == uname))
+            if user is None:
+                user = User(
+                    name=best_st.full_name,
+                    username=uname,
+                    password_hash=security.hash_password(secrets.token_urlsafe(24)),
+                    role_id=stu_role.id,
+                    university_id=st_uni_id,
+                    college_id=st_col_id,
+                    is_active=True,
+                )
+                s.add(user)
+                s.flush()
+            else:
+                if user.role_id != stu_role.id:
+                    raise AuthenticationError("Face login is only allowed for student accounts.")
+                if not user.is_active:
+                    raise AuthenticationError("This account is disabled. Contact your administrator.")
+                if st_col_id is not None and user.college_id is None:
+                    user.college_id = st_col_id
+                    user.university_id = st_uni_id
+
+            user.last_login_at = now
+            token: str | None = None
+            sess_id: int | None = None
+            if create_session:
+                token = security.new_session_token()
+                ttl = timedelta(days=30) if remember_me else timedelta(hours=12)
+                session = UserSession(
+                    user_id=user.id, token_hash=security.token_digest(token),
+                    client=f"{client}:face"[:120], created_at=now, last_seen_at=now,
+                    expires_at=now + ttl,
+                )
+                s.add(session)
+                s.flush()
+                sess_id = session.id
+            principal = self._principal_from(s, user, sess_id)
+            self.audit(s, "auth.login_face", principal=principal, entity_type="user", entity_id=user.id,
+                       details={"student_number": best_st.student_number, "client": client,
+                                "distance": round(best_dist, 4)})
+        self._throttle.pop(throttle_key, None)
+        if token is not None:
+            self.ctx.tokens.set(token)
+        return principal
+
+    def issue_token_face_login(self, descriptor: list[float], *, client: str = "web",
+                               remember_me: bool = False) -> tuple[str, Principal]:
+        principal = self.login_by_face(descriptor, client=client, remember_me=remember_me)
         return self.ctx.tokens.get() or "", principal
 
     def logout(self) -> None:

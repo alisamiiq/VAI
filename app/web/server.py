@@ -438,6 +438,27 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     }, set_cookie=token, set_study_mode=mode,
                         cookie_max_age=(30 * 86400 if remember else None))
                     return
+                if method == "POST" and sub == "login-face":
+                    b = self._read_json()
+                    remember = bool(b.get("remember_me"))
+                    mode = normalise_study_mode(b.get("study_mode") or self._study_mode)
+                    svc = _get_services(mode)
+                    try:
+                        token, p = svc.auth.issue_token_face_login(b.get("descriptor"), client="web", remember_me=remember)
+                    except AuthenticationError:
+                        if not isinstance(services_or_registry, StudyModeRegistry):
+                            raise
+                        other = "evening" if mode == "morning" else "morning"
+                        svc = _get_services(other)
+                        token, p = svc.auth.issue_token_face_login(b.get("descriptor"), client="web", remember_me=remember)
+                        mode = other
+                    self._send_json({
+                        "study_mode": mode,
+                        "user": _principal_json(p),
+                    }, set_cookie=token, set_study_mode=mode,
+                        cookie_max_age=(30 * 86400 if remember else None),
+                        cookie_name=STUDENT_COOKIE_NAME)
+                    return
                 if method == "POST" and sub == "logout":
                     services.auth.logout()
                     self._send_json({"ok": True}, clear_cookie=True)
