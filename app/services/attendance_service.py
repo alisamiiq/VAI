@@ -209,7 +209,7 @@ class AttendanceService(BaseService):
                 "faces": faces,
             }
 
-    def record_by_face(self, lecture_id: int | None, descriptor: list[float], *, threshold: float = 0.54) -> ScanResult:
+    def record_by_face(self, lecture_id: int | None, descriptor: list[float], *, threshold: float = 0.58) -> ScanResult:
         """Verify a 128-D face descriptor server-side via Euclidean distance and record attendance."""
         p = self.authorize(P.RECORD_ATTENDANCE)
         probe = _validate_face_descriptor(descriptor)
@@ -261,7 +261,7 @@ class AttendanceService(BaseService):
             if (
                 best_student_id is None
                 or best_dist > threshold
-                or (second_dist < float("inf") and (second_dist - best_dist) < 0.04)
+                or (second_dist < float("inf") and (second_dist - best_dist) < 0.035)
             ):
                 return ScanResult(
                     ScanOutcome.NOT_FOUND, OUTCOME_TITLES[ScanOutcome.NOT_FOUND],

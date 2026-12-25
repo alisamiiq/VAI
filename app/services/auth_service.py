@@ -317,7 +317,7 @@ class AuthService(BaseService):
         return self.ctx.tokens.get() or "", principal
 
     def login_by_face(self, descriptor: list[float], *, client: str = "web", create_session: bool = True,
-                      remember_me: bool = False, threshold: float = 0.52) -> Principal:
+                      remember_me: bool = False, threshold: float = 0.54) -> Principal:
         """Sign in an enrolled student directly using their 128-D face descriptor."""
         from app.services.student_service import _parse_stored_descriptors, _validate_face_descriptor
 

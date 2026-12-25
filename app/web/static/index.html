@@ -5560,6 +5560,7 @@ async function renderScanner() {
   const snap = state.activeLectureId ? await api(`/attendance/session/${state.activeLectureId}`).catch(() => null) : null;
   window._scanSnap = snap ? {
     lecture_id: snap.lecture?.id,
+    lecture_status: snap.lecture?.status,
     present: Number(snap.present || 0),
     late: Number(snap.late || 0),
     remaining: Number(snap.remaining || 0),
@@ -5616,7 +5617,7 @@ async function renderScanner() {
         <div class="cam-frame-wrap ${isLive ? 'state-ready' : 'state-idle'}" id="scanner-ring" onclick="if(!_faceStream)toggleFaceScanner()">
           <div class="cam-frame-inner" id="face-box">
             <video id="face-video" autoplay playsinline muted></video>
-            <canvas id="face-overlay" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2"></canvas>
+            <canvas id="face-overlay" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;z-index:2"></canvas>
             <div class="cam-placeholder">
               ${icon('face', 46)}
               <div style="font-size:13px;font-weight:700;color:var(--text)">${ar ? 'اضغط لتشغيل بصمة الوجه' : 'Tap to Start Face ID'}</div>
@@ -6068,8 +6069,8 @@ async function toggleFaceScanner() {
   try {
     const devId = sel?.value;
     const constraints = devId
-      ? { video: { deviceId: { exact: devId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false }
-      : { video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false };
+      ? { video: { deviceId: { exact: devId }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false }
+      : { video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false };
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia(constraints); }
     catch (_) { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
@@ -6111,33 +6112,78 @@ async function toggleFaceScanner() {
       toast(ar ? 'سجّل بصمات وجوه الطلبة أولاً من قسم «الطلاب» أو داخل الشعبة.' : 'Enroll student faces first from Students page.', 'warning');
       return;
     }
-    if (st) { st.textContent = ar ? 'بصمة الوجه السريعة مفعّلة — قف أمام الكاميرا' : 'Fast Face ID active'; st.style.color = '#34d399'; }
+    if (window._scanSnap?.lecture_status && window._scanSnap.lecture_status !== 'active') {
+      const msg = ar ? 'المحاضرة لم تبدأ بعد — اضغط «بدء المحاضرة» لتسجيل الحضور' : 'Lecture not started — tap Start Session first';
+      if (st) { st.textContent = msg; st.style.color = '#fbbf24'; }
+      toast(msg, 'warning');
+    } else if (st) {
+      st.textContent = ar ? 'بصمة الوجه السريعة مفعّلة — قف أمام الكاميرا' : 'Fast Face ID active';
+      st.style.color = '#34d399';
+    }
 
-    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.50 });
+    const scaleOpts = [
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.38 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.35 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.35 }),
+    ];
+    let scaleIdx = 0, emptyTicks = 0, errStreak = 0, useSingleFallback = false;
     const ctx = overlay ? overlay.getContext('2d') : null;
     const checkedIds = new Set();
-    const checkedNames = new Set((window._scanSnap?.feed || []).map(x => x.student));
-    const streakMap = new Map();
+    const checkedNames = new Set(
+      (window._scanSnap?.feed || [])
+        .filter(x => x.status === 'present' || x.status === 'late')
+        .map(x => x.student)
+    );
+    const descBufMap = new Map();
     let lastTick = 0, detectBusy = false;
-    const INSTANT_THRESHOLD = 0.46;
-    const CONFIRM_THRESHOLD = 0.54;
-    const MIN_MARGIN = 0.04;
+    const INSTANT_THRESHOLD = 0.48;
+    const CONFIRM_THRESHOLD = 0.58;
+    const MIN_MARGIN = 0.035;
     const FACE_DEDUP_MS = 2500;
+
+    const runDetect = async (opts) => {
+      if (!useSingleFallback) {
+        try {
+          return await window.faceapi.detectAllFaces(video, opts).withFaceLandmarks(true).withFaceDescriptors();
+        } catch (_) {
+          useSingleFallback = true;
+        }
+      }
+      const one = await window.faceapi.detectSingleFace(video, opts).withFaceLandmarks(true).withFaceDescriptor();
+      return one ? [one] : [];
+    };
 
     const faceLoop = (ts) => {
       if (!_faceStream) return;
-      if (!detectBusy && video.readyState >= 2 && video.videoWidth > 0 && ts - lastTick >= 65) {
+      if (!detectBusy && video.readyState >= 2 && video.videoWidth > 0 && ts - lastTick >= 80) {
         lastTick = ts;
         detectBusy = true;
-        window.faceapi.detectAllFaces(video, opts).withFaceLandmarks(true).withFaceDescriptors()
+        const activeOpts = scaleOpts[scaleIdx];
+        runDetect(activeOpts)
           .then(dets => {
+            errStreak = 0;
             if (!_faceStream || !overlay || !ctx) return;
             if (overlay.width !== video.videoWidth || overlay.height !== video.videoHeight) {
               overlay.width = video.videoWidth;
               overlay.height = video.videoHeight;
             }
             ctx.clearRect(0, 0, overlay.width, overlay.height);
+            if (!dets.length) {
+              emptyTicks += 1;
+              if (emptyTicks >= 3) {
+                emptyTicks = 0;
+                scaleIdx = (scaleIdx + 1) % scaleOpts.length;
+              }
+              descBufMap.clear();
+              if (st && (!window._scanSnap?.lecture_status || window._scanSnap.lecture_status === 'active')) {
+                st.textContent = ar ? 'بصمة الوجه مفعّلة — وجّه الوجه أمام الكاميرا' : 'Face ID active — look at the camera';
+                st.style.color = '#34d399';
+              }
+              return;
+            }
+            emptyTicks = 0;
             const seenInFrame = new Set();
+            let statusHint = null;
             for (const d of dets) {
               let best = null, bestDist = Infinity, secondDist = Infinity;
               for (const cand of enrolled) {
@@ -6155,10 +6201,10 @@ async function toggleFaceScanner() {
               ctx.lineWidth = 3;
               ctx.strokeStyle = alreadyDone ? '#38bdf8' : (isConfident ? '#34d399' : '#fbbf24');
               ctx.strokeRect(boxR.x, boxR.y, boxR.width, boxR.height);
-              const pct = isConfident ? Math.max(0, Math.min(99, Math.round((1 - bestDist) * 100))) : 0;
+              const rawPct = Number.isFinite(bestDist) ? Math.max(0, Math.min(99, Math.round((1 - bestDist) * 100))) : 0;
               const label = alreadyDone
                 ? `✓ ${best.full_name}`
-                : (isConfident ? `${best.full_name} (${pct}%)` : (ar ? 'غير معروف' : 'Unknown'));
+                : (isConfident ? `${best.full_name} (${rawPct}%)` : (ar ? `غير متطابق (${rawPct}%)` : `Unknown (${rawPct}%)`));
               ctx.font = 'bold 16px sans-serif';
               const tw = ctx.measureText(label).width + 16;
               ctx.fillStyle = alreadyDone ? 'rgba(56,189,248,0.88)' : (isConfident ? 'rgba(16,185,129,0.88)' : 'rgba(245,158,11,0.88)');
@@ -6166,21 +6212,37 @@ async function toggleFaceScanner() {
               ctx.fillStyle = '#0b1120';
               ctx.fillText(label, boxR.x + 8, Math.max(18, boxR.y - 9));
 
-              if (isConfident && !alreadyDone) {
-                seenInFrame.add(best.student_id);
-                let shouldSubmit = bestDist <= INSTANT_THRESHOLD;
-                if (!shouldSubmit) {
-                  const stCount = (streakMap.get(best.student_id) || 0) + 1;
-                  streakMap.set(best.student_id, stCount);
-                  if (stCount >= 2) shouldSubmit = true;
+              if (alreadyDone) {
+                statusHint = { text: ar ? `✓ تم تسجيل حضور ${best.full_name} مسبقاً` : `✓ ${best.full_name} already checked in`, color: '#38bdf8' };
+              } else if (!isConfident) {
+                if (!statusHint) {
+                  statusHint = { text: ar ? `تم اكتشاف وجه — لم يتطابق (النسبة ${rawPct}%) · اقترب أو حسّن الإضاءة` : `Face detected — no match (${rawPct}%)`, color: '#fbbf24' };
                 }
-                if (shouldSubmit) {
+              } else {
+                seenInFrame.add(best.student_id);
+                let vecArr = null;
+                if (bestDist <= INSTANT_THRESHOLD) {
+                  vecArr = Array.from(d.descriptor, x => Math.round(x * 100000) / 100000);
+                  descBufMap.delete(best.student_id);
+                } else {
+                  const buf = descBufMap.get(best.student_id) || [];
+                  buf.push(d.descriptor);
+                  if (buf.length >= 2) {
+                    const avg = new Array(128).fill(0);
+                    for (const sp of buf) { for (let k = 0; k < 128; k++) avg[k] += sp[k]; }
+                    vecArr = avg.map(x => Math.round((x / buf.length) * 100000) / 100000);
+                    descBufMap.delete(best.student_id);
+                  } else {
+                    descBufMap.set(best.student_id, buf);
+                    statusHint = { text: ar ? `جارٍ تأكيد ${best.full_name}...` : `Confirming ${best.full_name}...`, color: '#38bdf8' };
+                  }
+                }
+                if (vecArr) {
                   const dedupKey = `face:${best.student_id}`;
                   const now = Date.now();
                   const prev = _recentScans.get(dedupKey);
                   if (!prev || now - prev >= FACE_DEDUP_MS) {
                     _recentScans.set(dedupKey, now);
-                    const vecArr = Array.from(d.descriptor, x => Math.round(x * 100000) / 100000);
                     api('/attendance/scan-face', { method: 'POST', body: { lecture_id: lid, descriptor: vecArr } })
                       .then(res => {
                         if (res && (res.ok || res.outcome === 'duplicate')) {
@@ -6196,17 +6258,32 @@ async function toggleFaceScanner() {
                           _enqueueOfflineScan({ method: 'face', lecture_id: lid, descriptor: vecArr });
                         } else {
                           _recentScans.delete(dedupKey);
+                          const msg = err?.message || (ar ? 'تعذّر تسجيل بصمة الوجه.' : 'Face scan failed.');
+                          const resBox = document.getElementById('sc-result');
+                          if (resBox) resBox.innerHTML = `<b style="color:var(--danger)">${esc(msg)}</b>`;
+                          if (st) { st.textContent = msg; st.style.color = '#f87171'; }
+                          toast(msg, 'error');
                         }
                       });
                   }
                 }
               }
             }
-            for (const key of streakMap.keys()) {
-              if (!seenInFrame.has(key)) streakMap.delete(key);
+            for (const key of descBufMap.keys()) {
+              if (!seenInFrame.has(key)) descBufMap.delete(key);
+            }
+            if (st && statusHint) {
+              st.textContent = statusHint.text;
+              st.style.color = statusHint.color;
             }
           })
-          .catch(() => {})
+          .catch(err => {
+            errStreak += 1;
+            if (errStreak >= 3 && st) {
+              st.textContent = ar ? `خطأ في محرك الوجه: ${err?.message || 'أعد تشغيل الكاميرا'}` : `Face engine error: ${err?.message || 'Restart camera'}`;
+              st.style.color = '#f87171';
+            }
+          })
           .finally(() => { detectBusy = false; });
       }
       if (!_faceStream) return;
