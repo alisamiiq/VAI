@@ -27,7 +27,10 @@ from app.core.exceptions import (
     SessionExpiredError, VAIError, ValidationError,
 )
 from app.core.permissions import P
-from app.reports import export_full_workbook, export_report_to_excel, export_report_to_html
+from app.reports import (
+    ar_attendance_status, ar_entity_status, ar_lecture_status, ar_method,
+    export_full_workbook, export_report_to_excel, export_report_to_html, safe_xlsx_filename,
+)
 from app.reports.report_service import REPORT_TYPES
 from app.services.base import ContextTokenStore
 from app.services.container import ServiceContainer
@@ -523,7 +526,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                             r.get("stage") or "",
                             r.get("phone") or "",
                             r.get("email") or "",
-                            r.get("status") or "",
+                            ar_entity_status(r.get("status")),
                         ]
                         for i, r in enumerate(rows, start=1)
                     ]
@@ -564,12 +567,13 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                             warn_rows,
                         ))
                     with tempfile.TemporaryDirectory() as td:
-                        out = export_full_workbook(sheets, Path(td) / "VAI_All_Students.xlsx", university_name=banner)
+                        fname = "قائمة_الطلبة.xlsx"
+                        out = export_full_workbook(sheets, Path(td) / fname, university_name=banner)
                         payload = out.read_bytes()
                     self._send_bytes(
                         payload,
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        filename="VAI_All_Students.xlsx",
+                        filename=fname,
                     )
                     return
                 if method == "POST" and len(parts) == 2:
@@ -605,7 +609,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     from openpyxl.styles import Font, PatternFill
                     wb = Workbook()
                     ws = wb.active
-                    ws.title = "Students"
+                    ws.title = "الطلاب"
+                    ws.views.sheetView[0].rightToLeft = True
                     headers = ["التسلسل", "الرقم الجامعي", "اسم الطالب", "الجنس", "القسم", "الشعبة", "الهاتف", "البريد الإلكتروني"]
                     ws.append(headers)
                     ws.append([1, "2026001", "أحمد علي حسن", "ذكر", "علوم الحاسوب", "1", "07700000000", "ahmed@uni.edu"])
@@ -621,7 +626,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     self._send_bytes(
                         buf.getvalue(),
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        filename="VAI_Students_Template.xlsx",
+                        filename="نموذج_استيراد_الطلبة.xlsx",
                     )
                     return
                 if method == "GET" and len(parts) == 4 and parts[2] == "me" and parts[3] == "profile":
@@ -780,11 +785,12 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         col = str(cfg.get("college_name") or "")
                         banner = f"{uni} — {col}" if col else uni
                         with tempfile.TemporaryDirectory() as td:
-                            out = export_report_to_excel(rep, Path(td) / f"VAI_lecture_{lid}.xlsx", university_name=banner)
+                            fname = safe_xlsx_filename(rep.title)
+                            out = export_report_to_excel(rep, Path(td) / fname, university_name=banner)
                             self._send_bytes(
                                 out.read_bytes(),
                                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                filename=f"VAI_Lecture_{lid}.xlsx",
+                                filename=fname,
                             )
                         return
                     if method == "GET" and len(parts) == 4 and parts[3] == "print":
@@ -909,11 +915,12 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     col = str(cfg.get("college_name") or "")
                     banner = f"{uni} — {col}" if col else uni
                     with tempfile.TemporaryDirectory() as td:
-                        out = export_report_to_excel(rep, Path(td) / f"VAI_{key}.xlsx", university_name=banner)
+                        fname = safe_xlsx_filename(rep.title)
+                        out = export_report_to_excel(rep, Path(td) / fname, university_name=banner)
                         self._send_bytes(
                             out.read_bytes(),
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            filename=f"VAI_{key}_report.xlsx",
+                            filename=fname,
                         )
                     return
                 if method == "GET" and len(parts) == 3 and parts[2] == "excel-all":
@@ -928,23 +935,26 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     lectures = services.lectures.list_lectures()
                     records = services.attendance.list_records(limit=50000)
                     sheets = [
-                        ("Students", ["Student ID", "Full Name", "Department", "Section", "Phone", "Email", "NFC UID", "Status"],
-                         [[s["student_number"], s["full_name"], s["department"], s["section"], s["phone"], s["email"], s.get("nfc_uid") or "—", s["status"]] for s in students]),
-                        ("Sections", ["Section", "Department", "Students", "Subjects"],
+                        ("الطلبة", ["التسلسل", "الرقم الجامعي", "اسم الطالب", "القسم", "الشعبة", "الهاتف", "البريد الإلكتروني", "بطاقة NFC", "الحالة"],
+                         [[idx, s["student_number"], s["full_name"], s["department"], s["section"], s["phone"], s["email"], s.get("nfc_uid") or "—", ar_entity_status(s["status"])]
+                          for idx, s in enumerate(students, start=1)]),
+                        ("الشعب", ["الشعبة", "القسم", "عدد الطلبة", "عدد المواد"],
                          [[s["name"], s["department"], s["students"], s["subjects"]] for s in sections]),
-                        ("Subjects", ["Code", "Subject Name", "Instructor", "Sections", "Lectures"],
+                        ("المواد الدراسية", ["رمز المادة", "اسم المادة", "التدريسي", "عدد الشعب", "عدد المحاضرات"],
                          [[s["code"], s["name"], s["instructor"], s["sections"], s["lectures"]] for s in subjects]),
-                        ("Lectures", ["Date", "Start", "End", "Subject", "Section", "Instructor", "Room", "Attended", "Enrolled", "Status"],
-                         [[fmt_date(l["date"]), fmt_time(l["start_time"]), fmt_time(l["end_time"]), f"{l['subject_code']} - {l['subject']}", l["section"], l["instructor"], l["room"], l["attended"], l["enrolled"], l["status"]] for l in lectures]),
-                        ("Attendance", ["Date", "Time", "Student ID", "Student", "Subject", "Section", "Method", "Status"],
-                         [[fmt_date(r["date"]), fmt_time(r["time"]), r["student_number"], r["student"], f"{r['subject_code']} - {r['subject']}", r["section"], r["method"], r["status"]] for r in records]),
+                        ("المحاضرات", ["التاريخ", "وقت البدء", "وقت الانتهاء", "المادة", "الشعبة", "التدريسي", "القاعة", "الحاضرون", "إجمالي الطلبة", "الحالة"],
+                         [[fmt_date(l["date"]), fmt_time(l["start_time"]), fmt_time(l["end_time"]), f"{l['subject_code']} — {l['subject']}", l["section"], l["instructor"], l["room"], l["attended"], l["enrolled"], ar_lecture_status(l["status"])] for l in lectures]),
+                        ("سجل الحضور", ["التسلسل", "التاريخ", "الوقت", "الرقم الجامعي", "اسم الطالب", "المادة", "الشعبة", "الحضور", "طريقة التسجيل"],
+                         [[idx, fmt_date(r["date"]), fmt_time(r["time"]), r["student_number"], r["student"], f"{r['subject_code']} — {r['subject']}", r["section"], ar_attendance_status(r["status"]), ar_method(r["method"])]
+                          for idx, r in enumerate(records, start=1)]),
                     ]
                     with tempfile.TemporaryDirectory() as td:
-                        out = export_full_workbook(sheets, Path(td) / "VAI_All_Data.xlsx", university_name=banner)
+                        fname = "التقرير_الشامل_VAI.xlsx"
+                        out = export_full_workbook(sheets, Path(td) / fname, university_name=banner)
                         self._send_bytes(
                             out.read_bytes(),
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            filename="VAI_All_Data.xlsx",
+                            filename=fname,
                         )
                     return
 
@@ -1114,11 +1124,12 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                             det = services.platform.college_details(cid)
                             banner, sheets = services.platform.build_college_excel_sheets(det)
                             with tempfile.TemporaryDirectory() as td:
-                                out = export_full_workbook(sheets, Path(td) / f"VAI_College_{cid}.xlsx", university_name=banner)
+                                fname = safe_xlsx_filename(f"بيانات_{det['college']['name']}")
+                                out = export_full_workbook(sheets, Path(td) / fname, university_name=banner)
                                 self._send_bytes(
                                     out.read_bytes(),
                                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                    filename=f"VAI_College_{cid}.xlsx",
+                                    filename=fname,
                                 )
                             return
                         if method == "POST" and len(parts) == 5 and parts[4] == "toggle":

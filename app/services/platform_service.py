@@ -17,7 +17,7 @@ from app.models import (
 from app.services.auth_service import normalise_username, validate_name
 from app.services.base import BaseService, clean
 from app.utils import validators as v
-from app.utils.formatting import fmt_date
+from app.utils.formatting import fmt_date, fmt_time
 
 DEFAULT_UNI_CODE = "VAI-SYSTEM-DEFAULT"
 
@@ -55,25 +55,27 @@ class PlatformService(BaseService):
 
     @staticmethod
     def build_college_excel_sheets(det: dict) -> tuple[str, list[tuple[str, list[str], list[list]]]]:
-        """Build banner and multi-sheet table data for a college inspection workbook."""
+        """Build Arabic banner and multi-sheet table data for a college inspection workbook."""
+        from app.reports.excel_exporter import ar_entity_status, ar_lecture_status, ar_role
         col = det["college"]
         banner = f"{col['university_name']} — {col['name']}" if col.get("university_name") else col["name"]
         sheets = [
-            ("Departments", ["Department", "Sections", "Students", "Section Breakdown"],
+            ("الأقسام والشعب", ["القسم", "عدد الشعب", "عدد الطلبة", "تفاصيل الشعب"],
              [[d["name"], d["section_count"], d["student_count"],
                " | ".join(f"{sc['name']} ({sc['students']})" for sc in d["sections"]) or "—"]
               for d in det["departments"]]),
-            ("Accounts", ["Name", "Username", "Role", "Status", "Created"],
-             [[u["name"], u["username"], u["role"], "Active" if u["is_active"] else "Disabled",
+            ("الحسابات", ["الاسم", "اسم المستخدم", "الدور", "الحالة", "تاريخ الإنشاء"],
+             [[u["name"], u["username"], ar_role(u["role"]),
+               ar_entity_status(bool(u["is_active"]), active_label="✔ مفعّل", inactive_label="✖ معطّل"),
                fmt_date(u["created_at"]) if u.get("created_at") else "—"]
               for u in det["users"]]),
-            ("Students", ["Student ID", "Full Name", "Department", "Section", "Stage", "Status"],
-             [[st["student_number"], st["full_name"], st["department"], st["section"],
-               st.get("stage") or "—", st["status"]]
-              for st in det["students"]]),
-            ("Lectures", ["Date", "Time", "Subject", "Section", "Instructor", "Attended", "Status"],
-             [[l["date"], l["start_time"], f"{l['subject_code']} - {l['subject']}",
-               l["section"], l.get("instructor") or "—", l["attended"], l["status"]]
+            ("الطلبة", ["التسلسل", "الرقم الجامعي", "اسم الطالب", "القسم", "الشعبة", "المرحلة", "الحالة"],
+             [[idx, st["student_number"], st["full_name"], st["department"], st["section"],
+               st.get("stage") or "—", ar_entity_status(st["status"])]
+              for idx, st in enumerate(det["students"], start=1)]),
+            ("المحاضرات", ["التاريخ", "الوقت", "المادة", "الشعبة", "التدريسي", "الحاضرون", "الحالة"],
+             [[fmt_date(l["date"]), fmt_time(l["start_time"]), f"{l['subject_code']} — {l['subject']}",
+               l["section"], l.get("instructor") or "—", l["attended"], ar_lecture_status(l["status"])]
               for l in det["lectures"]]),
         ]
         return banner, sheets

@@ -184,17 +184,41 @@ class TestVAICore(unittest.TestCase):
         imp = self.svc.students.import_from_excel(buf.getvalue())
         self.assertEqual(imp["added"], 1)
 
-        # 5c. Per-lecture Excel + Full All-Data multi-sheet Excel export
+        # 5c. Per-lecture Arabic RTL Excel (green ✔ حاضر / red ✖ غائب) + Full multi-sheet Excel export
         from app.reports import export_full_workbook
         lec_rep = self.svc.reports.lecture_report(lec_id)
         self.assertGreaterEqual(len(lec_rep.rows), 2)
         lec_xlsx = export_report_to_excel(lec_rep, self.tmp_dir / "lecture.xlsx")
         self.assertTrue(lec_xlsx.is_file())
+        wb_lec = load_workbook(str(lec_xlsx))
+        ws_lec = wb_lec.active
+        self.assertTrue(ws_lec.views.sheetView[0].rightToLeft)
+        all_txt = " ".join(str(c.value or "") for row in ws_lec.iter_rows() for c in row)
+        self.assertIn("اسم الطالب", all_txt)
+        self.assertIn("الحضور", all_txt)
+        self.assertIn("طريقة التسجيل", all_txt)
+        self.assertNotIn("Student ID", all_txt)
+        self.assertNotIn("Period:", all_txt)
+        self.assertNotIn("Generated:", all_txt)
+        present_cells = [c for row in ws_lec.iter_rows() for c in row if c.value == "✔ حاضر"]
+        absent_cells = [c for row in ws_lec.iter_rows() for c in row if c.value == "✖ غائب"]
+        self.assertTrue(present_cells, "Expected at least one ✔ حاضر cell in lecture Excel")
+        self.assertTrue(absent_cells, "Expected at least one ✖ غائب cell in lecture Excel")
+        self.assertEqual(present_cells[0].fill.fgColor.rgb, "FFDCFCE7")
+        self.assertEqual(present_cells[0].font.color.rgb, "FF15803D")
+        self.assertEqual(absent_cells[0].fill.fgColor.rgb, "FFFEE2E2")
+        self.assertEqual(absent_cells[0].font.color.rgb, "FFB91C1C")
         full_xlsx = export_full_workbook([
-            ("Students", ["ID", "Name"], [["2026101", "محمد حسن"]]),
-            ("Attendance", ["ID", "Status"], [["2026101", "present"]]),
+            ("الطلبة", ["الرقم الجامعي", "الاسم"], [["2026101", "محمد حسن"]]),
+            ("سجل الحضور", ["الرقم الجامعي", "الحضور"], [["2026101", "present"], ["2026104", "absent"]]),
         ], self.tmp_dir / "all_data.xlsx")
-        self.assertEqual(len(load_workbook(str(full_xlsx)).sheetnames), 2)
+        wb_full = load_workbook(str(full_xlsx))
+        self.assertEqual(len(wb_full.sheetnames), 2)
+        ws_att = wb_full["سجل الحضور"]
+        self.assertEqual(ws_att["B4"].value, "✔ حاضر")
+        self.assertEqual(ws_att["B4"].fill.fgColor.rgb, "FFDCFCE7")
+        self.assertEqual(ws_att["B5"].value, "✖ غائب")
+        self.assertEqual(ws_att["B5"].fill.fgColor.rgb, "FFFEE2E2")
 
         # 6. SQLite Backup + JSON Export/Import
         bak = self.svc.backup.backup_database()

@@ -21,7 +21,10 @@ from app.core import security
 from app.core.exceptions import AuthenticationError, PermissionDeniedError, VAIError, ValidationError
 from app.core.permissions import ADMIN_ROLE, P
 from app.models import College, Lecture, Role, Student, TelegramLink, User
-from app.reports import export_full_workbook, export_report_to_excel
+from app.reports import (
+    ar_attendance_status, ar_entity_status, ar_lecture_status, ar_method,
+    export_full_workbook, export_report_to_excel, safe_xlsx_filename,
+)
 from app.services import scope
 from app.services.base import BaseService, clean
 from app.utils.formatting import fmt_date, fmt_time
@@ -547,15 +550,29 @@ class TelegramService(BaseService):
                 banner = f"{uni} — {col}" if col else uni
 
             with tempfile.TemporaryDirectory() as td:
-                fname = f"VAI_Lecture_{lecture_id}_{lec_info['date']}.xlsx"
+                fname = safe_xlsx_filename(f"حضور_{lec_info['subject']}_{lec_info['section']}_{lec_info['date']}")
                 out = export_report_to_excel(rep, Path(td) / fname, university_name=banner)
                 xlsx_bytes = out.read_bytes()
 
-            counts = {"present": 0, "late": 0, "absent": 0, "excused": 0}
-            for row in rep.rows:
-                st = str(row[3]).lower() if len(row) > 3 else ""
-                if st in counts:
-                    counts[st] += 1
+            if rep.summary and "حاضر" in rep.summary:
+                counts = {
+                    "present": int(rep.summary.get("حاضر") or 0),
+                    "late": int(rep.summary.get("متأخر") or 0),
+                    "absent": int(rep.summary.get("غائب") or 0),
+                    "excused": int(rep.summary.get("مجاز") or 0),
+                }
+            else:
+                counts = {"present": 0, "late": 0, "absent": 0, "excused": 0}
+                for row in rep.rows:
+                    cell_txt = " ".join(str(x).lower() for x in row)
+                    if "حاضر" in cell_txt or "present" in cell_txt:
+                        counts["present"] += 1
+                    elif "متأخر" in cell_txt or "late" in cell_txt:
+                        counts["late"] += 1
+                    elif "مجاز" in cell_txt or "excused" in cell_txt:
+                        counts["excused"] += 1
+                    elif "غائب" in cell_txt or "absent" in cell_txt:
+                        counts["absent"] += 1
             total = sum(counts.values())
             attended = counts["present"] + counts["late"]
             eff_total = max(0, total - counts["excused"])
@@ -1526,7 +1543,7 @@ class TelegramService(BaseService):
             det = self._app.platform.college_details(cid)
             banner, sheets = self._app.platform.build_college_excel_sheets(det)
             with tempfile.TemporaryDirectory() as td:
-                fname = f"VAI_College_{cid}.xlsx"
+                fname = safe_xlsx_filename(f"بيانات_{det['college']['name']}")
                 out = export_full_workbook(sheets, Path(td) / fname, university_name=banner)
                 self._send_document(chat_id, fname, out.read_bytes(), f"📥 <b>ملف Excel الشامل — {_esc(det['college']['name'])}</b>")
             return
@@ -1771,7 +1788,7 @@ class TelegramService(BaseService):
             cfg = self.ctx.settings.get_all()
             uni = f"{cfg.get('university_name') or 'VAI'} — {cfg.get('college_name')}" if cfg.get("college_name") else str(cfg.get("university_name") or "VAI")
             with tempfile.TemporaryDirectory() as td:
-                fname = f"VAI_Lecture_{lid}_{lec['date']}.xlsx"
+                fname = safe_xlsx_filename(f"حضور_{lec['subject']}_{lec['section']}_{lec['date']}")
                 out = export_report_to_excel(rep, Path(td) / fname, university_name=uni)
                 self._send_document(chat_id, fname, out.read_bytes(),
                                     f"📥 ملف حضور محاضرة <b>{_esc(lec['subject'])}</b> — {_esc(lec['section'])}")
@@ -2152,7 +2169,7 @@ class TelegramService(BaseService):
             cfg = self.ctx.settings.get_all()
             uni = f"{cfg.get('university_name') or 'VAI'} — {cfg.get('college_name')}" if cfg.get("college_name") else str(cfg.get("university_name") or "VAI")
             with tempfile.TemporaryDirectory() as td:
-                fname = f"VAI_{key}_{today.isoformat()}.xlsx"
+                fname = safe_xlsx_filename(f"{rep.title}_{today.isoformat()}")
                 out = export_report_to_excel(rep, Path(td) / fname, university_name=uni)
                 self._send_document(chat_id, fname, out.read_bytes(), "\n".join(lines))
             return
@@ -2162,19 +2179,26 @@ class TelegramService(BaseService):
             students = self._app.students.list_students()
             subjects = self._app.subjects.list_subjects()
             lectures = self._app.lectures.list_lectures()
+            records = self._app.attendance.list_records(limit=50000)
             cfg = self.ctx.settings.get_all()
             uni = f"{cfg.get('university_name') or 'VAI'} — {cfg.get('college_name')}" if cfg.get("college_name") else str(cfg.get("university_name") or "VAI")
             with tempfile.TemporaryDirectory() as td:
-                fname = f"VAI_Full_Report_{date.today().isoformat()}.xlsx"
+                fname = safe_xlsx_filename(f"التقرير_الشامل_{date.today().isoformat()}")
                 out = export_full_workbook([
-                    ("Students", ["ID", "Name", "Section", "Stage", "Status"],
-                     [[s["student_number"], s["full_name"], s["section"], s.get("stage", ""), s["status"]] for s in students]),
-                    ("Subjects", ["Code", "Subject", "Instructor", "Sections", "Lectures"],
+                    ("الطلبة", ["التسلسل", "الرقم الجامعي", "اسم الطالب", "الشعبة", "المرحلة", "الحالة"],
+                     [[idx, s["student_number"], s["full_name"], s["section"], s.get("stage") or "—", ar_entity_status(s["status"])]
+                      for idx, s in enumerate(students, start=1)]),
+                    ("المواد الدراسية", ["رمز المادة", "اسم المادة", "التدريسي", "عدد الشعب", "عدد المحاضرات"],
                      [[s["code"], s["name"], s["instructor"], s["sections"], s["lectures"]] for s in subjects]),
-                    ("Lectures", ["Date", "Start", "End", "Subject", "Section", "Instructor", "Attended", "Enrolled", "Status"],
+                    ("المحاضرات", ["التاريخ", "وقت البدء", "وقت الانتهاء", "المادة", "الشعبة", "التدريسي", "الحاضرون", "إجمالي الطلبة", "الحالة"],
                      [[fmt_date(l["date"]), fmt_time(l["start_time"]), fmt_time(l["end_time"]),
-                       l["subject"], l["section"], l["instructor"], l["attended"], l["enrolled"], l["status"]]
+                       l["subject"], l["section"], l["instructor"], l["attended"], l["enrolled"], ar_lecture_status(l["status"])]
                       for l in lectures]),
+                    ("سجل الحضور", ["التسلسل", "التاريخ", "الوقت", "الرقم الجامعي", "اسم الطالب", "المادة", "الشعبة", "الحضور", "طريقة التسجيل"],
+                     [[idx, fmt_date(r["date"]), fmt_time(r["time"]), r["student_number"], r["student"],
+                       f"{r['subject_code']} — {r['subject']}", r["section"],
+                       ar_attendance_status(r["status"]), ar_method(r["method"])]
+                      for idx, r in enumerate(records, start=1)]),
                 ], Path(td) / fname, university_name=uni)
                 self._send_document(chat_id, fname, out.read_bytes(), "📥 <b>ملف Excel الشامل لنظام VAI</b>")
 

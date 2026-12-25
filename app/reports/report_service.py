@@ -26,13 +26,13 @@ class ReportData:
 
 
 REPORT_TYPES: list[tuple[str, str]] = [
-    ("student", "Student Attendance"),
-    ("section", "Section Attendance"),
-    ("subject", "Subject Attendance"),
-    ("daily", "Daily Attendance"),
-    ("monthly", "Monthly Attendance"),
-    ("absence", "Absence Report"),
-    ("percentage", "Attendance Percentage"),
+    ("student", "حضور الطلبة"),
+    ("section", "حضور الشعب"),
+    ("subject", "حضور المواد"),
+    ("daily", "الحضور اليومي"),
+    ("monthly", "الحضور الشهري"),
+    ("absence", "تقرير الغيابات والإنذارات"),
+    ("percentage", "نسب الحضور"),
 ]
 
 
@@ -40,7 +40,7 @@ class ReportService(BaseService):
     def generate(self, report_key: str, *, date_from: date | None = None, date_to: date | None = None,
                  section_id: int | None = None, subject_id: int | None = None) -> ReportData:
         p = self.authorize(P.VIEW_REPORTS)
-        period = f"{fmt_date(date_from)} to {fmt_date(date_to)}" if date_from or date_to else "All Time"
+        period = f"من {fmt_date(date_from)} إلى {fmt_date(date_to)}" if date_from or date_to else "كامل الفترة"
         with self.db.session() as s:
             lpred = scope.lecture_filter(s, p)
             spred = scope.student_filter(s, p)
@@ -55,7 +55,7 @@ class ReportService(BaseService):
                     sq = sq.where(Student.section_id == section_id)
                 students = list(s.scalars(sq).unique())
                 low_cut = int(self.ctx.settings.value("low_attendance_threshold"))
-                rows = []
+                raw_rows = []
                 total_exp = total_att = total_abs = 0
                 for st in students:
                     st_stats = analytics.student_stats(s, st, date_from, date_to)
@@ -68,47 +68,48 @@ class ReportService(BaseService):
                     if report_key == "absence":
                         abs_pct = round(100.0 * st_stats["absent"] / st_stats["expected"], 1) if st_stats["expected"] else 0.0
                         if abs_pct >= 20.0:
-                            standing = "Dismissal Risk (20%+)"
+                            standing = "✖ خطر حرمان (20%+)"
                         elif abs_pct >= 15.0:
-                            standing = "Final Warning (15%+)"
+                            standing = "⚠️ إنذار نهائي (15%+)"
                         elif abs_pct >= 10.0:
-                            standing = "First Warning (10%+)"
+                            standing = "⚠️ إنذار أول (10%+)"
                         else:
-                            standing = "Normal"
-                        rows.append([
+                            standing = "✔ طبيعي"
+                        raw_rows.append([
                             st.student_number, st.full_name,
                             st.department.name if st.department else "—",
                             st.section.name if st.section else "—",
                             st_stats["expected"], st_stats["absent"], fmt_percent(pct), standing,
                         ])
                     elif report_key == "percentage":
-                        rows.append([
+                        raw_rows.append([
                             st.student_number, st.full_name,
                             st.section.name if st.section else "—",
                             st_stats["attended"], st_stats["expected"], fmt_percent(pct),
-                            "Below Threshold" if (pct is not None and pct < low_cut) else "Good Standing",
+                            "✖ أقل من الحد المطلوب" if (pct is not None and pct < low_cut) else "✔ وضع جيد",
                         ])
                     else:
-                        rows.append([
+                        raw_rows.append([
                             st.student_number, st.full_name,
                             st.section.name if st.section else "—",
                             st_stats["present"], st_stats["late"], st_stats["absent"],
                             st_stats["expected"], fmt_percent(pct),
                         ])
                 if report_key == "absence":
-                    rows.sort(key=lambda r: (-r[5], r[1]))
-                    cols = ["Student ID", "Full Name", "Department", "Section", "Total Lectures", "Absences", "Attendance %", "Standing"]
-                    title = "Absence Report"
+                    raw_rows.sort(key=lambda r: (-r[5], r[1]))
+                    cols = ["التسلسل", "الرقم الجامعي", "اسم الطالب", "القسم", "الشعبة", "إجمالي المحاضرات", "عدد الغيابات", "نسبة الحضور", "مستوى الإنذار"]
+                    title = "تقرير الغيابات والإنذارات"
                 elif report_key == "percentage":
-                    rows.sort(key=lambda r: (101 if r[5] == "—" else float(r[5].rstrip("%"))))
-                    cols = ["Student ID", "Full Name", "Section", "Attended", "Expected", "Attendance %", "Status"]
-                    title = "Attendance Percentage"
+                    raw_rows.sort(key=lambda r: (101 if r[5] == "—" else float(r[5].rstrip("%"))))
+                    cols = ["التسلسل", "الرقم الجامعي", "اسم الطالب", "الشعبة", "مرات الحضور", "إجمالي المحاضرات", "نسبة الحضور", "التقييم"]
+                    title = "تقرير نسب الحضور"
                 else:
-                    cols = ["Student ID", "Full Name", "Section", "Present", "Late", "Absent", "Total", "Rate"]
-                    title = "Student Attendance Report"
+                    cols = ["التسلسل", "الرقم الجامعي", "اسم الطالب", "الشعبة", "حاضر", "متأخر", "غائب", "إجمالي المحاضرات", "نسبة الحضور"]
+                    title = "تقرير حضور الطلبة"
+                rows = [[i, *r] for i, r in enumerate(raw_rows, start=1)]
                 return ReportData(report_key, title, period, cols, rows, {
-                    "Students": str(len(rows)), "Total Attended": str(total_att),
-                    "Total Absences": str(total_abs), "Overall Rate": fmt_percent(rate(total_att, total_exp)),
+                    "عدد الطلبة": str(len(rows)), "إجمالي الحضور": str(total_att),
+                    "إجمالي الغيابات": str(total_abs), "نسبة الحضور العامة": fmt_percent(rate(total_att, total_exp)),
                 })
 
             if report_key == "section":
@@ -126,10 +127,10 @@ class ReportService(BaseService):
                     ])
                 exp, att, _ = facts.totals()
                 return ReportData(
-                    report_key, "Section Attendance Report", period,
-                    ["Section", "Department", "Enrolled", "Lectures", "Attended", "Late", "Absent", "Rate"],
-                    rows, {"Sections": str(len(rows)), "Lectures": str(len(facts.lectures)),
-                           "Overall Rate": fmt_percent(rate(att, exp))},
+                    report_key, "تقرير حضور الشعب", period,
+                    ["الشعبة", "القسم", "عدد الطلبة", "عدد المحاضرات", "حاضر", "متأخر", "غائب", "نسبة الحضور"],
+                    rows, {"عدد الشعب": str(len(rows)), "عدد المحاضرات": str(len(facts.lectures)),
+                           "نسبة الحضور العامة": fmt_percent(rate(att, exp))},
                 )
 
             if report_key == "subject":
@@ -146,10 +147,10 @@ class ReportService(BaseService):
                     ])
                 exp, att, _ = facts.totals()
                 return ReportData(
-                    report_key, "Subject Attendance Report", period,
-                    ["Code", "Subject", "Instructor", "Lectures", "Attended", "Late", "Absent", "Rate"],
-                    rows, {"Subjects": str(len(rows)), "Lectures": str(len(facts.lectures)),
-                           "Overall Rate": fmt_percent(rate(att, exp))},
+                    report_key, "تقرير حضور المواد", period,
+                    ["رمز المادة", "اسم المادة", "التدريسي", "عدد المحاضرات", "حاضر", "متأخر", "غائب", "نسبة الحضور"],
+                    rows, {"عدد المواد": str(len(rows)), "عدد المحاضرات": str(len(facts.lectures)),
+                           "نسبة الحضور العامة": fmt_percent(rate(att, exp))},
                 )
 
             if report_key == "daily":
@@ -160,10 +161,10 @@ class ReportService(BaseService):
                                  fmt_percent(rate(att, exp))])
                 exp, att, _ = facts.totals()
                 return ReportData(
-                    report_key, "Daily Attendance Report", period,
-                    ["Date", "Lectures", "Expected", "Attended", "Late", "Absent", "Rate"],
-                    rows, {"Days": str(len(rows)), "Lectures": str(len(facts.lectures)),
-                           "Overall Rate": fmt_percent(rate(att, exp))},
+                    report_key, "تقرير الحضور اليومي", period,
+                    ["التاريخ", "عدد المحاضرات", "المتوقع حضورهم", "حاضر", "متأخر", "غائب", "نسبة الحضور"],
+                    rows, {"عدد الأيام": str(len(rows)), "عدد المحاضرات": str(len(facts.lectures)),
+                           "نسبة الحضور العامة": fmt_percent(rate(att, exp))},
                 )
 
             # Monthly
@@ -176,14 +177,15 @@ class ReportService(BaseService):
                 rows.append([ym, len(lecs), exp, att, late, max(0, exp - att), fmt_percent(rate(att, exp))])
             exp, att, _ = facts.totals()
             return ReportData(
-                "monthly", "Monthly Attendance Report", period,
-                ["Month", "Lectures", "Expected", "Attended", "Late", "Absent", "Rate"],
-                rows, {"Months": str(len(rows)), "Lectures": str(len(facts.lectures)),
-                       "Overall Rate": fmt_percent(rate(att, exp))},
+                "monthly", "تقرير الحضور الشهري", period,
+                ["الشهر", "عدد المحاضرات", "المتوقع حضورهم", "حاضر", "متأخر", "غائب", "نسبة الحضور"],
+                rows, {"عدد الأشهر": str(len(rows)), "عدد المحاضرات": str(len(facts.lectures)),
+                       "نسبة الحضور العامة": fmt_percent(rate(att, exp))},
             )
 
     def lecture_report(self, lecture_id: int) -> ReportData:
-        """Detailed attendance sheet for a single lecture (all students in its section)."""
+        """Detailed Arabic attendance sheet for a single lecture (all students in its section)."""
+        from app.reports.excel_exporter import ar_attendance_status, ar_method
         p = self.authorize_any(P.VIEW_REPORTS, P.VIEW_ATTENDANCE, P.RECORD_ATTENDANCE)
         with self.db.session() as s:
             lec = s.get(Lecture, lecture_id)
@@ -200,16 +202,16 @@ class ReportService(BaseService):
             }
             present = late = excused = absent = 0
             rows = []
-            for st in students:
+            for idx, st in enumerate(students, start=1):
                 rec = rec_map.get(st.id)
                 if rec is None:
-                    status_lbl = "Absent"
+                    status_lbl = ar_attendance_status("absent")
                     t_lbl, m_lbl = "—", "—"
                     absent += 1
                 else:
-                    status_lbl = rec.status.title()
+                    status_lbl = ar_attendance_status(rec.status)
                     t_lbl = fmt_time(rec.recorded_at) if rec.status != AttendanceStatus.ABSENT else "—"
-                    m_lbl = rec.method.upper() if rec.method == "qr" else rec.method.title()
+                    m_lbl = ar_method(rec.method) if rec.status != AttendanceStatus.ABSENT else "—"
                     if rec.status == AttendanceStatus.PRESENT:
                         present += 1
                     elif rec.status == AttendanceStatus.LATE:
@@ -218,18 +220,21 @@ class ReportService(BaseService):
                         excused += 1
                     else:
                         absent += 1
-                rows.append([st.student_number, st.full_name, lec.section.name, status_lbl, t_lbl, m_lbl])
+                rows.append([idx, st.student_number, st.full_name, lec.section.name, status_lbl, t_lbl, m_lbl])
             total = len(students)
             attended = present + late
             effective_total = max(0, total - excused)
-            title = f"{lec.subject.code} — {lec.section.name} ({fmt_date(lec.date)})"
-            subtitle = (f"{lec.subject.name} | {fmt_time(lec.start_time)}-{fmt_time(lec.end_time)} "
-                        f"| Room: {lec.room or '—'} | Instructor: {lec.instructor_name or lec.subject.instructor_name or '—'}")
+            title = f"حضور {lec.subject.name} — {lec.section.name}"
+            subtitle = (
+                f"المادة: {lec.subject.code} — {lec.subject.name} | الشعبة: {lec.section.name} "
+                f"| التاريخ: {fmt_date(lec.date)} | الوقت: {fmt_time(lec.start_time)} - {fmt_time(lec.end_time)} "
+                f"| القاعة: {lec.room or '—'} | التدريسي: {lec.instructor_name or lec.subject.instructor_name or '—'}"
+            )
             return ReportData(
                 f"lecture_{lec.id}", title, subtitle,
-                ["Student ID", "Full Name", "Section", "Status", "Check-in Time", "Method"],
+                ["التسلسل", "الرقم الجامعي", "اسم الطالب", "الشعبة", "الحضور", "وقت التسجيل", "طريقة التسجيل"],
                 rows,
-                {"Enrolled": str(total), "Present": str(present), "Late": str(late),
-                 "Excused": str(excused), "Absent": str(absent),
-                 "Attendance Rate": fmt_percent(rate(attended, effective_total))},
+                {"عدد الطلبة": str(total), "حاضر": str(present), "متأخر": str(late),
+                 "مجاز": str(excused), "غائب": str(absent),
+                 "نسبة الحضور": fmt_percent(rate(attended, effective_total))},
             )
