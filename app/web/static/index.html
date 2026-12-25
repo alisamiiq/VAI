@@ -2350,6 +2350,7 @@ const ICONS = {
   bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
   phone: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><line x1="11" y1="18" x2="13" y2="18"/>',
   qr: '<rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M14 14h3v3h-3zM18 14h3v3M14 18v3h3M18 18h3v3"/>',
+  face: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="9" cy="10" r="1"/><circle cx="15" cy="10" r="1"/><path d="M9 15c.8 1 2 1.5 3 1.5s2.2-.5 3-1.5"/>',
 };
 function icon(name, size = 18) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
@@ -2369,6 +2370,66 @@ function ensureJsQR() {
   return window._jsQrPromise;
 }
 
+/* ---------- Lazy Face Recognition Loader (@vladmandic/face-api) ---------- */
+const FACE_API_CDN = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1/dist/face-api.js';
+const FACE_MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1/model/';
+function ensureFaceApi(onStatus) {
+  if (window._faceModelsReady && typeof window.faceapi !== 'undefined') return Promise.resolve();
+  if (window._faceModelsPromise) return window._faceModelsPromise;
+  const ar = state.lang === 'ar';
+  if (onStatus) onStatus(ar ? 'جارٍ تحميل محرك بصمة الوجه...' : 'Loading Face ID engine...');
+  window._faceModelsPromise = new Promise((resolve, reject) => {
+    const loadModels = async () => {
+      try {
+        if (onStatus) onStatus(ar ? 'جارٍ تهيئة نماذج التعرف على الوجه (أول مرة فقط)...' : 'Loading Face ID models...');
+        await Promise.all([
+          window.faceapi.nets.tinyFaceDetector.loadFromUri(FACE_MODEL_URL),
+          window.faceapi.nets.faceLandmark68TinyNet.loadFromUri(FACE_MODEL_URL),
+          window.faceapi.nets.faceRecognitionNet.loadFromUri(FACE_MODEL_URL),
+        ]);
+        window._faceModelsReady = true;
+        if (onStatus) onStatus(ar ? 'محرك بصمة الوجه جاهز' : 'Face ID engine ready');
+        resolve();
+      } catch (err) {
+        window._faceModelsPromise = null;
+        reject(err);
+      }
+    };
+    if (typeof window.faceapi !== 'undefined') { loadModels(); return; }
+    const sc = document.createElement('script');
+    sc.src = FACE_API_CDN;
+    sc.crossOrigin = 'anonymous';
+    sc.onload = loadModels;
+    sc.onerror = () => {
+      window._faceModelsPromise = null;
+      reject(new Error(ar ? 'تعذّر تحميل مكتبة بصمة الوجه (تأكد من الاتصال بالإنترنت).' : 'Failed to load Face ID library.'));
+    };
+    document.head.appendChild(sc);
+  });
+  return window._faceModelsPromise;
+}
+async function _fillCameraSelect(selId) {
+  const sel = document.getElementById(selId);
+  if (!sel || !navigator.mediaDevices?.enumerateDevices) return;
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    if (devs.length) {
+      const cur = sel.value;
+      sel.innerHTML = `<option value="">${state.lang === 'ar' ? 'الكاميرا الافتراضية' : 'Default Camera'}</option>` + devs.map((d, i) =>
+        `<option value="${esc(d.deviceId)}" ${cur===d.deviceId?'selected':''}>${esc(d.label || ('Camera ' + (i + 1)))}</option>`
+      ).join('');
+    }
+  } catch (_) {}
+}
+function _euclidDist(a, b) {
+  let sum = 0;
+  for (let i = 0; i < 128; i++) {
+    const d = a[i] - b[i];
+    sum += d * d;
+  }
+  return Math.sqrt(sum);
+}
+
 /* ---------- State & API Helper ---------- */
 const state = { user: null, page: 'dashboard', activeLectureId: null, attendanceTab: 'scanner', accountsTab: 'users', scanMode: 'camera' };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -2379,6 +2440,8 @@ function resetSessionState() {
   if (typeof _autoSyncTimer !== 'undefined' && _autoSyncTimer) { clearInterval(_autoSyncTimer); _autoSyncTimer = null; }
   if (typeof _stuNotifPollTimer !== 'undefined' && _stuNotifPollTimer) { clearInterval(_stuNotifPollTimer); _stuNotifPollTimer = null; }
   if (typeof stopQrCamera === 'function') stopQrCamera();
+  if (typeof stopFaceScanner === 'function') stopFaceScanner();
+  if (typeof stopFaceEnrollCam === 'function') stopFaceEnrollCam();
   if (typeof stopNfcReader === 'function') stopNfcReader();
   if (typeof stopAuthQrCam === 'function') stopAuthQrCam();
   document.getElementById('app-shell')?.classList.remove('student-app');
@@ -2537,6 +2600,7 @@ function openModal(title, bodyHTML, { wide = false } = {}) {
 }
 function closeModal() {
   if (typeof _enrollNfcCtrl !== 'undefined' && _enrollNfcCtrl) { try { _enrollNfcCtrl.abort(); } catch (_) {} _enrollNfcCtrl = null; }
+  if (typeof stopFaceEnrollCam === 'function') stopFaceEnrollCam();
   document.getElementById('modal-backdrop').classList.remove('open');
 }
 function modalError(msg) { const e = document.getElementById('modal-err'); if (e) { e.textContent = localizeMsg(msg); e.classList.add('show'); } }
@@ -2808,6 +2872,7 @@ function navigate(key, opts = {}) {
 
   closeDrawer();
   if (typeof stopQrCamera === 'function' && state.page === 'attendance' && key !== 'attendance') stopQrCamera();
+  if (typeof stopFaceScanner === 'function' && state.page === 'attendance' && key !== 'attendance') stopFaceScanner();
   if (typeof stopNfcReader === 'function' && state.page === 'attendance' && key !== 'attendance') stopNfcReader();
   const prev = document.querySelector('.page.active');
   const next = document.getElementById('page-' + key);
@@ -4474,6 +4539,7 @@ function renderStudentsTable(rows, hostId = 'st-host') {
               <span class="meta-chip">${icon('sections', 13)} ${esc(s.section)}${s.stage ? ` · ${esc(s.stage)}` : ''}</span>
               ${s.gender ? `<span class="meta-chip">${icon('user', 13)} ${esc(s.gender)}</span>` : ''}
               ${s.nfc_uid ? `<span class="meta-chip">${icon('nfc', 13)} <code class="mono" style="font-size:11.5px">${esc(s.nfc_uid)}</code></span>` : ''}
+              ${s.has_face ? `<span class="meta-chip" style="color:var(--emerald);border-color:rgba(52,211,153,0.35)">${icon('face', 13)} ${ar ? 'بصمة وجه' : 'Face Enrolled'}</span>` : ''}
             </div>
           </div>
         </div>
@@ -4481,7 +4547,7 @@ function renderStudentsTable(rows, hostId = 'st-host') {
           <div class="record-actions">
             <button type="button" class="btn btn-ghost btn-sm" onclick="viewProfile(${s.id})">${ar ? 'الملف' : 'Profile'}</button>
             <button type="button" class="btn btn-primary btn-sm" onclick="viewIdCard(${s.id})">${ar ? 'بطاقة QR' : 'ID Card (QR)'}</button>
-            ${can ? `<button type="button" class="btn btn-ghost btn-sm" onclick="transferSingleModal(${s.id},${jsAttr(s.full_name)})">${ar ? 'نقل' : 'Transfer'}</button><button type="button" class="btn btn-ghost btn-sm" onclick="editStudent(${s.id})">${ar ? 'تعديل' : 'Edit'}</button><button type="button" class="btn btn-danger btn-sm" onclick="delStudent(${s.id})">${ar ? 'حذف' : 'Delete'}</button>` : ''}
+            ${can ? `<button type="button" class="btn btn-ghost btn-sm" onclick="openFaceEnrollModal(${s.id},${jsAttr(s.full_name)},${!!s.has_face})">${ar ? (s.has_face ? 'تحديث الوجه' : 'بصمة الوجه') : (s.has_face ? 'Update Face' : 'Enroll Face')}</button><button type="button" class="btn btn-ghost btn-sm" onclick="transferSingleModal(${s.id},${jsAttr(s.full_name)})">${ar ? 'نقل' : 'Transfer'}</button><button type="button" class="btn btn-ghost btn-sm" onclick="editStudent(${s.id})">${ar ? 'تعديل' : 'Edit'}</button><button type="button" class="btn btn-danger btn-sm" onclick="delStudent(${s.id})">${ar ? 'حذف' : 'Delete'}</button>` : ''}
           </div>
         </div>
       </div>`;
@@ -5251,6 +5317,7 @@ async function loadAttendance() {
 
 async function renderQuickRollCall() {
   stopQrCamera();
+  stopFaceScanner();
   const host = document.getElementById('att-body');
   const ar = state.lang === 'ar';
   const lecs = await api('/lectures');
@@ -5331,6 +5398,7 @@ async function quickMark(studentId, status) {
 
 async function renderScanner() {
   stopQrCamera();
+  stopFaceScanner();
   stopNfcReader();
   const host = document.getElementById('att-body');
   const lecs = await api('/lectures');
@@ -5349,11 +5417,12 @@ async function renderScanner() {
   } : null;
   if (window._recentScans) window._recentScans.clear();
   const isLive = snap && snap.lecture.status === 'active';
-  const mode = state.scanMode === 'nfc' ? 'nfc' : 'camera';
+  const mode = (state.scanMode === 'nfc' || state.scanMode === 'face') ? state.scanMode : 'camera';
   state.scanMode = mode;
   const ar = state.lang === 'ar';
   const modeMeta = {
     camera: { icon: 'camera', ready: ar ? 'جاهز لمسح QR بالكاميرا' : 'Ready for Camera QR', label: ar ? 'كاميرا QR' : 'Camera QR' },
+    face: { icon: 'face', ready: ar ? 'جاهز للتعرف على الوجوه' : 'Ready for Face Recognition', label: ar ? 'بصمة الوجه' : 'Face ID' },
     nfc: { icon: 'nfc', ready: ar ? 'جاهز لقراءة بطاقة NFC' : 'Ready for NFC Tap', label: ar ? 'قارئ NFC' : 'NFC Reader' },
   };
   const curMeta = modeMeta[mode];
@@ -5373,7 +5442,7 @@ async function renderScanner() {
       <div class="glass scanner-stage">
         <div style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <div style="display:flex;gap:6px;flex-wrap:wrap">
-            ${(['camera','nfc']).map(m => `<button type="button" class="tab-btn ${mode===m?'active':''}" style="display:inline-flex;align-items:center;gap:6px;padding:7px 14px;font-size:12.5px" onclick="setScanMode('${m}')">${icon(modeMeta[m].icon, 16)}<span>${modeMeta[m].label}</span></button>`).join('')}
+            ${(['camera','face','nfc']).map(m => `<button type="button" class="tab-btn ${mode===m?'active':''}" style="display:inline-flex;align-items:center;gap:6px;padding:7px 14px;font-size:12.5px" onclick="setScanMode('${m}')">${icon(modeMeta[m].icon, 16)}<span>${modeMeta[m].label}</span></button>`).join('')}
           </div>
           <button type="button" class="btn btn-ghost btn-sm" id="sound-btn" onclick="state.soundMuted=!state.soundMuted;this.textContent=state.soundMuted?(state.lang==='ar'?'صوت: صامت':'Sound: Off'):(state.lang==='ar'?'صوت: مفعل':'Sound: On')">${state.soundMuted ? 'Sound: Off' : 'Sound: On'}</button>
         </div>
@@ -5386,6 +5455,21 @@ async function renderScanner() {
               ${icon('camera', 44)}
               <div style="font-size:13px;font-weight:700;color:var(--text)">${ar ? 'اضغط لتشغيل الكاميرا' : 'Tap to Start Camera'}</div>
               <div class="muted" style="font-size:11px">${ar ? 'وجّه بطاقة QR للطالب أمام العدسة' : 'Point student QR card at lens'}</div>
+            </div>
+            <div class="cam-corner tl"></div><div class="cam-corner tr"></div>
+            <div class="cam-corner bl"></div><div class="cam-corner br"></div>
+            <div class="scan-laser"></div>
+            <div id="cam-status" style="display:none;position:absolute;bottom:10px;left:50%;transform:translateX(-50%);z-index:3;background:rgba(15,23,42,0.82);color:#38bdf8;font-size:11px;font-weight:700;padding:3px 12px;border-radius:99px;white-space:nowrap;pointer-events:none"></div>
+          </div>
+        </div>` : mode === 'face' ? `
+        <div class="cam-frame-wrap ${isLive ? 'state-ready' : 'state-idle'}" id="scanner-ring" onclick="if(!_faceStream)toggleFaceScanner()">
+          <div class="cam-frame-inner" id="face-box">
+            <video id="face-video" autoplay playsinline muted></video>
+            <canvas id="face-overlay" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2"></canvas>
+            <div class="cam-placeholder">
+              ${icon('face', 46)}
+              <div style="font-size:13px;font-weight:700;color:var(--text)">${ar ? 'اضغط لتشغيل بصمة الوجه' : 'Tap to Start Face ID'}</div>
+              <div class="muted" style="font-size:11px">${ar ? 'يتعرف النظام على عدة وجوه تلقائياً وبسرعة عالية' : 'Multi-face instant recognition'}</div>
             </div>
             <div class="cam-corner tl"></div><div class="cam-corner tr"></div>
             <div class="cam-corner bl"></div><div class="cam-corner br"></div>
@@ -5411,6 +5495,11 @@ async function renderScanner() {
           <select id="cam-sel" onchange="if(_camStream){stopQrCamera();toggleQrCamera();}" style="flex:1;min-width:180px"><option value="">Default Camera (Laptop / USB)</option></select>
           <button type="button" class="btn btn-primary btn-sm" id="cam-toggle-btn" onclick="toggleQrCamera()">Start Camera QR</button>
           <input id="qr-scan-in" type="hidden"/>
+        </div>` : mode === 'face' ? `
+        <div class="glass" style="width:100%;padding:10px 12px;margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <select id="face-cam-sel" onchange="if(_faceStream){stopFaceScanner();toggleFaceScanner();}" style="flex:1;min-width:180px"><option value="">${ar ? 'الكاميرا الافتراضية' : 'Default Camera'}</option></select>
+          <button type="button" class="btn btn-primary btn-sm" id="face-toggle-btn" onclick="toggleFaceScanner()">${ar ? 'تشغيل كاميرا بصمة الوجه' : 'Start Face ID Camera'}</button>
+          <span class="meta-chip" id="face-enrolled-badge" style="font-size:12px">${ar ? 'بصمات الشعبة: —' : 'Enrolled faces: —'}</span>
         </div>` : `
         <div class="glass" style="width:100%;padding:10px 12px;margin-top:12px;display:flex;flex-direction:column;gap:8px">
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -5433,6 +5522,15 @@ async function renderScanner() {
     </div>`;
   if (mode === 'nfc' && isLive) setTimeout(() => document.getElementById('nfc-scan-in')?.focus(), 80);
   if (mode === 'camera') populateCameraList();
+  if (mode === 'face') {
+    _fillCameraSelect('face-cam-sel');
+    if (state.activeLectureId) {
+      api(`/attendance/faces/${state.activeLectureId}`).then(d => {
+        const b = document.getElementById('face-enrolled-badge');
+        if (b && d) b.textContent = ar ? `بصمات الشعبة: ${d.enrolled_faces} / ${d.enrolled_total}` : `Enrolled: ${d.enrolled_faces} / ${d.enrolled_total}`;
+      }).catch(() => {});
+    }
+  }
   _updateOfflineBadge();
   if (navigator.onLine && _getOfflineQueue().length) flushOfflineScanQueue(false);
 }
@@ -5488,10 +5586,12 @@ async function flushOfflineScanQueue(manual = false) {
   let synced = 0;
   for (const item of q) {
     try {
-      const endpoint = item.method === 'nfc' ? '/attendance/scan-nfc' : '/attendance/scan-qr';
+      const endpoint = item.method === 'nfc' ? '/attendance/scan-nfc' : (item.method === 'face' ? '/attendance/scan-face' : '/attendance/scan-qr');
       const body = item.method === 'nfc'
         ? { lecture_id: item.lecture_id, nfc_uid: item.nfc_uid || '', qr_payload: item.qr_payload || '' }
-        : { lecture_id: item.lecture_id, qr_payload: item.qr_payload || '' };
+        : (item.method === 'face'
+          ? { lecture_id: item.lecture_id, descriptor: item.descriptor }
+          : { lecture_id: item.lecture_id, qr_payload: item.qr_payload || '' });
       await api(endpoint, { method: 'POST', body });
       synced++;
     } catch (err) {
@@ -5593,9 +5693,275 @@ async function markAllRemainingAbsent(lectureId) {
 }
 function setScanMode(mode) {
   stopQrCamera();
+  stopFaceScanner();
   stopNfcReader();
   state.scanMode = mode;
   renderScanner();
+}
+
+/* ---------- Student Face ID Enrollment & Turbo Face Attendance Scanner ---------- */
+let _feStream = null;
+function stopFaceEnrollCam() {
+  if (_feStream) { _feStream.getTracks().forEach(t => t.stop()); _feStream = null; }
+}
+async function _startFaceEnrollCam() {
+  const ar = state.lang === 'ar';
+  stopFaceEnrollCam();
+  const vid = document.getElementById('fe-video');
+  const st = document.getElementById('fe-status');
+  const sel = document.getElementById('fe-cam-sel');
+  if (!vid || !navigator.mediaDevices?.getUserMedia) {
+    if (st) st.textContent = ar ? 'الكاميرا غير متاحة — يمكنك تسجيل البصمة من صورة شخصية.' : 'Camera unavailable — use photo upload.';
+    return;
+  }
+  try {
+    const devId = sel?.value;
+    const constraints = devId
+      ? { video: { deviceId: { exact: devId }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }
+      : { video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false };
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia(constraints); }
+    catch (_) { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
+    if (!document.getElementById('fe-video')) { stream.getTracks().forEach(t => t.stop()); return; }
+    _feStream = stream;
+    vid.srcObject = _feStream;
+    await vid.play();
+    _fillCameraSelect('fe-cam-sel');
+    if (st) st.textContent = ar ? 'انظر مباشرةً للكاميرا بإضاءة واضحة ثم اضغط التقاط.' : 'Look directly at the camera, then capture.';
+  } catch (err) {
+    if (st) st.textContent = (ar ? 'تعذّر فتح الكاميرا: ' : 'Camera error: ') + err.message;
+  }
+}
+async function openFaceEnrollModal(studentId, studentName, hasFace) {
+  const ar = state.lang === 'ar';
+  openModal(ar ? `بصمة الوجه — ${studentName}` : `Face ID — ${studentName}`, `
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div style="position:relative;border-radius:14px;overflow:hidden;background:#0b1120;border:1px solid var(--border-strong);aspect-ratio:4/3;max-height:300px;display:flex;align-items:center;justify-content:center">
+        <video id="fe-video" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover"></video>
+      </div>
+      <div id="fe-status" class="muted" style="font-size:12.5px;text-align:center">${ar ? 'جارٍ تشغيل الكاميرا وتحميل المحرك...' : 'Starting camera & engine...'}</div>
+      <select id="fe-cam-sel" onchange="_startFaceEnrollCam()"><option value="">${ar ? 'الكاميرا الافتراضية' : 'Default Camera'}</option></select>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary" id="fe-cap-btn" style="flex:1;min-width:170px" onclick="captureAndSaveFace(${studentId})">${icon('face', 16)} <span>${ar ? 'التقاط وتسجيل (3 لقطات سريعة)' : 'Capture & Save (3 Shots)'}</span></button>
+        <label class="btn" style="cursor:pointer">${icon('camera', 15)} <span>${ar ? 'تسجيل من صورة' : 'From Photo'}</span><input type="file" accept="image/*" style="display:none" onchange="enrollFaceFromPhoto(this,${studentId})"/></label>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <span class="muted" style="font-size:11.5px">${ar ? 'لا تُحفظ صورة وجه الطالب — تُحفظ بصمة رقمية مشفّرة (128 رقماً) فقط.' : 'No photo is stored — only a 128-D numeric descriptor.'}</span>
+        ${hasFace ? `<button type="button" class="btn btn-danger btn-sm" onclick="clearStudentFace(${studentId})">${ar ? 'حذف البصمة' : 'Remove Face'}</button>` : ''}
+      </div>
+    </div>
+  `);
+  await _startFaceEnrollCam();
+  ensureFaceApi(msg => { const el = document.getElementById('fe-status'); if (el) el.textContent = msg; }).catch(err => modalError(err.message));
+}
+async function captureAndSaveFace(studentId) {
+  const ar = state.lang === 'ar';
+  const btn = document.getElementById('fe-cap-btn');
+  const st = document.getElementById('fe-status');
+  const vid = document.getElementById('fe-video');
+  if (!vid || !_feStream) { modalError(ar ? 'الكاميرا غير مفعّلة.' : 'Camera is not active.'); return; }
+  if (btn) btn.disabled = true;
+  try {
+    await ensureFaceApi(msg => { if (st) st.textContent = msg; });
+    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+    const samples = [];
+    for (let i = 1; i <= 3; i++) {
+      if (st) st.textContent = ar ? `جارٍ التقاط العيّنة ${i} من 3... ابقَ ثابتاً` : `Capturing sample ${i} of 3...`;
+      let hit = null;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        hit = await window.faceapi.detectSingleFace(vid, opts).withFaceLandmarks(true).withFaceDescriptor();
+        if (hit && hit.descriptor) break;
+        await new Promise(r => setTimeout(r, 150));
+      }
+      if (!hit || !hit.descriptor) {
+        throw new Error(ar ? 'لم يتم اكتشاف وجه واضح. اقترب من الكاميرا مع إضاءة جيدة.' : 'No clear face detected.');
+      }
+      samples.push(hit.descriptor);
+      if (i < 3) await new Promise(r => setTimeout(r, 250));
+    }
+    const avg = new Array(128).fill(0);
+    for (const s of samples) { for (let k = 0; k < 128; k++) avg[k] += s[k]; }
+    const norm = avg.map(v => Math.round((v / samples.length) * 100000) / 100000);
+    await api(`/students/${studentId}/face`, { method: 'PUT', body: { descriptor: norm } });
+    playScanTone('success');
+    toast(ar ? 'تم حفظ بصمة الوجه بنجاح!' : 'Face ID enrolled!', 'success');
+    closeModal();
+    if (state.page === 'students') loadStudents(); else loadDepartments();
+  } catch (err) {
+    modalError(err.message);
+    if (st) st.textContent = err.message;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+async function enrollFaceFromPhoto(input, studentId) {
+  const file = input.files?.[0]; input.value = '';
+  if (!file) return;
+  const ar = state.lang === 'ar';
+  const st = document.getElementById('fe-status');
+  try {
+    await ensureFaceApi(msg => { if (st) st.textContent = msg; });
+    if (st) st.textContent = ar ? 'جارٍ تحليل الصورة...' : 'Analyzing photo...';
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+    URL.revokeObjectURL(url);
+    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.45 });
+    const hit = await window.faceapi.detectSingleFace(img, opts).withFaceLandmarks(true).withFaceDescriptor();
+    if (!hit || !hit.descriptor) {
+      throw new Error(ar ? 'لم يتم اكتشاف وجه واضح في الصورة. اختر صورة أمامية واضحة.' : 'No clear face found in photo.');
+    }
+    const desc = Array.from(hit.descriptor, v => Math.round(v * 100000) / 100000);
+    await api(`/students/${studentId}/face`, { method: 'PUT', body: { descriptor: desc } });
+    playScanTone('success');
+    toast(ar ? 'تم تسجيل بصمة الوجه من الصورة بنجاح!' : 'Face ID enrolled from photo!', 'success');
+    closeModal();
+    if (state.page === 'students') loadStudents(); else loadDepartments();
+  } catch (err) {
+    modalError(err.message);
+  }
+}
+async function clearStudentFace(studentId) {
+  const ar = state.lang === 'ar';
+  if (!(await vaiConfirm(ar ? 'هل تريد حذف بصمة الوجه لهذا الطالب؟' : 'Remove this student Face ID?'))) return;
+  try {
+    await api(`/students/${studentId}/face`, { method: 'DELETE' });
+    toast(ar ? 'تم حذف بصمة الوجه.' : 'Face ID removed.', 'warning');
+    closeModal();
+    if (state.page === 'students') loadStudents(); else loadDepartments();
+  } catch (err) { modalError(err.message); }
+}
+
+let _faceStream = null, _faceLoopId = null;
+function stopFaceScanner() {
+  if (_faceLoopId) { cancelAnimationFrame(_faceLoopId); _faceLoopId = null; }
+  if (_faceStream) { _faceStream.getTracks().forEach(t => t.stop()); _faceStream = null; }
+  const box = document.getElementById('face-box'), btn = document.getElementById('face-toggle-btn'), st = document.getElementById('cam-status');
+  const ov = document.getElementById('face-overlay');
+  if (ov) { const c = ov.getContext('2d'); c?.clearRect(0, 0, ov.width, ov.height); }
+  if (box) box.classList.remove('live');
+  if (st && state.scanMode === 'face') st.style.display = 'none';
+  if (btn) btn.textContent = state.lang === 'ar' ? 'تشغيل كاميرا بصمة الوجه' : 'Start Face ID Camera';
+}
+async function toggleFaceScanner() {
+  if (_faceStream) { stopFaceScanner(); return; }
+  const ar = state.lang === 'ar';
+  if (!state.activeLectureId) { toast(ar ? 'اختر محاضرة نشطة أولاً.' : 'Select an active lecture first.', 'warning'); return; }
+  if (!navigator.mediaDevices?.getUserMedia) { toast(ar ? 'الكاميرا غير مدعومة في هذا المتصفح.' : 'Camera API unavailable.', 'error'); return; }
+  unlockScanAudio();
+  const sel = document.getElementById('face-cam-sel'), video = document.getElementById('face-video'), overlay = document.getElementById('face-overlay');
+  const box = document.getElementById('face-box'), btn = document.getElementById('face-toggle-btn'), st = document.getElementById('cam-status'), badge = document.getElementById('face-enrolled-badge');
+  try {
+    const devId = sel?.value;
+    const constraints = devId
+      ? { video: { deviceId: { exact: devId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false }
+      : { video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false };
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia(constraints); }
+    catch (_) { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
+    if (!document.getElementById('face-video') || state.page !== 'attendance' || state.scanMode !== 'face') {
+      stream.getTracks().forEach(t => t.stop());
+      return;
+    }
+    _faceStream = stream;
+    video.srcObject = _faceStream;
+    await video.play();
+    if (!_faceStream) return;
+    if (box) box.classList.add('live');
+    if (btn) btn.textContent = ar ? 'إيقاف الكاميرا' : 'Stop Camera';
+    if (st) { st.style.display = 'block'; st.textContent = ar ? 'جارٍ تحميل نماذج بصمة الوجه وبصمات الشعبة...' : 'Loading models & section faces...'; st.style.color = '#38bdf8'; }
+    _fillCameraSelect('face-cam-sel');
+
+    const lid = state.activeLectureId;
+    const [, faceData] = await Promise.all([
+      ensureFaceApi(msg => { if (st) st.textContent = msg; }),
+      api(`/attendance/faces/${lid}`),
+    ]);
+    if (!_faceStream) return;
+    const enrolled = (faceData?.faces || []).map(f => ({
+      student_id: f.student_id,
+      student_number: f.student_number,
+      full_name: f.full_name,
+      vec: new Float32Array(f.descriptor),
+    }));
+    if (badge) badge.textContent = ar ? `بصمات الشعبة: ${enrolled.length} / ${faceData?.enrolled_total ?? 0}` : `Enrolled: ${enrolled.length} / ${faceData?.enrolled_total ?? 0}`;
+    if (!enrolled.length) {
+      if (st) { st.textContent = ar ? 'لا توجد بصمات وجوه مسجّلة لهذه الشعبة بعد.' : 'No faces enrolled in this section.'; st.style.color = '#fbbf24'; }
+      toast(ar ? 'سجّل بصمات وجوه الطلبة أولاً من قسم «الطلاب» أو داخل الشعبة.' : 'Enroll student faces first from Students page.', 'warning');
+      return;
+    }
+    if (st) { st.textContent = ar ? 'بصمة الوجه السريعة مفعّلة — قف أمام الكاميرا' : 'Fast Face ID active'; st.style.color = '#34d399'; }
+
+    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+    const ctx = overlay ? overlay.getContext('2d') : null;
+    let lastTick = 0, detectBusy = false;
+    const MATCH_THRESHOLD = 0.48;
+    const FACE_DEDUP_MS = 2500;
+
+    const faceLoop = (ts) => {
+      if (!_faceStream) return;
+      if (!detectBusy && video.readyState >= 2 && video.videoWidth > 0 && ts - lastTick >= 70) {
+        lastTick = ts;
+        detectBusy = true;
+        window.faceapi.detectAllFaces(video, opts).withFaceLandmarks(true).withFaceDescriptors()
+          .then(dets => {
+            if (!_faceStream || !overlay || !ctx) return;
+            if (overlay.width !== video.videoWidth || overlay.height !== video.videoHeight) {
+              overlay.width = video.videoWidth;
+              overlay.height = video.videoHeight;
+            }
+            ctx.clearRect(0, 0, overlay.width, overlay.height);
+            for (const d of dets) {
+              let best = null, bestDist = Infinity;
+              for (const cand of enrolled) {
+                const dist = _euclidDist(d.descriptor, cand.vec);
+                if (dist < bestDist) { bestDist = dist; best = cand; }
+              }
+              const boxR = d.detection.box;
+              const matched = best && bestDist <= MATCH_THRESHOLD;
+              ctx.lineWidth = 3;
+              ctx.strokeStyle = matched ? '#34d399' : '#fbbf24';
+              ctx.strokeRect(boxR.x, boxR.y, boxR.width, boxR.height);
+              const pct = matched ? Math.max(0, Math.min(99, Math.round((1 - bestDist) * 100))) : 0;
+              const label = matched ? `${best.full_name} (${pct}%)` : (ar ? 'غير معروف' : 'Unknown');
+              ctx.font = 'bold 16px sans-serif';
+              const tw = ctx.measureText(label).width + 16;
+              ctx.fillStyle = matched ? 'rgba(16,185,129,0.88)' : 'rgba(245,158,11,0.88)';
+              ctx.fillRect(boxR.x, Math.max(0, boxR.y - 28), tw, 26);
+              ctx.fillStyle = '#0b1120';
+              ctx.fillText(label, boxR.x + 8, Math.max(18, boxR.y - 9));
+
+              if (matched) {
+                const dedupKey = `face:${best.student_id}`;
+                const now = Date.now();
+                const prev = _recentScans.get(dedupKey);
+                if (!prev || now - prev >= FACE_DEDUP_MS) {
+                  _recentScans.set(dedupKey, now);
+                  const vecArr = Array.from(d.descriptor, x => Math.round(x * 100000) / 100000);
+                  api('/attendance/scan-face', { method: 'POST', body: { lecture_id: lid, descriptor: vecArr } })
+                    .then(res => showScanOutcome(res, lid))
+                    .catch(err => {
+                      if (_isNetworkError(err)) {
+                        _enqueueOfflineScan({ method: 'face', lecture_id: lid, descriptor: vecArr });
+                      } else {
+                        _recentScans.delete(dedupKey);
+                      }
+                    });
+                }
+              }
+            }
+          })
+          .catch(() => {})
+          .finally(() => { detectBusy = false; });
+      }
+      if (!_faceStream) return;
+      _faceLoopId = requestAnimationFrame(faceLoop);
+    };
+    _faceLoopId = requestAnimationFrame(faceLoop);
+  } catch (err) {
+    stopFaceScanner();
+    toast(err.message || (ar ? 'تعذّر تشغيل بصمة الوجه.' : 'Face ID error'), 'error');
+  }
 }
 
 let _nfcAbort = null;
@@ -5913,7 +6279,7 @@ function localizeScanResult(res) {
       ? `${res.student.full_name} ينتمي إلى الشعبة ${res.student.section} وليس الشعبة ${res.lecture.section}.`
       : 'هذا الطالب مسجل في شعبة أخرى.';
   } else if (res.outcome === 'not_found') {
-    msg = msg.includes('QR') ? 'رمز QR غير صالح أو غير مرتبط بأي طالب.' : 'هذه البطاقة غير مرتبطة بأي طالب.';
+    msg = msg.includes('QR') ? 'رمز QR غير صالح أو غير مرتبط بأي طالب.' : (msg.includes('face') ? 'لم يتم العثور على بصمة وجه مطابقة في هذه الشعبة.' : 'هذه البطاقة غير مرتبطة بأي طالب.');
   } else if (res.outcome === 'no_session') {
     msg = 'ابدأ جلسة المحاضرة أولًا قبل تسجيل الحضور.';
   } else if (res.outcome === 'inactive') {
@@ -5976,7 +6342,8 @@ function showScanOutcome(res, expectedLectureId = null) {
       } else {
         setRingState(rEl, 'state-ready');
         hEl.textContent = state.scanMode === 'camera' ? (ar ? 'جاهز لمسح البطاقة التالية' : 'Ready for Next Card')
-          : (ar ? 'جاهز لقراءة البطاقة التالية' : 'Ready for Next NFC Tap');
+          : (state.scanMode === 'face' ? (ar ? 'جاهز للتعرف على الطالب التالي' : 'Ready for Next Face')
+          : (ar ? 'جاهز لقراءة البطاقة التالية' : 'Ready for Next NFC Tap'));
         hEl.style.color = 'var(--cyan)';
       }
     }

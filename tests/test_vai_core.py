@@ -1530,6 +1530,107 @@ class TestVAICore(unittest.TestCase):
             self.assertEqual(sc["students"], 1, f"Expected 1 student in {sc['name']}, got {sc['students']}")
         self.assertEqual(sum(r6["by_section"].values()), 6)
 
+    def test_face_recognition_enrollment_matching_and_http_api(self) -> None:
+        import json
+        import math
+        import threading
+        from http.cookiejar import CookieJar
+        from http.server import ThreadingHTTPServer
+        from urllib.error import HTTPError
+        from urllib.request import HTTPCookieProcessor, Request, build_opener
+        from app.services.base import ContextTokenStore
+        from app.web.server import make_handler
+
+        web_svc = ServiceContainer(AppConfig(
+            data_dir=Path(self._tmp.name),
+            database_url=f"sqlite:///{(Path(self._tmp.name) / 'face.db').as_posix()}",
+            auth_secret="FaceTestSecretKey1234567890!",
+        ), tokens=ContextTokenStore())
+        web_svc.auth.create_initial_administrator("Admin", "admin", "AdminPass123", "AdminPass123")
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(web_svc))
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+
+        opener = build_opener(HTTPCookieProcessor(CookieJar()))
+
+        def req(method: str, path: str, body: dict | None = None):
+            data = json.dumps(body).encode("utf-8") if body is not None else None
+            hdrs = {"X-VAI-CSRF": "1"} if method != "GET" else {}
+            if data is not None:
+                hdrs["Content-Type"] = "application/json"
+            with opener.open(Request(f"http://127.0.0.1:{port}{path}", data=data, headers=hdrs, method=method)) as r:
+                raw = r.read()
+                return r, (json.loads(raw.decode("utf-8")) if raw else {})
+
+        try:
+            r_home, _ = opener.open(Request(f"http://127.0.0.1:{port}/")), None
+            csp = r_home.headers.get("Content-Security-Policy", "")
+            self.assertIn("default-src 'self'", csp)
+            self.assertIn("https://cdn.jsdelivr.net", csp)
+            self.assertIn("'wasm-unsafe-eval'", csp)
+
+            req("POST", "/api/auth/login", {"username": "admin", "password": "AdminPass123"})
+            col = req("POST", "/api/platform/colleges", {
+                "name": "Face College", "admin_name": "FA", "admin_username": "fadmin", "admin_password": "FacePass1234",
+            })[1]
+            self.assertTrue(col["id"])
+            req("POST", "/api/auth/logout", {})
+            req("POST", "/api/auth/login", {"username": "fadmin", "password": "FacePass1234"})
+
+            sec = req("POST", "/api/sections", {"name": "A", "department": "AI", "subject_ids": []})[1]
+            subj = req("POST", "/api/subjects", {"code": "AI101", "name": "Vision", "instructor_name": "Dr. Ali", "section_ids": [sec["id"]]})[1]
+            stu = req("POST", "/api/students", {"student_number": "2026881", "full_name": "Hassan Ali", "section_id": sec["id"]})[1]
+            lec = req("POST", "/api/lectures/quick-start", {"subject_id": subj["id"], "section_id": sec["id"]})[1]
+
+            # Invalid descriptor length rejected (HTTP 400)
+            with self.assertRaises(HTTPError) as ctx_bad:
+                req("PUT", f"/api/students/{stu['id']}/face", {"descriptor": [0.1] * 10})
+            self.assertEqual(ctx_bad.exception.code, 400)
+            ctx_bad.exception.close()
+
+            # Enroll valid 128-D vector
+            base_vec = [round(math.sin(i * 0.17) * 0.25, 5) for i in range(128)]
+            enr = req("PUT", f"/api/students/{stu['id']}/face", {"descriptor": base_vec})[1]
+            self.assertTrue(enr["has_face"])
+
+            # Verify list endpoint exposes has_face=True without leaking raw descriptor
+            stu_rows = req("GET", f"/api/students?section_id={sec['id']}")[1]
+            self.assertTrue(stu_rows[0]["has_face"])
+            self.assertNotIn("face_descriptor", stu_rows[0])
+
+            # Verify lecture faces endpoint
+            faces_res = req("GET", f"/api/attendance/faces/{lec['id']}")[1]
+            self.assertEqual(faces_res["enrolled_faces"], 1)
+            self.assertEqual(faces_res["enrolled_total"], 1)
+            self.assertEqual(len(faces_res["faces"][0]["descriptor"]), 128)
+
+            # Close match (~0.11 Euclidean distance) succeeds
+            close_vec = [round(v + (0.01 if idx % 2 == 0 else -0.01), 5) for idx, v in enumerate(base_vec)]
+            scan1 = req("POST", "/api/attendance/scan-face", {"lecture_id": lec["id"], "descriptor": close_vec})[1]
+            self.assertEqual(scan1["outcome"], "success")
+            self.assertTrue(scan1["ok"])
+            self.assertEqual(scan1["student"]["id"], stu["id"])
+
+            # Second scan reports duplicate
+            scan2 = req("POST", "/api/attendance/scan-face", {"lecture_id": lec["id"], "descriptor": close_vec})[1]
+            self.assertEqual(scan2["outcome"], "duplicate")
+
+            # Unrelated vector (>0.8 distance) reports not_found
+            far_vec = [round(-v * 2.5, 5) for v in base_vec]
+            scan3 = req("POST", "/api/attendance/scan-face", {"lecture_id": lec["id"], "descriptor": far_vec})[1]
+            self.assertEqual(scan3["outcome"], "not_found")
+
+            # Delete descriptor clears has_face
+            clr = req("DELETE", f"/api/students/{stu['id']}/face")[1]
+            self.assertFalse(clr["has_face"])
+            faces_after = req("GET", f"/api/attendance/faces/{lec['id']}")[1]
+            self.assertEqual(faces_after["enrolled_faces"], 0)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            web_svc.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

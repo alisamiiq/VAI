@@ -50,10 +50,10 @@ ALLOWED_STATIC_EXTS = {
 }
 _CSP = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline'; "
+    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; "
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
     "img-src 'self' data: blob:; "
-    "connect-src 'self'; "
+    "connect-src 'self' https://cdn.jsdelivr.net; "
     "media-src 'self' blob:; "
     "font-src 'self' data: https://fonts.gstatic.com; "
     "object-src 'none'; "
@@ -613,6 +613,13 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     if method == "GET" and len(parts) == 4 and parts[3] == "id-card":
                         self._send_json(services.students.id_card(sid))
                         return
+                    if method == "PUT" and len(parts) == 4 and parts[3] == "face":
+                        b = self._read_json()
+                        self._send_json(services.students.save_face_descriptor(sid, b.get("descriptor")))
+                        return
+                    if method == "DELETE" and len(parts) == 4 and parts[3] == "face":
+                        self._send_json(services.students.save_face_descriptor(sid, None))
+                        return
                     if method == "PUT" and len(parts) == 3:
                         services.students.save_student(sid, self._read_json())
                         self._send_json({"ok": True})
@@ -786,6 +793,19 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     return
                 if method == "GET" and len(parts) == 4 and parts[2] == "roster":
                     self._send_json(services.attendance.roster(_parse_int(parts[3])))
+                    return
+                if method == "GET" and len(parts) == 4 and parts[2] == "faces":
+                    self._send_json(services.attendance.face_descriptors_for_lecture(_parse_int(parts[3])))
+                    return
+                if method == "POST" and len(parts) == 3 and parts[2] == "scan-face":
+                    b = self._read_json()
+                    lid = _parse_int(str(b.get("lecture_id") or ""))
+                    r = services.attendance.record_by_face(lid, b.get("descriptor"))
+                    self._send_json({
+                        "outcome": r.outcome.value, "ok": r.ok, "title": r.title, "message": r.message,
+                        "student": r.student, "lecture": r.lecture, "status": r.status,
+                        "recorded_at": r.recorded_at,
+                    })
                     return
                 if method == "POST" and len(parts) == 3 and parts[2] == "mark":
                     b = self._read_json()

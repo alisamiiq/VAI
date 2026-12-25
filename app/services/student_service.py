@@ -1,6 +1,8 @@
 """Student directory and profiles."""
 from __future__ import annotations
 
+import json
+import math
 import secrets
 from datetime import date, timedelta
 
@@ -17,6 +19,20 @@ from app.utils import validators as v
 from app.utils.qrcode_svg import qr_svg, student_qr_payload
 
 
+def _validate_face_descriptor(raw) -> list[float]:
+    if not isinstance(raw, list) or len(raw) != 128:
+        raise ValidationError("Face descriptor must be a list of exactly 128 numeric values.")
+    out: list[float] = []
+    for item in raw:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise ValidationError("Face descriptor must contain only numeric values.")
+        val = float(item)
+        if not math.isfinite(val):
+            raise ValidationError("Face descriptor contains invalid non-finite values.")
+        out.append(round(val, 5))
+    return out
+
+
 def student_dict(st: Student) -> dict:
     return {
         "id": st.id, "student_number": st.student_number, "full_name": st.full_name,
@@ -26,6 +42,7 @@ def student_dict(st: Student) -> dict:
         "gender": st.gender or "",
         "phone": st.phone or "", "email": st.email or "",
         "fingerprint_id": st.fingerprint_id or "", "nfc_uid": st.nfc_uid or "",
+        "has_face": bool(st.face_descriptor),
         "status": st.status, "created_at": st.created_at,
     }
 
@@ -230,6 +247,25 @@ class StudentService(BaseService):
                        details={"deleted": deleted})
         self.ctx.auth.invalidate_cache()
         return {"deleted": deleted}
+
+    def save_face_descriptor(self, student_id: int, descriptor: list[float] | None) -> dict:
+        """Enroll, update, or clear a student's 128-D face descriptor (zero images stored)."""
+        p = self.authorize(P.MANAGE_STUDENTS)
+        vec = _validate_face_descriptor(descriptor) if descriptor is not None else None
+        with self.db.session() as s:
+            st = s.get(Student, student_id)
+            if st is None:
+                raise NotFoundError("Student not found.")
+            pred = scope.student_filter(s, p)
+            if pred is not None and s.scalar(select(Student.id).where(Student.id == st.id, pred)) is None:
+                raise PermissionDeniedError("You can only manage your own students.")
+            if vec is None:
+                st.face_descriptor = None
+                self.audit(s, "student.face_cleared", principal=p, entity_type="student", entity_id=st.id)
+            else:
+                st.face_descriptor = json.dumps(vec)
+                self.audit(s, "student.face_enrolled", principal=p, entity_type="student", entity_id=st.id)
+            return {"ok": True, "student_id": st.id, "has_face": bool(st.face_descriptor)}
 
     def profile(self, student_id: int | None = None) -> dict:
         """Full profile. ``None`` resolves the signed-in student's own record."""

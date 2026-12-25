@@ -6,6 +6,8 @@ id). Which biometric hardware produced it is irrelevant here.
 from __future__ import annotations
 
 import enum
+import json
+import math
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
@@ -20,7 +22,7 @@ from app.models import (
 from app.services import scope
 from app.services.base import BaseService, clean
 from app.services.lecture_service import lecture_dict
-from app.services.student_service import student_dict
+from app.services.student_service import _validate_face_descriptor, student_dict
 from app.utils.qrcode_svg import parse_student_qr
 
 
@@ -171,6 +173,98 @@ class AttendanceService(BaseService):
                     func.lower(Student.student_number) == lookup.lower())
             )),
             identity=lookup,
+        )
+
+    def face_descriptors_for_lecture(self, lecture_id: int) -> dict:
+        """Return enrolled 128-D face descriptors for active students in the lecture's section."""
+        p = self.authorize(P.RECORD_ATTENDANCE)
+        with self.db.session() as s:
+            lec = s.get(Lecture, lecture_id)
+            if lec is None or not scope.can_access_lecture(s, p, lec):
+                raise PermissionDeniedError(P.RECORD_ATTENDANCE)
+            all_students = list(s.scalars(
+                select(Student).where(
+                    Student.section_id == lec.section_id,
+                    Student.status == StudentStatus.ACTIVE,
+                ).order_by(Student.full_name)
+            ))
+            faces: list[dict] = []
+            for st in all_students:
+                if not st.face_descriptor:
+                    continue
+                try:
+                    desc = json.loads(st.face_descriptor)
+                    if isinstance(desc, list) and len(desc) == 128:
+                        faces.append({
+                            "student_id": st.id,
+                            "student_number": st.student_number,
+                            "full_name": st.full_name,
+                            "descriptor": desc,
+                        })
+                except Exception:
+                    continue
+            return {
+                "lecture_id": lec.id,
+                "section": lec.section.name if lec.section else "—",
+                "enrolled_total": len(all_students),
+                "enrolled_faces": len(faces),
+                "faces": faces,
+            }
+
+    def record_by_face(self, lecture_id: int | None, descriptor: list[float], *, threshold: float = 0.50) -> ScanResult:
+        """Verify a 128-D face descriptor server-side via Euclidean distance and record attendance."""
+        p = self.authorize(P.RECORD_ATTENDANCE)
+        probe = _validate_face_descriptor(descriptor)
+        with self.db.session() as s:
+            if lecture_id is None:
+                q = select(Lecture).where(Lecture.status == LectureStatus.ACTIVE).order_by(Lecture.opened_at.desc())
+                pred = scope.lecture_filter(s, p)
+                if pred is not None:
+                    q = q.where(pred)
+                lec = s.scalars(q).first()
+                if lec is None:
+                    return ScanResult(ScanOutcome.NO_SESSION, OUTCOME_TITLES[ScanOutcome.NO_SESSION],
+                                      "No active lecture session is currently open.")
+                lecture_id = lec.id
+            else:
+                lec = s.get(Lecture, lecture_id)
+                if lec is None or not scope.can_access_lecture(s, p, lec):
+                    raise PermissionDeniedError(P.RECORD_ATTENDANCE)
+            ldict = lecture_dict(lec)
+            if lec.status != LectureStatus.ACTIVE:
+                return ScanResult(ScanOutcome.NO_SESSION, OUTCOME_TITLES[ScanOutcome.NO_SESSION],
+                                  "Start the lecture session before scanning.", lecture=ldict)
+            candidates = list(s.scalars(
+                select(Student).where(
+                    Student.section_id == lec.section_id,
+                    Student.status == StudentStatus.ACTIVE,
+                    Student.face_descriptor.is_not(None),
+                )
+            ))
+            best_dist = float("inf")
+            best_student_id: int | None = None
+            best_student_number = ""
+            for st in candidates:
+                try:
+                    stored = json.loads(st.face_descriptor or "")
+                    if not isinstance(stored, list) or len(stored) != 128:
+                        continue
+                    dist = math.sqrt(sum((a - float(b)) ** 2 for a, b in zip(probe, stored)))
+                except Exception:
+                    continue
+                if dist < best_dist:
+                    best_dist = dist
+                    best_student_id = st.id
+                    best_student_number = st.student_number
+            if best_student_id is None or best_dist > threshold:
+                return ScanResult(
+                    ScanOutcome.NOT_FOUND, OUTCOME_TITLES[ScanOutcome.NOT_FOUND],
+                    "No matching enrolled face found in this section.", lecture=ldict,
+                )
+        return self._record(
+            lecture_id, AttendanceMethod.FACE,
+            lambda s: s.get(Student, best_student_id),
+            identity=best_student_number,
         )
 
     def _record(self, lecture_id: int, method: str, find_student, *, identity: str) -> ScanResult:

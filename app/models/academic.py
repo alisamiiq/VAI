@@ -40,6 +40,7 @@ class AttendanceMethod:
     BIOMETRIC = "biometric"
     QR = "qr"
     NFC = "nfc"
+    FACE = "face"
     MANUAL = "manual"
     SYSTEM = "system"  # auto-marked absences when a session closes
 
@@ -112,6 +113,7 @@ class Student(TimestampMixin, Base):
     email: Mapped[str | None] = mapped_column(String(160))
     fingerprint_id: Mapped[str | None] = mapped_column(String(64), unique=True)
     nfc_uid: Mapped[str | None] = mapped_column(String(64), unique=True)
+    face_descriptor: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16), default=StudentStatus.ACTIVE, nullable=False)
 
     department: Mapped[Department | None] = relationship(lazy="joined")
