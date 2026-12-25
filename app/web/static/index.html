@@ -3079,13 +3079,13 @@ async function showAuth() {
           </div>
           <div class="stu-actions" style="margin-top:0">
             <button type="button" id="auth-qr-cam-btn" class="stu-btn-primary" onclick="toggleAuthQrCam()">${icon('camera', 18)}<span>${ar ? 'فتح كاميرا مسح QR' : 'Scan QR with Camera'}</span></button>
-            <button type="button" id="auth-face-btn" class="stu-btn-secondary" onclick="toggleAuthFaceCam()">${icon('face', 18)}<span>${ar ? 'الدخول ببصمة الوجه' : 'Sign In with Face ID'}</span></button>
-            <div class="stu-divider"><span>${ar ? 'أو' : 'or'}</span></div>
             <label class="stu-btn-secondary" id="auth-qr-upload-lbl" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.querySelector('input').click();}">
               ${icon('image', 17)}
-              <span>${ar ? 'مسح من صورة / الاستوديو' : 'Upload QR Image'}</span>
+              <span>${ar ? 'مسح بطاقة QR من صورة / الاستوديو' : 'Upload QR Card Image'}</span>
               <input id="auth-qr-file-input" type="file" accept="image/*" style="display:none" onchange="scanAuthQrFromImage(this)"/>
             </label>
+            <div class="stu-divider"><span>${ar ? 'أو' : 'or'}</span></div>
+            <button type="button" id="auth-face-btn" class="stu-btn-secondary" onclick="toggleAuthFaceCam()">${icon('face', 18)}<span>${ar ? 'الدخول ببصمة الوجه' : 'Sign In with Face ID'}</span></button>
           </div>
           <label class="stu-remember stu-anim stu-d4" for="qr-remember">
             <input type="checkbox" id="qr-remember" checked/>
@@ -5864,17 +5864,25 @@ async function openFaceEnrollModal(studentId, studentName, hasFace) {
   const ar = state.lang === 'ar';
   openModal(ar ? `بصمة الوجه — ${studentName}` : `Face ID — ${studentName}`, `
     <div style="display:flex;flex-direction:column;gap:12px">
-      <div style="position:relative;border-radius:14px;overflow:hidden;background:#0b1120;border:1px solid var(--border-strong);aspect-ratio:4/3;max-height:300px;display:flex;align-items:center;justify-content:center">
+      <div style="position:relative;border-radius:14px;overflow:hidden;background:#0b1120;border:1px solid var(--border-strong);aspect-ratio:4/3;max-height:320px;display:flex;align-items:center;justify-content:center">
         <video id="fe-video" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover"></video>
+        <div id="fe-guide" style="position:absolute;left:12px;right:12px;bottom:12px;padding:10px 14px;border-radius:12px;background:rgba(11,17,32,0.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(56,189,248,0.45);color:#fff;font-size:15.5px;font-weight:800;text-align:center;line-height:1.45;pointer-events:none">
+          ${ar ? 'جهّز وجهك أمام الكاميرا ثم اضغط بدء التسجيل' : 'Position your face clearly, then start'}
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+        <div id="fe-step-0" class="glass" style="padding:8px 6px;text-align:center;font-size:12.5px;font-weight:700;border-radius:10px">${ar ? '1. للأمام' : '1. Front'}</div>
+        <div id="fe-step-1" class="glass" style="padding:8px 6px;text-align:center;font-size:12.5px;font-weight:700;border-radius:10px">${ar ? '2. لليمين' : '2. Right'}</div>
+        <div id="fe-step-2" class="glass" style="padding:8px 6px;text-align:center;font-size:12.5px;font-weight:700;border-radius:10px">${ar ? '3. لليسار' : '3. Left'}</div>
       </div>
       <div id="fe-status" class="muted" style="font-size:12.5px;text-align:center">${ar ? 'جارٍ تشغيل الكاميرا وتحميل المحرك...' : 'Starting camera & engine...'}</div>
       <select id="fe-cam-sel" onchange="_startFaceEnrollCam()"><option value="">${ar ? 'الكاميرا الافتراضية' : 'Default Camera'}</option></select>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn btn-primary" id="fe-cap-btn" style="flex:1;min-width:170px" onclick="captureAndSaveFace(${studentId})">${icon('face', 16)} <span>${ar ? 'التقاط وتسجيل (3 لقطات سريعة)' : 'Capture & Save (3 Shots)'}</span></button>
+        <button type="button" class="btn btn-primary" id="fe-cap-btn" style="flex:1;min-width:190px" onclick="captureAndSaveFace(${studentId})">${icon('face', 16)} <span>${ar ? 'بدء تسجيل بصمة الوجه (3 زوايا)' : 'Start Face Enrollment (3 Angles)'}</span></button>
         <label class="btn" style="cursor:pointer">${icon('camera', 15)} <span>${ar ? 'تسجيل من صورة' : 'From Photo'}</span><input type="file" accept="image/*" style="display:none" onchange="enrollFaceFromPhoto(this,${studentId})"/></label>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <span class="muted" style="font-size:11.5px">${ar ? 'لا تُحفظ صورة وجه الطالب — تُحفظ بصمة رقمية مشفّرة (128 رقماً) فقط.' : 'No photo is stored — only a 128-D numeric descriptor.'}</span>
+        <span class="muted" style="font-size:11.5px">${ar ? 'لا تُحفظ صورة وجه الطالب — تُحفظ بصمة رقمية مشفّرة فقط.' : 'No photo is stored — only encrypted numeric descriptors.'}</span>
         ${hasFace ? `<button type="button" class="btn btn-danger btn-sm" onclick="clearStudentFace(${studentId})">${ar ? 'حذف البصمة' : 'Remove Face'}</button>` : ''}
       </div>
     </div>
@@ -5886,31 +5894,79 @@ async function captureAndSaveFace(studentId) {
   const ar = state.lang === 'ar';
   const btn = document.getElementById('fe-cap-btn');
   const st = document.getElementById('fe-status');
+  const guide = document.getElementById('fe-guide');
   const vid = document.getElementById('fe-video');
   if (!vid || !_feStream) { modalError(ar ? 'الكاميرا غير مفعّلة.' : 'Camera is not active.'); return; }
   if (btn) btn.disabled = true;
+  const stepsMeta = ar
+    ? [
+        { short: '1. للأمام', dir: 'انظر مباشرةً للأمام' },
+        { short: '2. لليمين', dir: 'أدر وجهك قليلاً لليمين' },
+        { short: '3. لليسار', dir: 'أدر وجهك قليلاً لليسار' },
+      ]
+    : [
+        { short: '1. Front', dir: 'Look straight ahead' },
+        { short: '2. Right', dir: 'Turn slightly right' },
+        { short: '3. Left', dir: 'Turn slightly left' },
+      ];
+  const resetStepStyles = () => {
+    for (let j = 0; j < 3; j++) {
+      const p = document.getElementById(`fe-step-${j}`);
+      if (!p) continue;
+      p.textContent = stepsMeta[j].short;
+      p.style.borderColor = '';
+      p.style.background = '';
+      p.style.color = '';
+    }
+  };
+  resetStepStyles();
   try {
-    await ensureFaceApi(msg => { if (st) st.textContent = msg; });
+    await ensureFaceApi(msg => {
+      if (st) st.textContent = msg;
+      if (guide) guide.textContent = msg;
+    });
+    if (!_feStream) return;
     const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.55 });
-    const prompts = ar
-      ? ['اللقطة 1/3 — انظر مباشرةً للكاميرا...', 'اللقطة 2/3 — حرّك وجهك قليلاً لليمين...', 'اللقطة 3/3 — حرّك وجهك قليلاً لليسار...']
-      : ['Shot 1/3 — Look directly at camera...', 'Shot 2/3 — Turn slightly right...', 'Shot 3/3 — Turn slightly left...'];
     const minFaceW = Math.min(110, (vid.videoWidth || 640) * 0.22);
     const samples = [];
     for (let i = 0; i < 3; i++) {
-      if (st) st.textContent = prompts[i];
+      const pill = document.getElementById(`fe-step-${i}`);
+      if (pill) {
+        pill.style.borderColor = 'var(--cyan)';
+        pill.style.background = 'rgba(56,189,248,0.18)';
+        pill.style.color = '#38bdf8';
+      }
+      // Clear 2-second guided countdown before each angle capture
+      for (const sec of [2, 1]) {
+        const msg = ar ? `الخطوة ${i + 1}/3: ${stepsMeta[i].dir} — ${sec}` : `Step ${i + 1}/3: ${stepsMeta[i].dir} — ${sec}`;
+        if (guide) guide.textContent = msg;
+        if (st) st.textContent = msg;
+        await new Promise(r => setTimeout(r, 1000));
+        if (!_feStream) return;
+      }
+      const holdMsg = ar ? `ثبّت وجهك الآن (${stepsMeta[i].dir})...` : `Hold still (${stepsMeta[i].dir})...`;
+      if (guide) guide.textContent = holdMsg;
+      if (st) st.textContent = holdMsg;
       let hit = null;
-      for (let attempt = 0; attempt < 12; attempt++) {
+      for (let attempt = 0; attempt < 15; attempt++) {
+        if (!_feStream) return;
         const det = await window.faceapi.detectSingleFace(vid, opts).withFaceLandmarks(true).withFaceDescriptor();
         if (det && det.descriptor && det.detection.box.width >= minFaceW) { hit = det; break; }
         await new Promise(r => setTimeout(r, 180));
       }
+      if (!_feStream) return;
       if (!hit || !hit.descriptor) {
         throw new Error(ar ? 'لم يتم اكتشاف وجه واضح وكافٍ. اقترب من الكاميرا مع إضاءة جيدة.' : 'No clear face detected. Move closer with good lighting.');
       }
       samples.push(Array.from(hit.descriptor, v => Math.round(v * 100000) / 100000));
+      if (pill) {
+        pill.textContent = `✓ ${stepsMeta[i].short}`;
+        pill.style.borderColor = 'var(--emerald)';
+        pill.style.background = 'rgba(52,211,153,0.20)';
+        pill.style.color = '#34d399';
+      }
+      if (guide) guide.textContent = ar ? `✓ تم حفظ اللقطة ${i + 1}/3 بنجاح` : `✓ Saved shot ${i + 1}/3`;
       playScanTone('success');
-      if (i < 2) await new Promise(r => setTimeout(r, 550));
     }
     const centroid = new Array(128).fill(0);
     for (const s of samples) { for (let k = 0; k < 128; k++) centroid[k] += s[k]; }
@@ -5922,6 +5978,7 @@ async function captureAndSaveFace(studentId) {
   } catch (err) {
     modalError(err.message);
     if (st) st.textContent = err.message;
+    if (guide) guide.textContent = err.message;
   } finally {
     if (btn) btn.disabled = false;
   }
