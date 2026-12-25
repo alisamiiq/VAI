@@ -1,5 +1,5 @@
 /* VAI PWA Service Worker — static shell cache + Web Push (RFC 8291) notifications */
-const CACHE = 'vai-shell-v49';
+const CACHE = 'vai-shell-v50';
 const STATIC_ASSETS = [
   '/static/vai-icon.svg',
   '/static/vai-icon-180.png',

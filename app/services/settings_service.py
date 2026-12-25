@@ -184,3 +184,137 @@ class SettingsService(BaseService):
         if key == "attendance_timing" and value not in ("start", "end"):
             raise ValidationError("Attendance timing must be 'start' or 'end'.", field=key)
         return value
+
+    def cleanup_data(self, action: str) -> dict[str, int]:
+        """Selectively clean up test/trial data strictly within the caller's tenant scope."""
+        from sqlalchemy import and_, delete, func, or_, update
+        from app.models import (
+            Attendance, AuditLog, Department, DepartmentMaterial, Lecture,
+            Notification, NotificationRead, PushSubscription, Role, Section,
+            Student, Subject, TelegramLink, User, UserSession, section_subjects,
+        )
+
+        p = self.authorize(P.MANAGE_SETTINGS)
+        act = str(action or "").strip()
+        if act not in ("lectures", "faces", "notifications_audit", "reset_college"):
+            raise ValidationError("Invalid cleanup action.")
+
+        col_id = p.college_id
+        deleted: dict[str, int] = {}
+        with self.db.session() as s:
+            if col_id is not None:
+                dept_ids = list(s.scalars(select(Department.id).where(Department.college_id == col_id)))
+                subj_ids = list(s.scalars(select(Subject.id).where(Subject.college_id == col_id)))
+            else:
+                dept_ids = list(s.scalars(select(Department.id).where(Department.college_id.is_(None))))
+                subj_ids = list(s.scalars(select(Subject.id).where(Subject.college_id.is_(None))))
+            sec_ids = list(s.scalars(select(Section.id).where(Section.department_id.in_(dept_ids)))) if dept_ids else []
+
+            lec_conds = []
+            if sec_ids:
+                lec_conds.append(Lecture.section_id.in_(sec_ids))
+            if subj_ids:
+                lec_conds.append(Lecture.subject_id.in_(subj_ids))
+            lec_ids = list(s.scalars(select(Lecture.id).where(or_(*lec_conds)))) if lec_conds else []
+
+            stu_conds = []
+            if dept_ids:
+                stu_conds.append(Student.department_id.in_(dept_ids))
+            if sec_ids:
+                stu_conds.append(Student.section_id.in_(sec_ids))
+            stu_ids = list(s.scalars(select(Student.id).where(or_(*stu_conds)))) if stu_conds else []
+
+            if act == "lectures":
+                att_n = int(s.execute(delete(Attendance).where(Attendance.lecture_id.in_(lec_ids))).rowcount or 0) if lec_ids else 0
+                lec_n = int(s.execute(delete(Lecture).where(Lecture.id.in_(lec_ids))).rowcount or 0) if lec_ids else 0
+                deleted = {"lectures": lec_n, "attendance": att_n}
+                self.audit(s, "data.cleanup", principal=p, entity_type="lectures", details=deleted)
+
+            elif act == "faces":
+                face_n = int(
+                    s.execute(
+                        update(Student)
+                        .where(Student.id.in_(stu_ids), Student.face_descriptor.is_not(None))
+                        .values(face_descriptor=None)
+                    ).rowcount or 0
+                ) if stu_ids else 0
+                deleted = {"faces": face_n}
+                self.audit(s, "data.cleanup", principal=p, entity_type="faces", details=deleted)
+
+            elif act == "notifications_audit":
+                n_pred = (Notification.target_college_id == col_id) if col_id is not None else Notification.target_college_id.is_(None)
+                n_ids = list(s.scalars(select(Notification.id).where(n_pred)))
+                if n_ids:
+                    s.execute(delete(NotificationRead).where(NotificationRead.notification_id.in_(n_ids)))
+                    notif_n = int(s.execute(delete(Notification).where(Notification.id.in_(n_ids))).rowcount or 0)
+                else:
+                    notif_n = 0
+                a_pred = (AuditLog.college_id == col_id) if col_id is not None else AuditLog.college_id.is_(None)
+                audit_n = int(s.execute(delete(AuditLog).where(a_pred)).rowcount or 0)
+                deleted = {"notifications": notif_n, "audit_logs": audit_n}
+
+            elif act == "reset_college":
+                att_conds = []
+                if lec_ids:
+                    att_conds.append(Attendance.lecture_id.in_(lec_ids))
+                if stu_ids:
+                    att_conds.append(Attendance.student_id.in_(stu_ids))
+                att_n = int(s.execute(delete(Attendance).where(or_(*att_conds))).rowcount or 0) if att_conds else 0
+                lec_n = int(s.execute(delete(Lecture).where(Lecture.id.in_(lec_ids))).rowcount or 0) if lec_ids else 0
+                if sec_ids:
+                    s.execute(delete(section_subjects).where(section_subjects.c.section_id.in_(sec_ids)))
+                if subj_ids:
+                    s.execute(delete(section_subjects).where(section_subjects.c.subject_id.in_(subj_ids)))
+                mat_n = int(s.execute(delete(DepartmentMaterial).where(DepartmentMaterial.department_id.in_(dept_ids))).rowcount or 0) if dept_ids else 0
+                for did in dept_ids:
+                    s.execute(delete(Setting).where(or_(
+                        Setting.key.like(f"sched:d:{did}:%"),
+                        Setting.key.like(f"sched_img:d:{did}:%"),
+                        Setting.key.like(f"sched_imgm:d:{did}:%"),
+                    )))
+                stu_unames = [
+                    u.strip().lower()
+                    for u in (s.scalars(select(Student.student_number).where(Student.id.in_(stu_ids))) if stu_ids else [])
+                    if u
+                ]
+                stu_role_id = s.scalar(select(Role.id).where(Role.name == "Student"))
+                if stu_unames and stu_role_id is not None:
+                    u_col_pred = (User.college_id == col_id) if col_id is not None else User.college_id.is_(None)
+                    stu_user_ids = list(s.scalars(select(User.id).where(and_(
+                        User.role_id == stu_role_id,
+                        func.lower(User.username).in_(stu_unames),
+                        u_col_pred,
+                    ))))
+                    if stu_user_ids:
+                        s.execute(delete(NotificationRead).where(NotificationRead.user_id.in_(stu_user_ids)))
+                        s.execute(delete(PushSubscription).where(PushSubscription.user_id.in_(stu_user_ids)))
+                        s.execute(delete(UserSession).where(UserSession.user_id.in_(stu_user_ids)))
+                        s.execute(delete(TelegramLink).where(TelegramLink.user_id.in_(stu_user_ids)))
+                        s.execute(delete(User).where(User.id.in_(stu_user_ids)))
+                stu_n = int(s.execute(delete(Student).where(Student.id.in_(stu_ids))).rowcount or 0) if stu_ids else 0
+                sec_n = int(s.execute(delete(Section).where(Section.id.in_(sec_ids))).rowcount or 0) if sec_ids else 0
+                subj_n = int(s.execute(delete(Subject).where(Subject.id.in_(subj_ids))).rowcount or 0) if subj_ids else 0
+                dept_n = int(s.execute(delete(Department).where(Department.id.in_(dept_ids))).rowcount or 0) if dept_ids else 0
+                n_pred = (Notification.target_college_id == col_id) if col_id is not None else Notification.target_college_id.is_(None)
+                n_ids = list(s.scalars(select(Notification.id).where(n_pred)))
+                if n_ids:
+                    s.execute(delete(NotificationRead).where(NotificationRead.notification_id.in_(n_ids)))
+                    notif_n = int(s.execute(delete(Notification).where(Notification.id.in_(n_ids))).rowcount or 0)
+                else:
+                    notif_n = 0
+                a_pred = (AuditLog.college_id == col_id) if col_id is not None else AuditLog.college_id.is_(None)
+                audit_n = int(s.execute(delete(AuditLog).where(a_pred)).rowcount or 0)
+                deleted = {
+                    "departments": dept_n,
+                    "sections": sec_n,
+                    "subjects": subj_n,
+                    "students": stu_n,
+                    "lectures": lec_n,
+                    "attendance": att_n,
+                    "materials": mat_n,
+                    "notifications": notif_n,
+                    "audit_logs": audit_n,
+                }
+        self.invalidate()
+        self.ctx.auth.invalidate_cache()
+        return deleted

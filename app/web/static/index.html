@@ -7680,6 +7680,16 @@ async function loadSettings() {
         <label class="btn" style="cursor:pointer">Import JSON<input type="file" accept=".json" style="display:none" onchange="importJsonFile(this)"/></label>
       </div>
     </div>` : ''}
+    ${showPolicy ? `<div class="glass" style="padding:20px;max-width:680px;border:1px solid rgba(239,68,68,0.28)">
+      <div class="section-title" style="margin-bottom:6px;color:var(--danger)">${ar ? 'تنظيف البيانات التجريبية' : 'Cleanup Test Data'}</div>
+      <p class="muted" style="margin-bottom:14px;line-height:1.6">${ar ? 'اختر الفئة التي تريد حذفها داخل حسابك فقط. لا يؤثر أي خيار على باقي الفئات غير المختارة ولا على حسابات الكليات الأخرى.' : 'Choose a specific category to clear inside this account only. Other data and other colleges remain untouched.'}</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
+        <button type="button" class="btn" onclick="runDataCleanup('lectures')">${icon('trash', 14)} <span>${ar ? 'حذف المحاضرات وسجلات الحضور' : 'Delete Lectures & Attendance'}</span></button>
+        <button type="button" class="btn" onclick="runDataCleanup('faces')">${icon('face', 14)} <span>${ar ? 'مسح جميع بصمات الوجه' : 'Clear All Face Prints'}</span></button>
+        <button type="button" class="btn" onclick="runDataCleanup('notifications_audit')">${icon('bell', 14)} <span>${ar ? 'حذف الإشعارات وسجل النشاطات' : 'Delete Notifications & Audit Logs'}</span></button>
+        <button type="button" class="btn btn-danger" onclick="runDataCleanup('reset_college')">${icon('trash', 14)} <span>${ar ? 'تنظيف شامل للبيانات (إبقاء الحساب فقط)' : 'Full Data Reset (Keep Account)'}</span></button>
+      </div>
+    </div>` : ''}
     <div class="glass credits-pulse" style="padding:20px;max-width:680px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px">
         <div class="section-title">${ar ? 'فريق العمل' : 'Team'}</div>
@@ -7703,6 +7713,40 @@ async function loadSettings() {
         </div>
       </div>
     </div>`;
+  window.runDataCleanup = async action => {
+    const ar = state.lang === 'ar';
+    const prompts = {
+      lectures: ar
+        ? 'سيتم حذف جميع المحاضرات وسجلات الحضور نهائياً، مع الإبقاء على الأقسام والشعب والمواد والطلبة وبصمات الوجه. هل تريد المتابعة؟'
+        : 'Delete ALL lectures and attendance records? Departments, sections, subjects, students, and face prints will be kept.',
+      faces: ar
+        ? 'سيتم مسح جميع بصمات الوجه المسجّلة للطلبة نهائياً، مع الإبقاء على الطلبة وباقي بياناتهم. هل تريد المتابعة؟'
+        : 'Clear ALL enrolled face prints? Students and all other data will be kept.',
+      notifications_audit: ar
+        ? 'سيتم حذف جميع الإشعارات المرسلة وسجل النشاطات داخل هذا الحساب نهائياً. هل تريد المتابعة؟'
+        : 'Delete ALL notifications and audit logs inside this account?',
+      reset_college: ar
+        ? 'تحذير مهم: سيتم حذف جميع الأقسام والشعب والمواد والطلبة والمحاضرات والحضور والملازم والجداول والإشعارات وسجل النشاطات داخل هذا الحساب نهائياً، مع إبقاء حساب الكلية وإعداداته فقط! هل أنت متأكد تماماً؟'
+        : 'WARNING: Delete ALL departments, sections, subjects, students, lectures, attendance, materials, schedules, notifications, and audit logs in this account (keeping only the account itself)?',
+    };
+    if (!(await vaiConfirm(prompts[action] || (ar ? 'هل أنت متأكد من التنظيف؟' : 'Proceed with cleanup?')))) return;
+    try {
+      const res = await api('/settings/cleanup', { method: 'POST', body: { action } });
+      const d = res?.deleted || {};
+      const parts = [];
+      if (d.lectures != null) parts.push(ar ? `${d.lectures} محاضرة` : `${d.lectures} lectures`);
+      if (d.attendance != null) parts.push(ar ? `${d.attendance} سجل حضور` : `${d.attendance} attendance`);
+      if (d.faces != null) parts.push(ar ? `${d.faces} بصمة وجه` : `${d.faces} face prints`);
+      if (d.students != null) parts.push(ar ? `${d.students} طالب` : `${d.students} students`);
+      if (d.departments != null) parts.push(ar ? `${d.departments} قسم` : `${d.departments} depts`);
+      if (d.notifications != null) parts.push(ar ? `${d.notifications} إشعار` : `${d.notifications} notifications`);
+      if (d.audit_logs != null) parts.push(ar ? `${d.audit_logs} سجل نشاط` : `${d.audit_logs} logs`);
+      state.activeLectureId = null;
+      if (typeof refreshNavDeptTree === 'function') refreshNavDeptTree();
+      toast((ar ? 'تم التنظيف بنجاح: ' : 'Cleanup complete: ') + (parts.join('، ') || 'OK'), 'success');
+      await loadSettings();
+    } catch (err) { toast(err.message, 'error'); }
+  };
   window.runManualSync = async () => {
     const btn = document.getElementById('sync-now-btn');
     const urlVal = document.getElementById('sync-url-in')?.value?.trim() || '';

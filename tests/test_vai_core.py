@@ -1758,6 +1758,83 @@ class TestVAICore(unittest.TestCase):
             httpd.server_close()
             web_svc.shutdown()
 
+    def test_tenant_isolated_data_cleanup(self) -> None:
+        import math
+        self.svc.auth.create_initial_administrator("Dev Admin", "admin", "AdminPass123", "AdminPass123")
+        self.svc.auth.login("admin", "AdminPass123")
+        self.svc.platform.create_college("College A", admin_name="AA", admin_username="clean_a", admin_password="CleanAPass123")
+        self.svc.platform.create_college("College B", admin_name="BB", admin_username="clean_b", admin_password="CleanBPass123")
+        self.svc.auth.logout()
+
+        vec = [round(math.sin(i * 0.13) * 0.25, 5) for i in range(128)]
+
+        # Populate College A
+        self.svc.auth.login("clean_a", "CleanAPass123")
+        roles_a = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
+        self.svc.users.create_user("Dr. A", "clean_doc_a", "DocAPass1234", roles_a["Doctor"])
+        self.svc.sections.create_department("Dept A")
+        sec_a = self.svc.sections.save_section(None, "A1", "Dept A", [])
+        sub_a = self.svc.subjects.save_subject(None, "A101", "Sub A", "Dr. A", None, [sec_a])
+        st_a = self.svc.students.save_student(None, {"student_number": "2026901", "full_name": "Ali A", "section_id": sec_a})
+        self.svc.students.save_face_descriptor(st_a, vec)
+        lec_a = self.svc.lectures.quick_start({"subject_id": sub_a, "section_id": sec_a, "attendance_timing": "start"})
+        self.svc.attendance.mark_student(lec_a["id"], st_a, "present")
+        self.svc.auth.logout()
+
+        # Populate College B (must remain 100% untouched!)
+        self.svc.auth.login("clean_b", "CleanBPass123")
+        self.svc.sections.create_department("Dept B")
+        sec_b = self.svc.sections.save_section(None, "B1", "Dept B", [])
+        sub_b = self.svc.subjects.save_subject(None, "B101", "Sub B", "Dr. B", None, [sec_b])
+        st_b = self.svc.students.save_student(None, {"student_number": "2026902", "full_name": "Omar B", "section_id": sec_b})
+        self.svc.students.save_face_descriptor(st_b, vec)
+        lec_b = self.svc.lectures.quick_start({"subject_id": sub_b, "section_id": sec_b, "attendance_timing": "start"})
+        self.svc.attendance.mark_student(lec_b["id"], st_b, "present")
+        self.svc.auth.logout()
+
+        # Non-admin Doctor cannot run cleanup
+        self.svc.auth.login("clean_doc_a", "DocAPass1234")
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.settings.cleanup_data("lectures")
+        self.svc.auth.logout()
+
+        # College A runs selective cleanups sequentially
+        self.svc.auth.login("clean_a", "CleanAPass123")
+        d_faces = self.svc.settings.cleanup_data("faces")
+        self.assertEqual(d_faces["faces"], 1)
+        self.assertFalse(self.svc.students.list_students()[0]["has_face"])
+
+        d_lecs = self.svc.settings.cleanup_data("lectures")
+        self.assertEqual(d_lecs["lectures"], 1)
+        self.assertEqual(d_lecs["attendance"], 1)
+        self.assertEqual(len(self.svc.lectures.list_lectures()), 0)
+        self.assertEqual(len(self.svc.students.list_students()), 1)
+
+        d_aud = self.svc.settings.cleanup_data("notifications_audit")
+        self.assertGreaterEqual(d_aud["audit_logs"], 1)
+
+        d_reset = self.svc.settings.cleanup_data("reset_college")
+        self.assertEqual(d_reset["students"], 1)
+        self.assertEqual(d_reset["departments"], 1)
+        self.assertEqual(d_reset["sections"], 1)
+        self.assertEqual(d_reset["subjects"], 1)
+        self.assertEqual(self.svc.students.list_students(), [])
+        self.svc.auth.logout()
+
+        # College A admin account remains active and able to log in
+        self.svc.auth.login("clean_a", "CleanAPass123")
+        self.svc.auth.logout()
+
+        # College B data is 100% untouched
+        self.svc.auth.login("clean_b", "CleanBPass123")
+        b_students = self.svc.students.list_students()
+        self.assertEqual(len(b_students), 1)
+        self.assertTrue(b_students[0]["has_face"])
+        self.assertEqual(len(self.svc.lectures.list_lectures()), 1)
+        self.assertEqual(len(self.svc.attendance.list_records()), 1)
+        self.assertGreaterEqual(len(self.svc.audit.list_logs()), 1)
+        self.svc.auth.logout()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1027,6 +1027,11 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 if method == "PUT":
                     self._send_json(services.settings.update(self._read_json()))
                     return
+                if method == "POST" and len(parts) == 3 and parts[2] == "cleanup":
+                    b = self._read_json()
+                    deleted = services.settings.cleanup_data(str(b.get("action") or ""))
+                    self._send_json({"ok": True, "deleted": deleted})
+                    return
 
             if res == "backup":
                 sub = parts[2] if len(parts) > 2 else ""
