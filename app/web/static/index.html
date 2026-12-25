@@ -7593,10 +7593,20 @@ async function loadSettings() {
         <button class="btn btn-primary" type="submit">Update Password</button>
       </form>
     </div>` : ''}
-    ${showPolicy ? `<div class="glass" style="padding:20px;max-width:680px">
+    ${isDev ? `<div class="glass" style="padding:20px;max-width:680px">
+      <div class="section-title" style="margin-bottom:12px">${ar ? 'سياسة أمان المنصة' : 'Platform Security Policy'}</div>
+      <form id="set-form">
+        <div class="split-2">
+          <div class="field"><label class="field-lbl">${ar ? 'مدة الجلسة (بالدقائق)' : 'Session Timeout (min)'}</label><input name="session_timeout_minutes" type="number" value="${cfg.session_timeout_minutes}"/></div>
+          <div class="field"><label class="field-lbl">${ar ? 'الحد الأقصى لمحاولات الدخول' : 'Max Login Attempts'}</label><input name="max_login_attempts" type="number" value="${cfg.max_login_attempts}"/></div>
+        </div>
+        <div class="field" style="max-width:320px"><label class="field-lbl">${ar ? 'مدة القفل المؤقت (بالدقائق)' : 'Lockout Duration (min)'}</label><input name="lockout_minutes" type="number" value="${cfg.lockout_minutes}"/></div>
+        <button class="btn btn-primary" type="submit">${ar ? 'حفظ إعدادات الأمان' : 'Save Security Settings'}</button>
+      </form>
+    </div>` : showPolicy ? `<div class="glass" style="padding:20px;max-width:680px">
       <div class="section-title" style="margin-bottom:12px">${ar ? 'بيانات الكلية وسياسة الحضور' : 'College & Attendance Policy'}</div>
       <form id="set-form">
-        ${(isDev || isCol) ? `<div class="field"><label class="field-lbl">${ar ? 'اسم الكلية' : 'College Name'}</label><input name="college_name" value="${esc(cfg.college_name || '')}" placeholder="${ar ? 'مثال: كلية الهندسة — الدراسة الصباحية' : 'e.g. College of Engineering'}"/></div>
+        ${isCol ? `<div class="field"><label class="field-lbl">${ar ? 'اسم الكلية' : 'College Name'}</label><input name="college_name" value="${esc(cfg.college_name || '')}" placeholder="${ar ? 'مثال: كلية الهندسة — الدراسة الصباحية' : 'e.g. College of Engineering'}"/></div>
         <div class="field"><label class="field-lbl">${ar ? 'اسم الجامعة (اختياري)' : 'University Name (optional)'}</label><input name="university_name" value="${esc(cfg.university_name || '')}" placeholder="${ar ? 'مثال: جامعة الفرات الأوسط التقنية' : 'e.g. University Name'}"/></div>` : ''}
         <div class="field"><label class="field-lbl">Default Department</label><input name="department_name" value="${esc(cfg.department_name)}"/></div>
         <div class="field"><label class="field-lbl">Attendance Recording Timing</label>
@@ -7607,7 +7617,6 @@ async function loadSettings() {
         </div>
         <div class="split-2">
           <div class="field"><label class="field-lbl">Late Threshold (min)</label><input id="late-min-in" name="late_threshold_minutes" type="number" value="${cfg.late_threshold_minutes}"/><div id="late-note" class="muted" style="font-size:11px;margin-top:4px;display:none">Late threshold is disabled when recording attendance at lecture exit.</div></div>
-          ${isDev ? `<div class="field"><label class="field-lbl">Session Timeout (min)</label><input name="session_timeout_minutes" type="number" value="${cfg.session_timeout_minutes}"/></div>` : ''}
         </div>
         <button class="btn btn-primary" type="submit">Save Settings</button>
       </form>
@@ -7644,7 +7653,6 @@ async function loadSettings() {
       <form id="tg-form">
         <div class="field"><label class="field-lbl">${ar ? 'توكن البوت الموحّد (من BotFather)' : 'Master Bot Token (@BotFather)'}</label><input id="tg-token-in" type="password" autocomplete="off" value="${esc(cfg.telegram_bot_token || '')}" placeholder="123456789:ABCdef..."/></div>
         <div class="field"><label class="field-lbl">${ar ? 'معرّف تليجرام للمطور الرئيسي (اختياري — للتعرف التلقائي)' : 'Developer Chat ID (optional — auto-login)'}</label><input id="tg-admin-cid-in" type="text" value="${esc(cfg.telegram_admin_chat_id || '')}" placeholder="e.g. 123456789"/></div>
-        <label class="check-row" style="margin-bottom:12px"><input id="tg-auto-excel-cb" type="checkbox" ${cfg.telegram_auto_send_excel !== false ? 'checked' : ''}/><span>${ar ? 'إرسال ملف Excel الحضور تلقائياً عند إنهاء المحاضرة' : 'Auto-send attendance Excel on lecture close'}</span></label>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
           <button class="btn btn-primary" type="submit">${ar ? 'حفظ وتفعيل البوت' : 'Save & Activate Bot'}</button>
           <button type="button" class="btn" onclick="openStudentTelegramBot(this)">${icon('send', 14)} <span>${ar ? 'ربط حسابي ببوت تيليجرام' : 'Connect My Account'}</span></button>
@@ -7680,7 +7688,7 @@ async function loadSettings() {
         <label class="btn" style="cursor:pointer">Import JSON<input type="file" accept=".json" style="display:none" onchange="importJsonFile(this)"/></label>
       </div>
     </div>` : ''}
-    ${showPolicy ? `<div class="glass" style="padding:20px;max-width:680px;border:1px solid rgba(239,68,68,0.28)">
+    ${!isDev && showPolicy ? `<div class="glass" style="padding:20px;max-width:680px;border:1px solid rgba(239,68,68,0.28)">
       <div class="section-title" style="margin-bottom:6px;color:var(--danger)">${ar ? 'تنظيف البيانات التجريبية' : 'Cleanup Test Data'}</div>
       <p class="muted" style="margin-bottom:14px;line-height:1.6">${ar ? 'اختر الفئة التي تريد حذفها داخل حسابك فقط. لا يؤثر أي خيار على باقي الفئات غير المختارة ولا على حسابات الكليات الأخرى.' : 'Choose a specific category to clear inside this account only. Other data and other colleges remain untouched.'}</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
@@ -7796,9 +7804,8 @@ async function loadSettings() {
     e.preventDefault();
     const tok = document.getElementById('tg-token-in')?.value?.trim() || '';
     const acid = document.getElementById('tg-admin-cid-in')?.value?.trim() || '';
-    const autoEx = !!document.getElementById('tg-auto-excel-cb')?.checked;
     try {
-      await api('/settings', { method: 'PUT', body: { telegram_bot_token: tok, telegram_admin_chat_id: acid, telegram_auto_send_excel: autoEx } });
+      await api('/settings', { method: 'PUT', body: { telegram_bot_token: tok, telegram_admin_chat_id: acid } });
       if (tok && window.location.protocol === 'https:') {
         const res = await api('/telegram/setup-webhook', { method: 'POST', body: { base_url: window.location.origin } });
         const botName = res.bot?.username ? `@${res.bot.username}` : '';
