@@ -7289,10 +7289,10 @@ async function loadAccounts() {
   } else if (t === 'roles' && canR) {
     const rdata = await api('/roles');
     window._rolesCache = rdata.roles; window._permsCache = rdata.permissions;
-    host.innerHTML = `${isDev ? `<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="btn btn-primary" onclick="editRoleModal()">New Role</button></div>` : ''}
-      <div class="glass table-card"><table><thead><tr><th>Role</th><th>Description</th><th>Users</th><th>Permissions</th>${isDev ? '<th>Actions</th>' : ''}</tr></thead><tbody>
-      ${rdata.roles.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${esc(r.description)}</td><td>${r.users}</td><td>${r.permissions.length} ${ar?'صلاحية':'permission(s)'}</td>
-        ${isDev ? `<td><div style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" onclick="editRoleModal(${r.id})">Edit</button>${(r.locked||r.is_system)?'':`<button class="btn btn-danger btn-sm" onclick="delRole(${r.id})">Delete</button>`}</div></td>` : ''}</tr>`).join('')}
+    host.innerHTML = `${isDev ? `<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="btn btn-primary" onclick="editRoleModal()">${ar ? '+ إضافة دور جديد' : '+ New Role'}</button></div>` : ''}
+      <div class="glass table-card"><table><thead><tr><th>${ar ? 'الدور' : 'Role'}</th><th>${ar ? 'الوصف' : 'Description'}</th><th>${ar ? 'الحسابات' : 'Users'}</th><th>${ar ? 'الصلاحيات' : 'Permissions'}</th>${isDev ? `<th>${ar ? 'إجراءات' : 'Actions'}</th>` : ''}</tr></thead><tbody>
+      ${rdata.roles.map(r => `<tr><td><b>${esc(ar ? (AR_DICT[r.name] || r.name) : r.name)}</b> ${r.locked ? `<span class="badge b-scheduled">${ar ? 'أساسي' : 'Core'}</span>` : ''}</td><td>${esc(r.description || '—')}</td><td>${r.users}</td><td>${r.permissions.length} ${ar ? 'صلاحية' : 'permission(s)'}</td>
+        ${isDev ? `<td><div style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" onclick="editRoleModal(${r.id})">${ar ? 'تعديل' : 'Edit'}</button>${r.locked ? '' : `<button class="btn btn-danger btn-sm" onclick="delRole(${r.id})">${ar ? 'حذف' : 'Delete'}</button>`}</div></td>` : ''}</tr>`).join('')}
     </tbody></table></div>`;
   } else if (canA) {
     const logs = await api('/audit');
@@ -7414,16 +7414,26 @@ function editRoleModal(id = null) {
   const r = id ? (window._rolesCache || []).find(x => x.id === id) : null;
   const perms = window._permsCache || [];
   const ar = state.lang === 'ar';
-  const title = r ? (ar ? `تعديل الدور — ${AR_DICT[r.name] || r.name}` : `Edit Role — ${r.name}`) : (ar ? 'إنشاء دور جديد' : 'Create Role');
+  const title = r ? (ar ? `تعديل الدور — ${AR_DICT[r.name] || r.name}` : `Edit Role — ${r.name}`) : (ar ? 'إضافة دور جديد' : 'Create Role');
+  const lockPerms = !!r && r.name === 'Administrator';
   openModal(title, `<form id="role-form">
-    <div class="field"><label class="field-lbl">Role Name *</label><input name="name" required value="${esc(r?.name||'')}" ${r?.locked?'disabled':''}/></div>
-    <div class="field"><label class="field-lbl">Description</label><input name="description" value="${esc(r?.description||'')}"/></div>
-    <div class="field"><label class="field-lbl">Permissions</label><div class="check-list" style="max-height:280px">${perms.map(p=>{
-      const ap = AR_PERMS[p.code];
-      const lbl = ar && ap ? `<b>${esc(ap[0])}</b> — <span class="muted">${esc(ap[1])}</span>` : `<b>${esc(p.code)}</b> — ${esc(p.description)}`;
-      return `<label class="check-row"><input type="checkbox" name="perm" value="${esc(p.code)}" ${(r?.permissions||[]).includes(p.code)?'checked':''} ${r?.locked?'disabled':''}/><span>${lbl}</span></label>`;
-    }).join('')}</div></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Role</button></div>
+    <div class="field"><label class="field-lbl">${ar ? 'اسم الدور *' : 'Role Name *'}</label><input name="name" required value="${esc(r?.name||'')}" ${r?.locked?'disabled':''} placeholder="${ar ? 'مثال: مشرف، أستاذ، دكتور، عميد...' : 'e.g. Instructor, Supervisor'}"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'الوصف' : 'Description'}</label><input name="description" value="${esc(r?.description||'')}" placeholder="${ar ? 'وصف مختصر لمهام الدور' : 'Short description'}"/></div>
+    <div class="field">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+        <label class="field-lbl" style="margin:0">${ar ? 'الصلاحيات' : 'Permissions'}</label>
+        ${lockPerms ? '' : `<div style="display:flex;gap:6px">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="document.querySelectorAll('#role-form input[name=perm]').forEach(c=>c.checked=true)">${ar ? 'تحديد الكل' : 'Select All'}</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="document.querySelectorAll('#role-form input[name=perm]').forEach(c=>c.checked=false)">${ar ? 'إلغاء الكل' : 'Clear All'}</button>
+        </div>`}
+      </div>
+      <div class="check-list" style="max-height:280px">${perms.map(p=>{
+        const ap = AR_PERMS[p.code];
+        const lbl = ar && ap ? `<b>${esc(ap[0])}</b> — <span class="muted">${esc(ap[1])}</span>` : `<b>${esc(p.code)}</b> — ${esc(p.description)}`;
+        return `<label class="check-row"><input type="checkbox" name="perm" value="${esc(p.code)}" ${(r?.permissions||[]).includes(p.code)?'checked':''} ${lockPerms?'disabled':''}/><span>${lbl}</span></label>`;
+      }).join('')}</div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button><button class="btn btn-primary" type="submit">${ar ? 'حفظ الدور' : 'Save Role'}</button></div>
   </form>`);
   document.getElementById('role-form').onsubmit = async e => {
     e.preventDefault(); const f = e.target;

@@ -4,7 +4,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 
 from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
-from app.core.permissions import ADMIN_ROLE, P
+from app.core.permissions import ADMIN_ROLE, CORE_SYSTEM_ROLES, P
 from app.models import Permission, Role, User
 from app.services import scope
 from app.services.base import BaseService, clean
@@ -20,8 +20,10 @@ class RoleService(BaseService):
                 .group_by(User.role_id)
             ).all())
             return [{
-                "id": r.id, "name": r.name, "description": r.description, "is_system": r.is_system,
-                "locked": r.name == ADMIN_ROLE, "permissions": sorted(r.permission_codes),
+                "id": r.id, "name": r.name, "description": r.description,
+                "is_system": r.name in CORE_SYSTEM_ROLES,
+                "locked": r.name in CORE_SYSTEM_ROLES,
+                "permissions": sorted(r.permission_codes),
                 "users": counts.get(r.id, 0),
             } for r in s.scalars(select(Role).order_by(Role.id))]
 
@@ -49,15 +51,18 @@ class RoleService(BaseService):
                 role = s.get(Role, role_id)
                 if role is None:
                     raise NotFoundError("Role not found.")
-                if role.name == ADMIN_ROLE:
-                    if name != ADMIN_ROLE:
-                        raise ValidationError("The Administrator role cannot be renamed.", field="name")
+                if role.name in CORE_SYSTEM_ROLES:
+                    if name != role.name:
+                        raise ValidationError(f"The {role.name} role cannot be renamed.", field="name")
                     role.description = clean(description)
+                    if role.name != ADMIN_ROLE:
+                        role.permissions = perms
                 else:
                     role.name, role.description, role.permissions = name, clean(description), perms
+                    role.is_system = False
                 action = "role.edited"
             else:
-                role = Role(name=name, description=clean(description), permissions=perms)
+                role = Role(name=name, description=clean(description), is_system=False, permissions=perms)
                 s.add(role)
                 s.flush()
                 action = "role.created"
@@ -73,10 +78,11 @@ class RoleService(BaseService):
             role = s.get(Role, role_id)
             if role is None:
                 raise NotFoundError("Role not found.")
-            if role.name == ADMIN_ROLE or role.is_system:
-                raise ValidationError("System roles cannot be deleted.")
-            if s.scalar(select(func.count(User.id)).where(User.role_id == role_id)):
-                raise ConflictError("Reassign the accounts using this role before deleting it.")
+            if role.name in CORE_SYSTEM_ROLES:
+                raise ValidationError("لا يمكن حذف الأدوار الأساسية للنظام (Administrator / Student).")
+            used = int(s.scalar(select(func.count(User.id)).where(User.role_id == role_id)) or 0)
+            if used:
+                raise ConflictError(f"لا يمكن حذف هذا الدور لأنه مرتبط بـ ({used}) حساب حالياً. غيّر دور الحسابات أولاً أو احذفها.")
             name = role.name
             s.delete(role)
             self.audit(s, "role.deleted", principal=p, entity_type="role", entity_id=role_id, details={"name": name})

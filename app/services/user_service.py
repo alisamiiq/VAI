@@ -176,6 +176,8 @@ class UserService(BaseService):
         return self._get(user_id, p)
 
     def delete_user(self, user_id: int) -> None:
+        from sqlalchemy import delete
+        from app.models import NotificationRead, PushSubscription, TelegramLink
         p = self.authorize(P.MANAGE_USERS)
         with self.db.session() as s:
             self._guard_primary(s, user_id, p, allow_self_edit=False)
@@ -184,6 +186,11 @@ class UserService(BaseService):
                 raise ValidationError("You cannot delete your own account.")
             self._ensure_admin_remains(s, excluding=user.id, p=p)
             uname = user.username
+            s.execute(delete(UserSession).where(UserSession.user_id == user.id))
+            s.execute(update(TelegramLink).where(TelegramLink.user_id == user.id)
+                      .values(user_id=None, state="", state_data="{}"))
+            s.execute(delete(PushSubscription).where(PushSubscription.user_id == user.id))
+            s.execute(delete(NotificationRead).where(NotificationRead.user_id == user.id))
             s.delete(user)
             self.audit(s, "user.deleted", principal=p, entity_type="user", entity_id=user_id,
                        details={"username": uname})

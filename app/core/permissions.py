@@ -90,34 +90,16 @@ ALL_PERMISSIONS: tuple[str, ...] = tuple(PERMISSION_DESCRIPTIONS)
 
 ADMIN_ROLE = "Administrator"
 
+# Core structural roles required internally by authentication & student portal.
+CORE_SYSTEM_ROLES: frozenset[str] = frozenset({ADMIN_ROLE, "Student"})
+LEGACY_PRESET_ROLES: frozenset[str] = frozenset({
+    "Supervisor", "Professor", "Doctor", "Head of Department",
+})
+
 DEFAULT_ROLES: dict[str, dict] = {
     ADMIN_ROLE: {
         "description": "Full system access",
         "permissions": ALL_PERMISSIONS,
-    },
-    "Supervisor": {
-        "description": "Manages students, lectures and attendance",
-        "permissions": (P.MANAGE_STUDENTS, P.VIEW_STUDENTS, P.MANAGE_LECTURES, P.RECORD_ATTENDANCE,
-                        P.MANAGE_ATTENDANCE, P.VIEW_ATTENDANCE, P.VIEW_REPORTS),
-    },
-    "Professor": {
-        "description": "Teaches subjects, creates lectures for ready sections and records attendance",
-        "permissions": (
-            P.VIEW_ASSIGNED_SUBJECTS, P.MANAGE_ASSIGNED_LECTURES, P.MANAGE_SUBJECTS,
-            P.VIEW_STUDENTS, P.RECORD_ATTENDANCE, P.VIEW_ATTENDANCE, P.VIEW_REPORTS, P.EXPORT_EXCEL,
-        ),
-    },
-    "Doctor": {
-        "description": "Teaches subjects, creates lectures for ready sections and records attendance",
-        "permissions": (
-            P.VIEW_ASSIGNED_SUBJECTS, P.MANAGE_ASSIGNED_LECTURES, P.MANAGE_SUBJECTS,
-            P.VIEW_STUDENTS, P.RECORD_ATTENDANCE, P.VIEW_ATTENDANCE, P.VIEW_REPORTS,
-        ),
-    },
-    "Head of Department": {
-        "description": "Department-wide visibility and reporting",
-        "permissions": (P.VIEW_DEPARTMENT_DATA, P.VIEW_STUDENTS, P.VIEW_ATTENDANCE, P.VIEW_REPORTS,
-                        P.EXPORT_EXCEL),
     },
     "Student": {
         "description": "Views own profile and attendance",

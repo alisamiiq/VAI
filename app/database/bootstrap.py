@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import json
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
-from app.core.permissions import ADMIN_ROLE, ALL_PERMISSIONS, DEFAULT_ROLES, PERMISSION_DESCRIPTIONS
+from app.core.permissions import (
+    ADMIN_ROLE, ALL_PERMISSIONS, CORE_SYSTEM_ROLES, DEFAULT_ROLES,
+    LEGACY_PRESET_ROLES, PERMISSION_DESCRIPTIONS,
+)
 from app.database.engine import Database
-from app.models import Permission, Role, Setting
+from app.models import Permission, Role, Setting, User
 
 DEFAULT_SETTINGS: dict[str, object] = {
     "university_name": "University",
@@ -153,16 +156,19 @@ def bootstrap(db: Database) -> None:
             admin.permissions = [existing[c] for c in ALL_PERMISSIONS]
 
         present = set(s.scalars(select(Setting.key)))
-        # One-time upgrade for existing databases: centralized Departments -> Sections -> Students
-        # managed by Administrators, while Professors & Doctors view ready sections/students and run lectures.
-        if "centralized_departments_v1" not in present:
-            for rname in ("Professor", "Doctor"):
-                role_obj = roles.get(rname)
-                if role_obj is not None:
-                    role_obj.description = DEFAULT_ROLES[rname]["description"]
-                    role_obj.permissions = [existing[c] for c in DEFAULT_ROLES[rname]["permissions"] if c in existing]
-            s.add(Setting(key="centralized_departments_v1", value=json.dumps(True)))
-            present.add("centralized_departments_v1")
+        # One-time cleanup: unlock/remove unused pre-added roles so the developer creates custom roles.
+        if "custom_roles_clean_v1" not in present:
+            for r_obj in list(s.scalars(select(Role))):
+                if r_obj.name in CORE_SYSTEM_ROLES:
+                    r_obj.is_system = True
+                    continue
+                r_obj.is_system = False
+                if r_obj.name in LEGACY_PRESET_ROLES:
+                    used = int(s.scalar(select(func.count(User.id)).where(User.role_id == r_obj.id)) or 0)
+                    if used == 0:
+                        s.delete(r_obj)
+            s.add(Setting(key="custom_roles_clean_v1", value=json.dumps(True)))
+            present.add("custom_roles_clean_v1")
 
         for key, value in DEFAULT_SETTINGS.items():
             if key not in present:

@@ -35,6 +35,17 @@ class TestVAICore(unittest.TestCase):
         self.svc.auth.create_initial_administrator("System Admin", "admin", "AdminPass123", "AdminPass123")
         self.assertTrue(self.svc.auth.has_administrator())
 
+    def _ensure_staff_role(self, name: str) -> int:
+        from app.core.permissions import P
+        roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
+        if name in roles:
+            return roles[name]
+        self.svc.roles.save_role(None, name, f"Custom {name} role", [
+            P.VIEW_ASSIGNED_SUBJECTS, P.MANAGE_ASSIGNED_LECTURES, P.MANAGE_SUBJECTS,
+            P.VIEW_STUDENTS, P.RECORD_ATTENDANCE, P.VIEW_ATTENDANCE, P.VIEW_REPORTS, P.EXPORT_EXCEL,
+        ])
+        return {r["name"]: r["id"] for r in self.svc.roles.list_roles()}[name]
+
     def test_first_run_replay_and_argon2_hashing(self) -> None:
         self._setup_admin()
         # Replaying initial setup must be rejected
@@ -50,8 +61,9 @@ class TestVAICore(unittest.TestCase):
     def test_rbac_backend_enforcement_and_disabled_account(self) -> None:
         self._setup_admin()
         self.svc.auth.login("admin", "AdminPass123")
+        prof_role_id = self._ensure_staff_role("Professor")
         roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
-        prof = self.svc.users.create_user("Dr. Ahmed", "ahmed", "ProfPass123", roles["Professor"])
+        prof = self.svc.users.create_user("Dr. Ahmed", "ahmed", "ProfPass123", prof_role_id)
 
         # Duplicate username must fail
         with self.assertRaises(ConflictError):
@@ -392,9 +404,10 @@ class TestVAICore(unittest.TestCase):
         self.assertTrue(p_primary.is_primary)
 
         # Create secondary Administrator + Professor
+        prof_role_id = self._ensure_staff_role("Professor")
         roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
         self.svc.users.create_user("Second Admin", "admin2", "AdminPass123", roles["Administrator"])
-        prof = self.svc.users.create_user("Dr. Ali", "drali", "ProfPass123", roles["Professor"])
+        prof = self.svc.users.create_user("Dr. Ali", "drali", "ProfPass123", prof_role_id)
 
         sec_id = self.svc.sections.save_section(None, "A1", "Computer Science", [])
         sub_id = self.svc.subjects.save_subject(None, "CS401", "AI Systems", "Dr. Ali", prof["id"], [sec_id])
@@ -440,9 +453,10 @@ class TestVAICore(unittest.TestCase):
     def test_centralized_departments_and_professor_lecture_workflow(self) -> None:
         self._setup_admin()
         self.svc.auth.login("admin", "AdminPass123")
-        roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
-        self.svc.users.create_user("Prof A", "profa", "ProfPass123", roles["Professor"])
-        self.svc.users.create_user("Dr. B", "docb", "ProfPass123", roles["Doctor"])
+        prof_role_id = self._ensure_staff_role("Professor")
+        doc_role_id = self._ensure_staff_role("Doctor")
+        self.svc.users.create_user("Prof A", "profa", "ProfPass123", prof_role_id)
+        self.svc.users.create_user("Dr. B", "docb", "ProfPass123", doc_role_id)
 
         # Admin creates Departments -> Sections -> Students centrally
         d_cs = self.svc.sections.create_department("CS")
@@ -585,8 +599,8 @@ class TestVAICore(unittest.TestCase):
     def test_stage_student_transfer_and_quick_start_lecture(self) -> None:
         self._setup_admin()
         self.svc.auth.login("admin", "AdminPass123")
-        roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
-        prof = self.svc.users.create_user("Dr. Tariq", "dtariq", "ProfPass123", roles["Professor"])
+        prof_role_id = self._ensure_staff_role("Professor")
+        prof = self.svc.users.create_user("Dr. Tariq", "dtariq", "ProfPass123", prof_role_id)
 
         sec1 = self.svc.sections.save_section(None, "1", "هندسة تقنيات البرمجيات والذكاء الاصطناعي", [], stage="المرحلة الأولى")
         sec2 = self.svc.sections.save_section(None, "2", "هندسة تقنيات البرمجيات والذكاء الاصطناعي", [], stage="المرحلة الثانية")
@@ -652,8 +666,8 @@ class TestVAICore(unittest.TestCase):
     def test_telegram_bot_and_auto_excel_on_lecture_close(self) -> None:
         self._setup_admin()
         self.svc.auth.login("admin", "AdminPass123")
-        roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
-        inst = self.svc.users.create_user("Dr. Tariq", "drtariq", "TariqPass123", roles["Doctor"])
+        doc_role_id = self._ensure_staff_role("Doctor")
+        inst = self.svc.users.create_user("Dr. Tariq", "drtariq", "TariqPass123", doc_role_id)
 
         sec = self.svc.sections.save_section(None, "T1", "Software", [], stage="المرحلة الأولى")
         sub = self.svc.subjects.save_subject(None, "TG101", "Telegram Ops", "Dr. Tariq", inst["id"], [sec])
@@ -1020,6 +1034,13 @@ class TestVAICore(unittest.TestCase):
             self.assertTrue(st["has_administrator"])
             me = req_json(c_dev, "POST", "/api/auth/login", {"username": "admin", "password": "AdminPass123"})
             self.assertTrue(me["user"]["is_platform_developer"])
+            req_json(c_dev, "POST", "/api/roles", {
+                "name": "Doctor", "description": "Instructor",
+                "permissions": [
+                    "view_assigned_subjects", "manage_assigned_lectures", "manage_subjects",
+                    "view_students", "record_attendance", "view_attendance", "view_reports",
+                ],
+            })
             col = req_json(c_dev, "POST", "/api/platform/colleges", {
                 "name": "", "admin_name": "Col Admin",
                 "admin_username": "col_mgr", "admin_password": "ColPass1234",
@@ -1139,7 +1160,8 @@ class TestVAICore(unittest.TestCase):
         )
         self.assertEqual(updated_col["name"], "College A Updated")
 
-        # Developer configures ONE single unified platform bot
+        # Developer configures ONE single unified platform bot and custom Doctor role
+        self._ensure_staff_role("Doctor")
         self.svc.settings.update({
             "telegram_bot_token": "999:UNIFIED_ROOT_TOKEN",
             "telegram_webhook_secret": "unified_secret",
@@ -1762,6 +1784,7 @@ class TestVAICore(unittest.TestCase):
         import math
         self.svc.auth.create_initial_administrator("Dev Admin", "admin", "AdminPass123", "AdminPass123")
         self.svc.auth.login("admin", "AdminPass123")
+        self._ensure_staff_role("Doctor")
         self.svc.platform.create_college("College A", admin_name="AA", admin_username="clean_a", admin_password="CleanAPass123")
         self.svc.platform.create_college("College B", admin_name="BB", admin_username="clean_b", admin_password="CleanBPass123")
         self.svc.auth.logout()
@@ -1834,6 +1857,54 @@ class TestVAICore(unittest.TestCase):
         self.assertEqual(len(self.svc.attendance.list_records()), 1)
         self.assertGreaterEqual(len(self.svc.audit.list_logs()), 1)
         self.svc.auth.logout()
+
+    def test_developer_accounts_isolation_and_custom_roles(self) -> None:
+        from app.core.exceptions import NotFoundError
+        from app.core.permissions import P
+        from app.database.bootstrap import bootstrap
+        from app.models import Role, Setting, User
+
+        self._setup_admin()
+        self.svc.auth.login("admin", "AdminPass123")
+
+        # 1. Fresh DB seeds ONLY core structural roles (Administrator & Student)
+        role_names = {r["name"] for r in self.svc.roles.list_roles()}
+        self.assertEqual(role_names, {"Administrator", "Student"})
+
+        # 2. Legacy preset roles are auto-removed on bootstrap when unused
+        with self.svc.db.session() as s:
+            s.add(Role(name="LegacyPreset", description="old", is_system=True, permissions=[]))
+            s.add(Role(name="Supervisor", description="old preset", is_system=True, permissions=[]))
+            old_flag = s.get(Setting, "custom_roles_clean_v1")
+            if old_flag is not None:
+                s.delete(old_flag)
+        bootstrap(self.svc.db)
+        roles_after = {r["name"]: r for r in self.svc.roles.list_roles()}
+        self.assertNotIn("Supervisor", roles_after)
+        self.assertIn("LegacyPreset", roles_after)
+        self.assertFalse(roles_after["LegacyPreset"]["locked"])
+        self.svc.roles.delete_role(roles_after["LegacyPreset"]["id"])
+
+        # 3. Developer creates a custom role, assigns it to a platform account, then deletes both cleanly
+        self.svc.roles.save_role(None, "مشرف تدقيق", "مراقبة التقارير فقط", [P.VIEW_REPORTS, P.VIEW_ATTENDANCE])
+        custom_id = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}["مشرف تدقيق"]
+        dev_helper = self.svc.users.create_user("Audit Helper", "aud_helper", "HelperPass123", custom_id)
+        with self.assertRaises(ConflictError):
+            self.svc.roles.delete_role(custom_id)
+        self.svc.users.delete_user(dev_helper["id"])
+        self.svc.roles.delete_role(custom_id)
+        self.assertNotIn("مشرف تدقيق", {r["name"] for r in self.svc.roles.list_roles()})
+
+        # 4. College accounts NEVER appear in Developer's Account Management and cannot be deleted by Developer
+        col = self.svc.platform.create_college("College X", admin_name="CX", admin_username="col_x_mgr", admin_password="ColXPass123")
+        with self.svc.db.session() as s:
+            col_admin_id = s.scalar(select(User.id).where(User.username == "col_x_mgr"))
+        dev_usernames = {u["username"] for u in self.svc.users.list_users()}
+        self.assertIn("admin", dev_usernames)
+        self.assertNotIn("col_x_mgr", dev_usernames)
+        with self.assertRaises(NotFoundError):
+            self.svc.users.delete_user(col_admin_id)
+        self.assertEqual(col["admin_username"], "col_x_mgr")
 
 
 if __name__ == "__main__":

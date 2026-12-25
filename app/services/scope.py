@@ -47,10 +47,10 @@ def subject_tenant_filter(s: Session, p: Principal):
 
 
 def user_tenant_filter(s: Session, p: Principal):
-    """SQL predicate restricting ``User`` rows to the caller's tenant."""
+    """SQL predicate restricting ``User`` rows to the caller's exact tenant."""
     if p.college_id is not None:
         return User.college_id == p.college_id
-    return User.college_id.is_(None)
+    return (User.college_id.is_(None)) & (User.university_id.is_(None))
 
 
 def own_student(s: Session, p: Principal) -> Student | None:
