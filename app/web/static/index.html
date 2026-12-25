@@ -7380,14 +7380,9 @@ async function loadSettings() {
   const isCol = !isDev && state.user?.college_id != null;
   const showSync = isDev && syncSt && syncSt.is_local_sqlite;
   const showPolicy = hasPerm('manage_settings');
-  const showTg = hasPerm('manage_settings');
+  const showTg = state.user?.role !== 'Student';
   const showBackup = hasPerm('manage_backup');
-  const tgScopeLabel = isCol
-    ? (ar ? `بوت مستقل خاص بكلية: ${cfg.college_name || ''}` : `Isolated Bot for College: ${cfg.college_name || ''}`)
-    : (ar ? 'بوت المنصة الرئيسي (للمطور وحسابات الكليات)' : 'Platform Master Bot');
-  const expectedWhUrl = isCol
-    ? `${window.location.origin}/api/telegram/webhook/${state.studyMode || 'morning'}/college/${state.user.college_id}`
-    : `${window.location.origin}/api/telegram/webhook/${state.studyMode || 'morning'}`;
+  const expectedWhUrl = `${window.location.origin}/api/telegram/webhook/${state.studyMode || 'morning'}`;
   const syncBadge = !syncSt ? '' : syncSt.last_status === 'synced'
     ? `<span class="badge b-present">${ar ? 'متزامن' : 'Synced'}</span>`
     : syncSt.last_status === 'offline'
@@ -7456,28 +7451,45 @@ async function loadSettings() {
         </div>
       </form>
     </div>` : ''}
-    ${showTg ? `<div class="glass" style="padding:20px;max-width:680px">
+    ${showTg && isDev ? `<div class="glass" style="padding:20px;max-width:680px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;flex-wrap:wrap">
-        <div class="section-title">${ar ? 'بوت التليجرام والتحكم التلقائي' : 'Telegram Bot Integration'}</div>
+        <div class="section-title">${ar ? 'بوت تيليجرام المنصة الموحّد (VAI System)' : 'Unified Platform Telegram Bot'}</div>
         <span id="tg-status-pill" class="badge ${cfg.telegram_bot_token ? 'b-active' : 'b-scheduled'}">${cfg.telegram_bot_token ? (ar ? 'مربوط' : 'Configured') : (ar ? 'غير مربوط' : 'Not Configured')}</span>
       </div>
-      <div class="muted" style="font-size:12px;color:var(--cyan);font-weight:600;margin-bottom:8px">${esc(tgScopeLabel)}</div>
-      <p class="muted" style="margin-bottom:12px">${ar ? 'تحكم بالنظام بالكامل من تليجرام مع إرسال ملف Excel الحضور تلقائياً للمشرف والأستاذ فور إنهاء أي محاضرة.' : 'Control VAI from Telegram and auto-send attendance Excel sheets on lecture close.'}</p>
+      <div class="muted" style="font-size:12px;color:var(--cyan);font-weight:600;margin-bottom:8px">${ar ? 'بوت واحد ثابت لكل المنصة (المطور، مسؤولو الكليات، التدريسيون، والطلاب)' : 'One single bot shared by Developer, College Admins, Doctors & Students'}</div>
+      <p class="muted" style="margin-bottom:12px">${ar ? 'يدخل جميع المستخدمين إلى هذا البوت الواحد فقط، ويعرض لكل شخص بياناته وصلاحياته وتقارير Excel الخاصة بكليته دون الحاجة لإنشاء بوت لكل كلية.' : 'All roles log into this single bot and automatically receive only their own scoped controls and college Excel reports.'}</p>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:rgba(148,163,184,0.08);border:1px solid var(--border);margin-bottom:12px;flex-wrap:wrap">
         <div style="min-width:0;flex:1"><div class="muted" style="font-size:11px">Webhook URL</div><code class="mono" style="font-size:11.5px;word-break:break-all">${esc(expectedWhUrl)}</code></div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText(${jsAttr(expectedWhUrl)});toast(${jsAttr(ar ? 'تم نسخ رابط Webhook!' : 'Webhook URL copied!')},'info')">${ar ? 'نسخ' : 'Copy'}</button>
       </div>
       <form id="tg-form">
-        <div class="field"><label class="field-lbl">${ar ? 'توكن البوت (من BotFather)' : 'Bot Token (@BotFather)'}</label><input id="tg-token-in" type="password" autocomplete="off" value="${esc(cfg.telegram_bot_token || '')}" placeholder="123456789:ABCdef..."/></div>
-        <div class="field"><label class="field-lbl">${ar ? 'معرّف تليجرام للمشرف (اختياري — يُربط تلقائياً عند تسجيل الدخول بالبوت)' : 'Admin Chat ID (optional)'}</label><input id="tg-admin-cid-in" type="text" value="${esc(cfg.telegram_admin_chat_id || '')}" placeholder="e.g. 123456789"/></div>
+        <div class="field"><label class="field-lbl">${ar ? 'توكن البوت الموحّد (من BotFather)' : 'Master Bot Token (@BotFather)'}</label><input id="tg-token-in" type="password" autocomplete="off" value="${esc(cfg.telegram_bot_token || '')}" placeholder="123456789:ABCdef..."/></div>
+        <div class="field"><label class="field-lbl">${ar ? 'معرّف تليجرام للمطور الرئيسي (اختياري — للتعرف التلقائي)' : 'Developer Chat ID (optional — auto-login)'}</label><input id="tg-admin-cid-in" type="text" value="${esc(cfg.telegram_admin_chat_id || '')}" placeholder="e.g. 123456789"/></div>
         <label class="check-row" style="margin-bottom:12px"><input id="tg-auto-excel-cb" type="checkbox" ${cfg.telegram_auto_send_excel !== false ? 'checked' : ''}/><span>${ar ? 'إرسال ملف Excel الحضور تلقائياً عند إنهاء المحاضرة' : 'Auto-send attendance Excel on lecture close'}</span></label>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
           <button class="btn btn-primary" type="submit">${ar ? 'حفظ وتفعيل البوت' : 'Save & Activate Bot'}</button>
+          <button type="button" class="btn" onclick="openStudentTelegramBot(this)">${icon('send', 14)} <span>${ar ? 'ربط حسابي ببوت تيليجرام' : 'Connect My Account'}</span></button>
           <button type="button" class="btn btn-emerald" onclick="testTelegramBot()">${ar ? 'إرسال رسالة تجريبية' : 'Send Test'}</button>
           <button type="button" class="btn" onclick="checkTelegramStatus()">${ar ? 'فحص الحالة والحسابات المرتبطة' : 'Status & Linked Chats'}</button>
         </div>
         <div id="tg-status-box" class="muted" style="margin-top:12px;font-size:12px"></div>
       </form>
+    </div>` : showTg ? `<div class="glass" style="padding:20px;max-width:680px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;flex-wrap:wrap">
+        <div class="section-title">${ar ? 'بوت تيليجرام الموحّد — VAI System' : 'Unified Telegram Bot — VAI System'}</div>
+        <span class="badge b-active">${ar ? 'مُدار من المنصة' : 'Platform Managed'}</span>
+      </div>
+      <p class="muted" style="margin-bottom:14px;line-height:1.65">${ar ? 'لا تحتاج إلى إنشاء بوت خاص بكلية أو إضافة توكن. اضغط الزر أدناه لربط حسابك ببوت VAI System الموحّد لتتحكم بما يخصك وتصلك ملفات Excel الخاصة بمحاضراتك فقط فور انتهائها.' : 'No per-college bot token is needed. Tap below to link your account to the unified VAI System bot and receive only your own college/lecture Excel reports and controls.'}</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:${showPolicy ? '14px' : '0'}">
+        <button type="button" class="btn btn-primary" onclick="openStudentTelegramBot(this)">${icon('send', 15)} <span>${ar ? 'ربط حسابي ببوت تيليجرام (VAI System)' : 'Connect to VAI System Bot'}</span></button>
+        <button type="button" class="btn btn-emerald" onclick="testTelegramBot()">${ar ? 'إرسال رسالة تجريبية' : 'Send Test'}</button>
+        ${showPolicy ? `<button type="button" class="btn" onclick="checkTelegramStatus()">${ar ? 'الحسابات المرتبطة بالكلية' : 'Linked College Chats'}</button>` : ''}
+      </div>
+      ${showPolicy ? `<form id="tg-col-form" style="padding-top:12px;border-top:1px solid var(--border)">
+        <label class="check-row" style="margin-bottom:10px"><input id="tg-col-auto-excel-cb" type="checkbox" ${cfg.telegram_auto_send_excel !== false ? 'checked' : ''}/><span>${ar ? 'إرسال ملف Excel الحضور تلقائياً لحسابي وحساب التدريسي عند إنهاء المحاضرة' : 'Auto-send attendance Excel on lecture close'}</span></label>
+        <button class="btn btn-sm" type="submit">${ar ? 'حفظ التفضيل' : 'Save Preference'}</button>
+      </form>` : ''}
+      <div id="tg-status-box" class="muted" style="margin-top:12px;font-size:12px"></div>
     </div>` : ''}
     ${showBackup ? `<div class="glass" style="padding:20px;max-width:680px">
       <div class="section-title" style="margin-bottom:8px">Backup & Portability</div>
@@ -7547,6 +7559,15 @@ async function loadSettings() {
       await loadSettings();
     } catch (err) { toast(err.message, 'error'); }
   };
+  const tgColForm = document.getElementById('tg-col-form');
+  if (tgColForm) tgColForm.onsubmit = async e => {
+    e.preventDefault();
+    const autoEx = !!document.getElementById('tg-col-auto-excel-cb')?.checked;
+    try {
+      await api('/settings', { method: 'PUT', body: { telegram_auto_send_excel: autoEx } });
+      toast(state.lang === 'ar' ? 'تم حفظ تفضيل الإرسال التلقائي.' : 'Auto-send preference saved.', 'success');
+    } catch (err) { toast(err.message, 'error'); }
+  };
   const tgf = document.getElementById('tg-form');
   if (tgf) tgf.onsubmit = async e => {
     e.preventDefault();
@@ -7589,7 +7610,8 @@ async function loadSettings() {
             <button type="button" class="btn btn-danger btn-sm" onclick="unlinkTelegramChat(${jsAttr(u.chat_id)})">${ar ? 'فصل' : 'Unlink'}</button>
           </div>`).join('')}</div>`
         : `<div class="muted" style="margin-top:6px">${ar ? 'لا توجد حسابات مرتبطة بالبوت بعد.' : 'No linked Telegram chats yet.'}</div>`;
-      if (box) box.innerHTML = `<div>${ar ? 'البوت' : 'Bot'}: <b>${esc(uname)}</b> · ${ar ? 'الحسابات المرتبطة' : 'Linked'}: <b>${linked.length}</b> · Webhook: <code class="mono">${esc(whUrl)}</code></div>${listHtml}`;
+      const whPart = isDev ? ` · Webhook: <code class="mono">${esc(whUrl)}</code>` : '';
+      if (box) box.innerHTML = `<div>${ar ? 'البوت' : 'Bot'}: <b>${esc(uname)}</b> · ${ar ? 'الحسابات المرتبطة' : 'Linked'}: <b>${linked.length}</b>${whPart}</div>${listHtml}`;
     } catch (err) { toast(err.message, 'error'); }
   };
   window.testTelegramBot = async () => {

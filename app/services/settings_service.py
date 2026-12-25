@@ -15,9 +15,6 @@ from app.models import College, Setting
 from app.services.base import BaseService
 
 TELEGRAM_SCOPED_KEYS: frozenset[str] = frozenset({
-    "telegram_bot_token",
-    "telegram_webhook_secret",
-    "telegram_admin_chat_id",
     "telegram_auto_send_excel",
 })
 
@@ -40,6 +37,9 @@ DEVELOPER_ONLY_KEYS: frozenset[str] = frozenset({
     "backup_retention",
     "cloud_sync_url",
     "auto_sync",
+    "telegram_bot_token",
+    "telegram_webhook_secret",
+    "telegram_admin_chat_id",
 })
 
 # key -> (type, min, max)
@@ -128,11 +128,10 @@ class SettingsService(BaseService):
                 uni_name, col_name = scope.tenant_institution_names(s, p, self)
             out["university_name"] = uni_name
             out["college_name"] = col_name
-        if not p.has(P.MANAGE_SETTINGS):
+        if not p.is_platform_developer:
             out["telegram_bot_token"] = ""
             out["telegram_webhook_secret"] = ""
             out["telegram_admin_chat_id"] = ""
-        if not p.is_platform_developer:
             out["cloud_sync_url"] = ""
         return out
 

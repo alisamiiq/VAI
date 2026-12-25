@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import contextlib
-import contextvars
 import html
 import json
 import logging
@@ -19,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 
 from app.core import security
-from app.core.exceptions import AuthenticationError, VAIError
+from app.core.exceptions import AuthenticationError, PermissionDeniedError, VAIError, ValidationError
 from app.core.permissions import ADMIN_ROLE, P
 from app.models import College, Lecture, Role, Student, TelegramLink, User
 from app.reports import export_full_workbook, export_report_to_excel
@@ -31,8 +30,6 @@ if TYPE_CHECKING:
     from app.services.container import ServiceContainer
 
 _log = logging.getLogger("vai.telegram")
-_college_ctx: contextvars.ContextVar[int | None] = contextvars.ContextVar("vai_telegram_college_id", default=None)
-_root_bot_ctx: contextvars.ContextVar[bool] = contextvars.ContextVar("vai_telegram_root_bot", default=False)
 
 _COMMANDS = [
     {"command": "start", "description": "القائمة الرئيسية / تسجيل الدخول"},
@@ -62,57 +59,26 @@ class TelegramService(BaseService):
         super().__init__(ctx)
         self._app = container
 
-    # ---- configuration helpers -----------------------------------------
+    # ---- configuration helpers (single unified platform bot) -----------
     @contextlib.contextmanager
     def run_for_college(self, college_id: int | None):
-        tok_col = _college_ctx.set(college_id)
-        tok_root = _root_bot_ctx.set(college_id is None)
-        try:
-            yield
-        finally:
-            _root_bot_ctx.reset(tok_root)
-            _college_ctx.reset(tok_col)
-
-    def _setting(self, key: str) -> Any:
-        if _root_bot_ctx.get():
-            return self.ctx.settings.value_for_college(None, key)
-        col_id = _college_ctx.get()
-        if col_id is not None:
-            return self.ctx.settings.value_for_college(col_id, key)
-        return self.ctx.settings.value(key)
-
-    def _is_college_scoped(self) -> bool:
-        if _root_bot_ctx.get():
-            return False
-        if _college_ctx.get() is not None:
-            return True
-        try:
-            p = self.ctx.auth.current_principal()
-            return p.college_id is not None
-        except Exception:
-            return False
+        """Kept for backwards compatibility; all colleges share the unified platform bot."""
+        yield
 
     def _root_bot_token(self) -> str:
         tok = clean(self.ctx.settings.value_for_college(None, "telegram_bot_token"))
         return tok or clean(os.environ.get("TELEGRAM_BOT_TOKEN"))
 
     def bot_token(self) -> str:
-        tok = clean(self._setting("telegram_bot_token"))
-        if tok or self._is_college_scoped():
-            return tok
-        return clean(os.environ.get("TELEGRAM_BOT_TOKEN"))
+        return self._root_bot_token()
 
     def webhook_secret(self) -> str:
-        sec = clean(self._setting("telegram_webhook_secret"))
-        if sec or self._is_college_scoped():
-            return sec
-        return clean(os.environ.get("TELEGRAM_WEBHOOK_SECRET"))
+        sec = clean(self.ctx.settings.value_for_college(None, "telegram_webhook_secret"))
+        return sec or clean(os.environ.get("TELEGRAM_WEBHOOK_SECRET"))
 
     def admin_chat_id(self) -> str:
-        cid = clean(self._setting("telegram_admin_chat_id"))
-        if cid or self._is_college_scoped():
-            return cid
-        return clean(os.environ.get("TELEGRAM_ADMIN_CHAT_ID"))
+        cid = clean(self.ctx.settings.value_for_college(None, "telegram_admin_chat_id"))
+        return cid or clean(os.environ.get("TELEGRAM_ADMIN_CHAT_ID"))
 
     def is_configured(self) -> bool:
         return bool(self.bot_token())
@@ -331,9 +297,10 @@ class TelegramService(BaseService):
             me = self._api("getMe", timeout=6.0)
             if me.get("ok"):
                 bot_info = me.get("result") or {}
-            wh = self._api("getWebhookInfo", timeout=6.0)
-            if wh.get("ok"):
-                webhook_info = wh.get("result") or {}
+            if p.is_platform_developer:
+                wh = self._api("getWebhookInfo", timeout=6.0)
+                if wh.get("ok"):
+                    webhook_info = wh.get("result") or {}
         with self.db.session() as s:
             rows = s.execute(
                 select(TelegramLink, User)
@@ -364,6 +331,8 @@ class TelegramService(BaseService):
 
     def setup_webhook(self, base_url: str) -> dict[str, Any]:
         p = self.authorize(P.MANAGE_SETTINGS)
+        if not p.is_platform_developer:
+            raise PermissionDeniedError("platform_developer_only")
         if not self.is_configured():
             raise VAIError("أدخل توكن بوت التليجرام (Bot Token) أولاً ثم احفظ الإعدادات.")
         base = clean(base_url).rstrip("/")
@@ -374,10 +343,7 @@ class TelegramService(BaseService):
             secret = secrets.token_hex(24)
             self.ctx.settings.update({"telegram_webhook_secret": secret})
         study_mode = getattr(self.ctx.config, "study_mode", "morning")
-        if p.college_id is not None:
-            webhook_url = f"{base}/api/telegram/webhook/{study_mode}/college/{p.college_id}"
-        else:
-            webhook_url = f"{base}/api/telegram/webhook/{study_mode}"
+        webhook_url = f"{base}/api/telegram/webhook/{study_mode}"
         res = self._api("setWebhook", {
             "url": webhook_url,
             "secret_token": secret,
@@ -391,18 +357,20 @@ class TelegramService(BaseService):
         return {"ok": True, "url": webhook_url, "bot": self._api("getMe").get("result") or {}}
 
     def send_test_message(self) -> dict[str, Any]:
-        p = self.authorize(P.MANAGE_SETTINGS)
+        p = self.principal()
+        if p.role == "Student":
+            raise PermissionDeniedError("Staff access required.")
         if not self.is_configured():
             raise VAIError("بوت التليجرام غير مُعدّ بعد.")
         targets: list[str] = []
-        if self.admin_chat_id():
+        if p.is_platform_developer and self.admin_chat_id():
             targets.append(self.admin_chat_id())
         with self.db.session() as s:
             for cid in s.scalars(select(TelegramLink.chat_id).where(TelegramLink.user_id == p.user_id)):
                 if cid not in targets:
                     targets.append(cid)
         if not targets:
-            raise VAIError("لا يوجد حساب تليجرام مرتبط بعد. افتح البوت في تليجرام وأرسل /start ثم سجل الدخول.")
+            raise VAIError("لا يوجد حساب تليجرام مرتبط بعد. اضغط على «ربط حسابي ببوت تيليجرام» أو افتح البوت وسجّل الدخول.")
         sent = 0
         last_err = ""
         for cid in targets:
@@ -507,16 +475,15 @@ class TelegramService(BaseService):
                     alerts.append((cid, msg))
 
         sent = 0
-        with self.run_for_college(None):
-            for cid, msg in alerts:
-                res = self._send(cid, msg)
-                if res.get("ok"):
-                    sent += 1
+        for cid, msg in alerts:
+            res = self._send(cid, msg)
+            if res.get("ok"):
+                sent += 1
         return sent
 
     # ---- Automatic Excel Dispatch when Lecture Closes ------------------
     def notify_lecture_closed(self, lecture_id: int, *, closed_by_user_id: int | None = None) -> dict[str, Any]:
-        """Notify absent students via MAIN bot AND send lecture Excel to Primary Admin / Doctor."""
+        """Notify absent students via unified bot AND send lecture Excel strictly to that college's Admin / Doctor."""
         try:
             absent_notified = 0
             try:
@@ -528,85 +495,91 @@ class TelegramService(BaseService):
                 if lec is None:
                     return {"sent": 0, "absent_notified": absent_notified, "error": "lecture_not_found"}
                 lec_col_id = lec.subject.college_id if lec.subject else None
-            with self.run_for_college(lec_col_id):
-                if not self.is_configured() or not bool(self._setting("telegram_auto_send_excel")):
-                    return {"sent": 0, "absent_notified": absent_notified, "skipped": True}
-                with self.db.session() as s:
-                    lec = s.get(Lecture, lecture_id)
-                    if lec is None:
-                        return {"sent": 0, "error": "lecture_not_found"}
-                    if lec_col_id is not None:
-                        col_pred = User.college_id == lec_col_id
-                    else:
-                        col_pred = (User.college_id.is_(None)) & (User.university_id.is_(None))
-                    primary_admin_id = s.scalar(
-                        select(User.id).join(Role)
-                        .where(Role.name == ADMIN_ROLE, User.is_active.is_(True), col_pred)
-                        .order_by(User.id.asc()).limit(1)
-                    )
-                    target_user_ids: list[int] = []
-                    for uid in (primary_admin_id, lec.instructor_user_id, closed_by_user_id):
-                        if uid and uid not in target_user_ids:
-                            target_user_ids.append(uid)
+            if not self.is_configured() or not bool(self.ctx.settings.value_for_college(lec_col_id, "telegram_auto_send_excel")):
+                return {"sent": 0, "absent_notified": absent_notified, "skipped": True}
+            with self.db.session() as s:
+                lec = s.get(Lecture, lecture_id)
+                if lec is None:
+                    return {"sent": 0, "absent_notified": absent_notified, "error": "lecture_not_found"}
+                if lec_col_id is not None:
+                    col_pred = User.college_id == lec_col_id
+                else:
+                    col_pred = (User.college_id.is_(None)) & (User.university_id.is_(None))
+                primary_admin_id = s.scalar(
+                    select(User.id).join(Role)
+                    .where(Role.name == ADMIN_ROLE, User.is_active.is_(True), col_pred)
+                    .order_by(User.id.asc()).limit(1)
+                )
+                target_user_ids: list[int] = []
+                for uid in (primary_admin_id, lec.instructor_user_id, closed_by_user_id):
+                    if uid and uid not in target_user_ids:
+                        target_user_ids.append(uid)
 
-                    chat_ids: list[str] = []
+                chat_ids: list[str] = []
+                # Only fall back to platform developer's admin_chat_id for root (non-college) lectures
+                if lec_col_id is None:
                     fallback_admin_cid = self.admin_chat_id()
                     if fallback_admin_cid:
                         chat_ids.append(fallback_admin_cid)
-                    if target_user_ids:
-                        for cid in s.scalars(
-                            select(TelegramLink.chat_id).where(TelegramLink.user_id.in_(target_user_ids))
-                        ):
-                            if cid and cid not in chat_ids:
-                                chat_ids.append(cid)
+                if target_user_ids:
+                    q = (
+                        select(TelegramLink.chat_id)
+                        .join(User, TelegramLink.user_id == User.id)
+                        .where(TelegramLink.user_id.in_(target_user_ids), User.is_active.is_(True))
+                    )
+                    if lec_col_id is not None:
+                        q = q.where(User.college_id == lec_col_id)
+                    for cid in s.scalars(q):
+                        if cid and cid not in chat_ids:
+                            chat_ids.append(cid)
 
-                    exec_uid = closed_by_user_id or primary_admin_id or lec.instructor_user_id
+                exec_uid = closed_by_user_id or primary_admin_id or lec.instructor_user_id
 
-                if not chat_ids or not exec_uid:
-                    return {"sent": 0, "reason": "no_recipients"}
+            if not chat_ids or not exec_uid:
+                return {"sent": 0, "absent_notified": absent_notified, "reason": "no_recipients"}
 
-                with self.ctx.auth.run_as_user(exec_uid):
-                    rep = self._app.reports.lecture_report(lecture_id)
-                    lec_info = self._app.lectures.get(lecture_id)
-                    cfg = self.ctx.settings.get_all()
-                    uni = str(cfg.get("university_name") or "VAI")
-                    col = str(cfg.get("college_name") or "")
-                    banner = f"{uni} — {col}" if col else uni
+            with self.ctx.auth.run_as_user(exec_uid):
+                rep = self._app.reports.lecture_report(lecture_id)
+                lec_info = self._app.lectures.get(lecture_id)
+                cfg = self.ctx.settings.get_all()
+                uni = str(cfg.get("university_name") or "VAI")
+                col = str(cfg.get("college_name") or "")
+                banner = f"{uni} — {col}" if col else uni
 
-                with tempfile.TemporaryDirectory() as td:
-                    fname = f"VAI_Lecture_{lecture_id}_{lec_info['date']}.xlsx"
-                    out = export_report_to_excel(rep, Path(td) / fname, university_name=banner)
-                    xlsx_bytes = out.read_bytes()
+            with tempfile.TemporaryDirectory() as td:
+                fname = f"VAI_Lecture_{lecture_id}_{lec_info['date']}.xlsx"
+                out = export_report_to_excel(rep, Path(td) / fname, university_name=banner)
+                xlsx_bytes = out.read_bytes()
 
-                counts = {"present": 0, "late": 0, "absent": 0, "excused": 0}
-                for row in rep.rows:
-                    st = str(row[3]).lower() if len(row) > 3 else ""
-                    if st in counts:
-                        counts[st] += 1
-                total = sum(counts.values())
-                attended = counts["present"] + counts["late"]
-                eff_total = max(0, total - counts["excused"])
-                rate = f"{(attended * 100 / eff_total):.1f}%" if eff_total else "0%"
+            counts = {"present": 0, "late": 0, "absent": 0, "excused": 0}
+            for row in rep.rows:
+                st = str(row[3]).lower() if len(row) > 3 else ""
+                if st in counts:
+                    counts[st] += 1
+            total = sum(counts.values())
+            attended = counts["present"] + counts["late"]
+            eff_total = max(0, total - counts["excused"])
+            rate = f"{(attended * 100 / eff_total):.1f}%" if eff_total else "0%"
 
-                caption = (
-                    f"📊 <b>تقرير حضور المحاضرة (تلقائي)</b>\n"
-                    f"📚 <b>المادة:</b> {_esc(lec_info['subject_code'])} — {_esc(lec_info['subject'])}\n"
-                    f"🏫 <b>الشعبة:</b> {_esc(lec_info['section'])}\n"
-                    f"👨‍🏫 <b>الأستاذ:</b> {_esc(lec_info['instructor'] or '—')}\n"
-                    f"📅 <b>التاريخ:</b> {fmt_date(lec_info['date'])} ({fmt_time(lec_info['start_time'])})\n\n"
-                    f"✅ حاضر: <b>{counts['present']}</b> | ⏰ متأخر: <b>{counts['late']}</b>\n"
-                    f"❌ غائب: <b>{counts['absent']}</b> | 📝 مجاز: <b>{counts['excused']}</b>\n"
-                    f"📈 نسبة الحضور: <b>{rate}</b> ({attended}/{total})"
-                )
+            caption = (
+                f"📊 <b>تقرير حضور المحاضرة (تلقائي)</b>\n"
+                f"📚 <b>المادة:</b> {_esc(lec_info['subject_code'])} — {_esc(lec_info['subject'])}\n"
+                f"🏫 <b>الشعبة:</b> {_esc(lec_info['section'])}\n"
+                f"👨‍🏫 <b>الأستاذ:</b> {_esc(lec_info['instructor'] or '—')}\n"
+                f"📅 <b>التاريخ:</b> {fmt_date(lec_info['date'])} ({fmt_time(lec_info['start_time'])})\n\n"
+                f"✅ حاضر: <b>{counts['present']}</b> | ⏰ متأخر: <b>{counts['late']}</b>\n"
+                f"❌ غائب: <b>{counts['absent']}</b> | 📝 مجاز: <b>{counts['excused']}</b>\n"
+                f"📈 نسبة الحضور: <b>{rate}</b> ({attended}/{total})"
+            )
 
-                sent = 0
-                for cid in chat_ids:
-                    res = self._send_document(cid, fname, xlsx_bytes, caption)
-                    if res.get("ok"):
-                        sent += 1
-                    else:
-                        _log.warning("Telegram sendDocument failed for %s: %s", cid, res.get("description"))
-                return {"sent": sent, "recipients": len(chat_ids)}
+            sent = 0
+            for cid in chat_ids:
+                res = self._send_document(cid, fname, xlsx_bytes, caption)
+                if res.get("ok"):
+                    sent += 1
+                else:
+                    _log.warning("Telegram sendDocument failed for %s: %s", cid, res.get("description"))
+            return {"sent": sent, "recipients": len(chat_ids), "absent_notified": absent_notified}
         except Exception as exc:
             _log.warning("notify_lecture_closed(%s) failed: %s", lecture_id, exc)
             return {"sent": 0, "error": str(exc)}
@@ -934,10 +907,6 @@ class TelegramService(BaseService):
             )
             return
         uid = data.get("user_id")
-        col_id = _college_ctx.get()
-        if col_id is not None and data.get("college_id") is not None and int(data["college_id"]) != int(col_id):
-            self._reply(chat_id, msg_id, "❌ هذا الرابط لا ينتمي إلى هذه الكلية.")
-            return
         with self._app.db.session() as s:
             u = s.get(User, int(uid)) if uid else None
             if u is None or not u.is_active:
@@ -953,16 +922,14 @@ class TelegramService(BaseService):
         self._reply(
             chat_id, msg_id,
             "👋 <b>أهلاً بك في بوت VAI System</b>\n\n"
-            "لربط حسابك بالبوت تلقائياً، افتح حسابك في بوابة الطالب واضغط على <b>«ربط حسابي ببوت تيليجرام»</b>."
+            "لربط حسابك بالبوت تلقائياً، افتح حسابك في موقع النظام واضغط على <b>«ربط حسابي ببوت تيليجرام»</b>، "
+            "أو أرسل الأمر <code>/login</code> لتسجيل الدخول بحساب الكلية أو التدريسي."
             f"{_DEV_CREDIT_TG}",
         )
 
     def _perform_student_qr_login(self, chat_id: str, msg_id: int, qr_payload: str) -> None:
         try:
             principal = self._app.auth.login_by_qr(qr_payload, client="telegram", create_session=False)
-            col_id = _college_ctx.get()
-            if col_id is not None and principal.college_id != col_id:
-                raise AuthenticationError("هذا الحساب لا ينتمي إلى هذه الكلية.")
             self._set_state(chat_id, "", {}, user_id=principal.user_id)
             self._show_main_menu(chat_id, msg_id, principal.user_id, banner="✅ <b>تم تسجيل دخول الطالب بنجاح!</b>\n\n")
         except VAIError as exc:
@@ -974,9 +941,6 @@ class TelegramService(BaseService):
     def _perform_login(self, chat_id: str, msg_id: int, username: str, password: str) -> None:
         try:
             principal = self._app.auth.verify_credentials(username, password, client="telegram")
-            col_id = _college_ctx.get()
-            if col_id is not None and principal.college_id != col_id:
-                raise AuthenticationError("هذا الحساب لا ينتمي إلى هذه الكلية.")
             self._set_state(chat_id, "", {}, user_id=principal.user_id)
             self._show_main_menu(chat_id, msg_id, principal.user_id, banner="✅ <b>تم تسجيل الدخول بنجاح!</b>\n\n")
         except VAIError as exc:
@@ -987,9 +951,6 @@ class TelegramService(BaseService):
     def _run_authed(self, chat_id: str, msg_id: int, user_id: int, fn) -> None:
         try:
             with self.ctx.auth.run_as_user(user_id) as principal:
-                col_id = _college_ctx.get()
-                if col_id is not None and principal.college_id != col_id:
-                    raise AuthenticationError("tenant_mismatch")
                 fn(principal)
         except AuthenticationError:
             self._set_state(chat_id, "", {}, user_id=None)

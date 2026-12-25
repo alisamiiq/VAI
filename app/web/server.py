@@ -1333,20 +1333,13 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             if res == "telegram":
                 sub = parts[2] if len(parts) > 2 else ""
                 if method == "POST" and sub == "webhook":
-                    tail = parts[3:]
-                    if tail and tail[0] in ("morning", "evening"):
-                        tail = tail[1:]
-                    col_id = _parse_int(tail[1]) if len(tail) >= 2 and tail[0] == "college" else None
-                    if tail and tail[0] == "college" and col_id is None:
-                        raise PermissionDeniedError("Invalid Telegram webhook college target.")
-                    with services.telegram.run_for_college(col_id):
-                        if not services.telegram.is_configured():
-                            raise PermissionDeniedError("Telegram webhook is not configured for this target.")
-                        expected = services.telegram.webhook_secret()
-                        got = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-                        if not expected or not secrets.compare_digest(got, expected):
-                            raise PermissionDeniedError("Invalid Telegram webhook secret.")
-                        self._send_json(services.telegram.handle_update(self._read_json()))
+                    if not services.telegram.is_configured():
+                        raise PermissionDeniedError("Telegram webhook is not configured.")
+                    expected = services.telegram.webhook_secret()
+                    got = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+                    if not expected or not secrets.compare_digest(got, expected):
+                        raise PermissionDeniedError("Invalid Telegram webhook secret.")
+                    self._send_json(services.telegram.handle_update(self._read_json()))
                     return
                 if method == "GET" and sub == "status":
                     self._send_json(services.telegram.status())
@@ -1366,7 +1359,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     services.telegram.unlink_chat(str(b.get("chat_id") or ""))
                     self._send_json({"ok": True})
                     return
-                if method == "POST" and sub == "student-link":
+                if method == "POST" and sub in ("student-link", "connect-link"):
                     p = services.auth.current_principal()
                     self._send_json(services.telegram.create_student_deeplink(p.user_id, college_id=p.college_id))
                     return

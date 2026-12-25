@@ -1114,39 +1114,93 @@ class TestVAICore(unittest.TestCase):
             col1["id"], name="College A Updated", admin_username="col_a2", new_password="ColA2Pass123"
         )
         self.assertEqual(updated_col["name"], "College A Updated")
+
+        # Developer configures ONE single unified platform bot
+        self.svc.settings.update({
+            "telegram_bot_token": "999:UNIFIED_ROOT_TOKEN",
+            "telegram_webhook_secret": "unified_secret",
+            "telegram_admin_chat_id": "9000",
+        })
         self.svc.auth.logout()
 
         with self.assertRaises(AuthenticationError):
             self.svc.auth.login("col_a", "ColAPass123")
 
-        # Per-college isolated Telegram Bot settings
+        # College A cannot view or modify platform bot credentials
         self.svc.auth.login("col_a2", "ColA2Pass123")
-        self.svc.settings.update({
-            "telegram_bot_token": "111:TOKEN_A",
-            "telegram_webhook_secret": "secret_a",
-            "telegram_admin_chat_id": "1001",
-            "telegram_auto_send_excel": True,
-        })
-        self.assertEqual(self.svc.telegram.bot_token(), "111:TOKEN_A")
+        cfg_a = self.svc.settings.get_all()
+        self.assertEqual(cfg_a["telegram_bot_token"], "")
+        self.assertEqual(cfg_a["telegram_webhook_secret"], "")
+        self.assertEqual(cfg_a["telegram_admin_chat_id"], "")
+        for key, val in (
+            ("telegram_bot_token", "111:TOKEN_A"),
+            ("telegram_webhook_secret", "secret_a"),
+            ("telegram_admin_chat_id", "1001"),
+        ):
+            with self.assertRaises(PermissionDeniedError):
+                self.svc.settings.update({key: val})
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.telegram.setup_webhook("https://example.com")
+        # Unified bot token resolves to Developer's bot regardless of active user
+        self.assertEqual(self.svc.telegram.bot_token(), "999:UNIFIED_ROOT_TOKEN")
+        self.assertEqual(self.svc.telegram.webhook_secret(), "unified_secret")
+
+        # College A creates a doctor, section, subject, student and enables auto Excel
+        self.svc.settings.update({"telegram_auto_send_excel": True})
+        roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
+        doc_a = self.svc.users.create_user("Dr. A", "doc_a", "DocAPass123", roles["Doctor"])
+        self.svc.sections.create_department("CS")
+        sec_a = self.svc.sections.save_section(None, "A1", "CS", [])
+        sub_a = self.svc.subjects.save_subject(None, "CS101", "Intro CS", "Dr. A", doc_a["id"], [sec_a])
+        self.svc.students.save_student(None, {"student_number": "2026101", "full_name": "Student A", "section_id": sec_a})
         self.svc.auth.logout()
 
+        # College B also cannot view or modify platform bot credentials
         self.svc.auth.login("col_b", "ColBPass123")
-        self.assertEqual(self.svc.telegram.bot_token(), "")
-        self.svc.settings.update({
-            "telegram_bot_token": "222:TOKEN_B",
-            "telegram_webhook_secret": "secret_b",
-            "telegram_admin_chat_id": "2002",
-        })
-        self.assertEqual(self.svc.telegram.bot_token(), "222:TOKEN_B")
+        self.assertEqual(self.svc.settings.get_all()["telegram_bot_token"], "")
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.settings.update({"telegram_bot_token": "222:TOKEN_B"})
+        self.assertEqual(self.svc.telegram.bot_token(), "999:UNIFIED_ROOT_TOKEN")
         self.svc.auth.logout()
 
-        # Verify context-scoped webhook dispatch resolution
+        # All accounts link to the ONE unified bot; verify strict per-college Excel dispatch isolation
+        sent_docs: list[str] = []
+        orig_api = self.svc.telegram._api
+        orig_doc = self.svc.telegram._send_document
+        self.svc.telegram._api = lambda m, payload=None, **kw: {"ok": True, "result": {}}  # type: ignore[method-assign]
+        self.svc.telegram._send_document = lambda cid, fn, data, *a, **kw: (sent_docs.append(str(cid)) or {"ok": True})  # type: ignore[method-assign]
+        try:
+            self.svc.telegram.handle_update({"message": {"chat": {"id": 1001}, "text": "/login col_a2 ColA2Pass123", "from": {"first_name": "A"}}})
+            self.svc.telegram.handle_update({"message": {"chat": {"id": 1002}, "text": "/login doc_a DocAPass123", "from": {"first_name": "DrA"}}})
+            self.svc.telegram.handle_update({"message": {"chat": {"id": 2001}, "text": "/login col_b ColBPass123", "from": {"first_name": "B"}}})
+
+            # Doctor in College A creates and closes a lecture (triggers automatic Excel dispatch)
+            self.svc.auth.login("doc_a", "DocAPass123")
+            lec_a = self.svc.lectures.quick_start({"subject_id": sub_a, "section_id": sec_a, "attendance_timing": "start"})
+            self.svc.lectures.close_session(lec_a["id"])
+            # Sent ONLY to College A Admin (1001) and College A Doctor (1002) — NEVER to College B (2001) or Developer (9000)
+            self.assertEqual(set(sent_docs), {"1001", "1002"})
+            self.assertNotIn("2001", sent_docs)
+            self.assertNotIn("9000", sent_docs)
+            self.svc.auth.logout()
+
+            # When College A disables auto_send_excel, closing sends 0 Excel documents
+            sent_docs.clear()
+            self.svc.auth.login("col_a2", "ColA2Pass123")
+            self.svc.settings.update({"telegram_auto_send_excel": False})
+            self.svc.auth.logout()
+            res2 = self.svc.telegram.notify_lecture_closed(lec_a["id"], closed_by_user_id=doc_a["id"])
+            self.assertTrue(res2.get("skipped"))
+            self.assertEqual(sent_docs, [])
+        finally:
+            self.svc.telegram._api = orig_api
+            self.svc.telegram._send_document = orig_doc
+
+        # Context manager remains a safe no-op returning the unified root bot
         with self.svc.telegram.run_for_college(col1["id"]):
-            self.assertEqual(self.svc.telegram.bot_token(), "111:TOKEN_A")
-            self.assertEqual(self.svc.telegram.webhook_secret(), "secret_a")
+            self.assertEqual(self.svc.telegram.bot_token(), "999:UNIFIED_ROOT_TOKEN")
         with self.svc.telegram.run_for_college(col2["id"]):
-            self.assertEqual(self.svc.telegram.bot_token(), "222:TOKEN_B")
-            self.assertEqual(self.svc.telegram.webhook_secret(), "secret_b")
+            self.assertEqual(self.svc.telegram.bot_token(), "999:UNIFIED_ROOT_TOKEN")
 
     def test_developer_oversight_and_telegram_bot_full_flow(self) -> None:
         self.svc.auth.create_initial_administrator("Dev Admin", "admin", "AdminPass123", "AdminPass123")
@@ -1222,21 +1276,21 @@ class TestVAICore(unittest.TestCase):
         from app.utils.qrcode_svg import student_qr_payload
         from app.web.server import make_handler
 
-        # 1. Setup Developer + 2 Isolated Colleges directly
+        # 1. Setup Developer + unified platform bot + 2 Isolated Colleges directly
         self.svc.auth.create_initial_administrator("Dev Admin", "admin", "AdminPass123", "AdminPass123")
         self.svc.auth.login("admin", "AdminPass123")
+        self.svc.settings.update({
+            "telegram_bot_token": "999:ROOT_BOT_TOKEN",
+            "telegram_webhook_secret": "root_wh_secret",
+            "telegram_admin_chat_id": "99900",
+        })
         col1 = self.svc.platform.create_college("Col 1", admin_name="C1", admin_username="col1", admin_password="Col1Pass123")
         col2 = self.svc.platform.create_college("Col 2", admin_name="C2", admin_username="col2", admin_password="Col2Pass123")
         self.svc.auth.logout()
 
-        # 2. Col1 populates dept, 2 sections, student, subject, active+closed lecture & Telegram settings
+        # 2. Col1 populates dept, 2 sections, student, subject, active+closed lecture & Telegram auto-Excel
         self.svc.auth.login("col1", "Col1Pass123")
-        self.svc.settings.update({
-            "telegram_bot_token": "999:COL1_SECRET_TOKEN",
-            "telegram_webhook_secret": "col1_wh_secret",
-            "telegram_admin_chat_id": "77701",
-            "telegram_auto_send_excel": True,
-        })
+        self.svc.settings.update({"telegram_auto_send_excel": True})
         sec1 = self.svc.sections.save_section(None, "A", "AI Dept", [])
         sec2 = self.svc.sections.save_section(None, "B", "AI Dept", [])
         # Student ID colliding with staff username must be rejected (prevents QR admin takeover)
@@ -1254,15 +1308,20 @@ class TestVAICore(unittest.TestCase):
         exported = json.loads(jpath.read_text(encoding="utf-8"))
         self.assertEqual(len(exported["students"]), 1)
         self.assertNotIn("telegram_bot_token", json.dumps(exported))
-        # Telegram auto-Excel caption on lecture close must report 1 present (not 0/0)
+        # Link col1 to the unified bot; auto-Excel caption on lecture close must report 1 present (not 0/0)
         sent_docs: list[dict] = []
+        orig_api = self.svc.telegram._api
         orig_doc = self.svc.telegram._send_document
-        self.svc.telegram._send_document = lambda cid, fn, data, cap="": (sent_docs.append({"cid": cid, "caption": cap}) or {"ok": True})
+        self.svc.telegram._api = lambda m, payload=None, **kw: {"ok": True, "result": {}}  # type: ignore[method-assign]
+        self.svc.telegram._send_document = lambda cid, fn, data, cap="": (sent_docs.append({"cid": str(cid), "caption": cap}) or {"ok": True})  # type: ignore[method-assign]
         try:
+            self.svc.telegram.handle_update({"message": {"chat": {"id": 77701}, "text": "/login col1 Col1Pass123", "from": {"first_name": "C1"}}})
             self.svc.lectures.close_session(lec["id"])
         finally:
+            self.svc.telegram._api = orig_api
             self.svc.telegram._send_document = orig_doc
         self.assertEqual(len(sent_docs), 1)
+        self.assertEqual(sent_docs[0]["cid"], "77701")
         self.assertIn("حاضر: <b>1</b>", sent_docs[0]["caption"])
         self.assertIn("100.0%", sent_docs[0]["caption"])
         self.svc.auth.logout()
@@ -1284,8 +1343,8 @@ class TestVAICore(unittest.TestCase):
         self.svc.platform.set_college_active(col1["id"], False)
         self.svc.platform.set_college_active(col1["id"], True)
         self.svc.platform.delete_college(col1["id"])
-        with self.svc.telegram.run_for_college(col1["id"]):
-            self.assertEqual(self.svc.telegram.bot_token(), "")
+        self.assertIsNone(self.svc.settings.raw_college_value(col1["id"], "telegram_auto_send_excel"))
+        self.assertEqual(self.svc.telegram.bot_token(), "999:ROOT_BOT_TOKEN")
         self.svc.auth.logout()
 
         # 5. HTTP checks: Arabic PDF download, non-numeric PUT -> 404, fail-closed webhook -> 403, College Excel RBAC
