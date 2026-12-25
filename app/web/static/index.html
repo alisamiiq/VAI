@@ -1496,7 +1496,7 @@
   /* VAI SCANNER (Clean Precision Viewfinder — no rainbow spinning gradients) */
   .scanner-layout { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; align-items: stretch; }
   @media (max-width: 1080px) { .scanner-layout { grid-template-columns: 1fr; } }
-  .scanner-stage { padding: 20px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; min-height: 440px; position: relative; }
+  .scanner-stage { padding: 14px 16px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 10px; position: relative; scroll-margin-top: 12px; }
   .scanner-ring-wrap { position: relative; width: 224px; height: 224px; display: flex; align-items: center; justify-content: center; margin: 14px 0; }
   .scanner-ring {
     --sc: var(--cyan);
@@ -1558,6 +1558,57 @@
   .cam-corner.br { bottom: 14px; right: 14px; border-left: none; border-top: none; }
   .cam-frame-inner .scan-laser { z-index: 2; left: 12%; right: 12%; }
   .cam-frame-wrap.state-idle .scan-laser { display: none; }
+  /* Full-FOV Native-Aspect Wide Viewport for Multi-Face Classroom Scanning */
+  .cam-frame-wrap.face-wide {
+    width: 100%; height: auto; max-width: 100%; max-height: min(62vh, 520px);
+    aspect-ratio: 4 / 3; margin: 4px 0; border-radius: 18px;
+  }
+  @media (max-width: 720px) { .cam-frame-wrap.face-wide { max-height: 50vh; } }
+  .cam-frame-wrap.face-wide .cam-frame-inner { width: 100%; height: 100%; }
+  .cam-frame-wrap.face-wide .cam-frame-inner video { object-fit: contain; background: #0b0e14; }
+  .face-live-hud {
+    position: absolute; top: 12px; right: 12px; z-index: 3;
+    background: rgba(11, 17, 32, 0.80); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(56, 189, 248, 0.45); color: #f8fafc;
+    font-size: 12px; font-weight: 700; padding: 4px 12px; border-radius: 99px;
+    pointer-events: none;
+  }
+  /* Prominent Live Confirmation Banner & Recent Checked-In Strip */
+  @keyframes scanPop { 0% { transform: scale(0.975); opacity: 0.72; } 100% { transform: scale(1); opacity: 1; } }
+  .scan-result-hero {
+    width: 100%; padding: 14px 16px; border-radius: 14px;
+    border: 1.5px solid var(--border-strong); background: var(--glass);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+  }
+  .scan-result-hero.is-success {
+    border-color: rgba(16, 185, 129, 0.70);
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(16, 185, 129, 0.05));
+    box-shadow: 0 8px 24px rgba(16, 185, 129, 0.16);
+  }
+  .scan-result-hero.is-warning {
+    border-color: rgba(245, 158, 11, 0.65);
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(245, 158, 11, 0.05));
+  }
+  .scan-result-hero.is-error {
+    border-color: rgba(239, 68, 68, 0.65);
+    background: linear-gradient(135deg, rgba(239, 68, 68, 0.16), rgba(239, 68, 68, 0.05));
+  }
+  .scan-result-hero.pop { animation: scanPop 0.22s var(--ease-out); }
+  .scan-hero-name { font-size: 20px; font-weight: 800; line-height: 1.3; color: var(--text); }
+  .scan-hero-meta { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+  .scan-recent-strip { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .scan-recent-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 5px 11px; border-radius: 99px; font-size: 12.5px; font-weight: 700;
+    background: rgba(16, 185, 129, 0.12); color: var(--emerald);
+    border: 1px solid rgba(16, 185, 129, 0.32);
+  }
+  .scan-recent-chip.latest {
+    background: rgba(16, 185, 129, 0.24); border-color: rgba(16, 185, 129, 0.65);
+    box-shadow: 0 2px 10px rgba(16, 185, 129, 0.22);
+  }
+  .scan-recent-chip .rc-time { font-size: 11px; opacity: 0.78; font-weight: 600; }
 
   /* Modal */
   .modal-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.56); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; padding: 20px; overscroll-behavior: contain; }
@@ -5591,12 +5642,16 @@ async function renderScanner() {
       <button type="button" class="btn btn-ghost btn-sm" id="sc-offline-badge" style="display:none;border-color:rgba(245,158,11,0.5);color:var(--amber)" onclick="flushOfflineScanQueue(true)"></button>
     </div>
     <div class="scanner-layout">
-      <div class="glass scanner-stage">
+      <div class="glass scanner-stage" id="scanner-stage-card">
         <div style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             ${(['camera','face','nfc']).map(m => `<button type="button" class="tab-btn ${mode===m?'active':''}" style="display:inline-flex;align-items:center;gap:6px;padding:7px 14px;font-size:12.5px" onclick="setScanMode('${m}')">${icon(modeMeta[m].icon, 16)}<span>${modeMeta[m].label}</span></button>`).join('')}
           </div>
-          <button type="button" class="btn btn-ghost btn-sm" id="sound-btn" onclick="state.soundMuted=!state.soundMuted;this.textContent=state.soundMuted?(state.lang==='ar'?'صوت: صامت':'Sound: Off'):(state.lang==='ar'?'صوت: مفعل':'Sound: On')">${state.soundMuted ? 'Sound: Off' : 'Sound: On'}</button>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span id="sc-head" style="font-size:13.5px;font-weight:700;color:${isLive?'var(--cyan)':'var(--muted)'}">${isLive ? curMeta.ready : (ar ? 'الجلسة لم تبدأ بعد' : 'Session Not Started')}</span>
+            <span id="sc-sub" class="muted" style="font-size:12px">${isLive ? esc(snap.lecture.subject_code + ' · ' + snap.lecture.section) : (ar ? 'ابدأ المحاضرة للتفعيل' : 'Start session')}</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="sound-btn" onclick="state.soundMuted=!state.soundMuted;this.textContent=state.soundMuted?(state.lang==='ar'?'صوت: صامت':'Sound: Off'):(state.lang==='ar'?'صوت: مفعل':'Sound: On')">${state.soundMuted ? (ar ? 'صوت: صامت' : 'Sound: Off') : (ar ? 'صوت: مفعل' : 'Sound: On')}</button>
+          </div>
         </div>
         ${mode === 'camera' ? `
         <div class="cam-frame-wrap ${isLive ? 'state-ready' : 'state-idle'}" id="scanner-ring" onclick="if(!_camStream)toggleQrCamera()">
@@ -5611,22 +5666,23 @@ async function renderScanner() {
             <div class="cam-corner tl"></div><div class="cam-corner tr"></div>
             <div class="cam-corner bl"></div><div class="cam-corner br"></div>
             <div class="scan-laser"></div>
-            <div id="cam-status" style="display:none;position:absolute;bottom:10px;left:50%;transform:translateX(-50%);z-index:3;background:rgba(15,23,42,0.82);color:#38bdf8;font-size:11px;font-weight:700;padding:3px 12px;border-radius:99px;white-space:nowrap;pointer-events:none"></div>
+            <div id="cam-status" style="display:none;position:absolute;bottom:10px;left:50%;transform:translateX(-50%);z-index:3;background:rgba(15,23,42,0.86);color:#38bdf8;font-size:12px;font-weight:700;padding:4px 14px;border-radius:99px;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis;pointer-events:none"></div>
           </div>
         </div>` : mode === 'face' ? `
-        <div class="cam-frame-wrap ${isLive ? 'state-ready' : 'state-idle'}" id="scanner-ring" onclick="if(!_faceStream)toggleFaceScanner()">
+        <div class="cam-frame-wrap face-wide ${isLive ? 'state-ready' : 'state-idle'}" id="scanner-ring" onclick="if(!_faceStream)toggleFaceScanner()">
           <div class="cam-frame-inner" id="face-box">
             <video id="face-video" autoplay playsinline muted></video>
-            <canvas id="face-overlay" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;z-index:2"></canvas>
+            <canvas id="face-overlay" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:2"></canvas>
+            <div id="face-live-hud" class="face-live-hud" style="display:none"></div>
             <div class="cam-placeholder">
-              ${icon('face', 46)}
-              <div style="font-size:13px;font-weight:700;color:var(--text)">${ar ? 'اضغط لتشغيل بصمة الوجه' : 'Tap to Start Face ID'}</div>
-              <div class="muted" style="font-size:11px">${ar ? 'يتعرف النظام على عدة وجوه تلقائياً وبسرعة عالية' : 'Multi-face instant recognition'}</div>
+              ${icon('face', 52)}
+              <div style="font-size:15px;font-weight:800;color:var(--text)">${ar ? 'اضغط لتشغيل بصمة الوجه' : 'Tap to Start Face ID'}</div>
+              <div class="muted" style="font-size:12px">${ar ? 'تصوير واسع بالكامل للتعرف على أكبر عدد من الوجوه في آنٍ واحد' : 'Full-frame multi-face instant recognition'}</div>
             </div>
             <div class="cam-corner tl"></div><div class="cam-corner tr"></div>
             <div class="cam-corner bl"></div><div class="cam-corner br"></div>
             <div class="scan-laser"></div>
-            <div id="cam-status" style="display:none;position:absolute;bottom:10px;left:50%;transform:translateX(-50%);z-index:3;background:rgba(15,23,42,0.82);color:#38bdf8;font-size:11px;font-weight:700;padding:3px 12px;border-radius:99px;white-space:nowrap;pointer-events:none"></div>
+            <div id="cam-status" style="display:none;position:absolute;bottom:10px;left:50%;transform:translateX(-50%);z-index:3;background:rgba(15,23,42,0.86);color:#38bdf8;font-size:12.5px;font-weight:700;padding:5px 15px;border-radius:99px;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis;pointer-events:none"></div>
           </div>
         </div>` : `
         <div class="scanner-ring-wrap" onclick="toggleNfcReader()" style="cursor:pointer">
@@ -5636,24 +5692,26 @@ async function renderScanner() {
             <div class="scan-laser"></div>
           </div>
         </div>`}
-        <div style="text-align:center">
-          <div id="sc-head" style="font-size:20px;font-weight:700;color:${isLive?'var(--cyan)':'var(--muted)'}">${isLive ? curMeta.ready : (ar ? 'الجلسة لم تبدأ بعد' : 'Session Not Started')}</div>
-          <div id="sc-sub" class="muted" style="margin-top:4px">${isLive ? esc(snap.lecture.subject_code + ' · ' + snap.lecture.section) : (ar ? 'ابدأ جلسة المحاضرة لتفعيل المسح' : 'Start a lecture session to activate scanning')}</div>
+        <div id="sc-result" class="scan-result-hero">
+          <div>
+            <div class="scan-hero-name" style="font-size:15.5px;color:var(--muted)">${ar ? 'بانتظار المسح...' : 'Waiting for scan...'}</div>
+            <div class="scan-hero-meta">${ar ? 'سيظهر اسم الطالب هنا بخط كبير فور تسجيله' : 'Student name will appear clearly here upon check-in'}</div>
+          </div>
         </div>
-        <div id="sc-result" class="glass" style="width:100%;padding:12px 16px;margin-top:14px;font-size:13px">${ar ? 'بانتظار المسح...' : 'Waiting for scan...'}</div>
+        <div id="sc-recent-chips" class="scan-recent-strip"></div>
 
         ${mode === 'camera' ? `
-        <div class="glass" style="width:100%;padding:10px 12px;margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <div class="glass" style="width:100%;padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <select id="cam-sel" onchange="if(_camStream){stopQrCamera();toggleQrCamera();}" style="flex:1;min-width:180px"><option value="">Default Camera (Laptop / USB)</option></select>
           <button type="button" class="btn btn-primary btn-sm" id="cam-toggle-btn" onclick="toggleQrCamera()">Start Camera QR</button>
           <input id="qr-scan-in" type="hidden"/>
         </div>` : mode === 'face' ? `
-        <div class="glass" style="width:100%;padding:10px 12px;margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <div class="glass" style="width:100%;padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <select id="face-cam-sel" onchange="if(_faceStream){stopFaceScanner();toggleFaceScanner();}" style="flex:1;min-width:180px"><option value="">${ar ? 'الكاميرا الافتراضية' : 'Default Camera'}</option></select>
           <button type="button" class="btn btn-primary btn-sm" id="face-toggle-btn" onclick="toggleFaceScanner()">${ar ? 'تشغيل كاميرا بصمة الوجه' : 'Start Face ID Camera'}</button>
           <span class="meta-chip" id="face-enrolled-badge" style="font-size:12px">${ar ? 'بصمات الشعبة: —' : 'Enrolled faces: —'}</span>
         </div>` : `
-        <div class="glass" style="width:100%;padding:10px 12px;margin-top:12px;display:flex;flex-direction:column;gap:8px">
+        <div class="glass" style="width:100%;padding:10px 12px;display:flex;flex-direction:column;gap:8px">
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <button type="button" class="btn btn-primary btn-sm" id="nfc-toggle-btn" onclick="toggleNfcReader()">${ar ? 'تفعيل قارئ NFC بالهاتف' : 'Start Phone NFC'}</button>
           </div>
@@ -5664,14 +5722,13 @@ async function renderScanner() {
         </div>`}
       </div>
       <div class="glass" style="padding:18px;display:flex;flex-direction:column;gap:12px">
-        <div class="section-title">Session Summary</div>
-        <div class="muted" id="sc-stats">${snap ? (ar ? `الحضور: <b>${snap.present}</b> · متأخر: <b>${snap.late}</b> · المتبقي: <b>${snap.remaining}</b> / ${snap.enrolled}` : `Present: <b>${snap.present}</b> · Late: <b>${snap.late}</b> · Remaining: <b>${snap.remaining}</b> / ${snap.enrolled}`) : 'No active session'}</div>
-        <div class="section-title" style="margin-top:6px">Live Check-Ins</div>
-        <div style="overflow-y:auto;max-height:330px"><table><thead><tr><th>Student</th><th>Time</th><th>Status</th></tr></thead><tbody id="sc-feed">
-          ${(snap?.feed || []).map(r => `<tr><td>${esc(r.student)}</td><td>${esc(String(r.time).slice(11,16))}</td><td><span class="badge b-${r.status}">${r.status}</span></td></tr>`).join('') || '<tr><td colspan="3" class="muted">No scans yet</td></tr>'}
-        </tbody></table></div>
+        <div class="section-title">${ar ? 'ملخص الجلسة' : 'Session Summary'}</div>
+        <div class="muted" id="sc-stats" style="font-size:13.5px">${snap ? (ar ? `الحضور: <b>${snap.present}</b> · متأخر: <b>${snap.late}</b> · المتبقي: <b>${snap.remaining}</b> / ${snap.enrolled}` : `Present: <b>${snap.present}</b> · Late: <b>${snap.late}</b> · Remaining: <b>${snap.remaining}</b> / ${snap.enrolled}`) : (ar ? 'لا توجد جلسة نشطة' : 'No active session')}</div>
+        <div class="section-title" style="margin-top:6px">${ar ? 'سجل الحضور المباشر' : 'Live Check-Ins'}</div>
+        <div style="overflow-y:auto;max-height:420px"><table><thead><tr><th>${ar ? 'اسم الطالب' : 'Student'}</th><th>${ar ? 'الوقت' : 'Time'}</th><th>${ar ? 'الحالة' : 'Status'}</th></tr></thead><tbody id="sc-feed"></tbody></table></div>
       </div>
     </div>`;
+  _renderScanStatsAndFeed();
   if (mode === 'nfc' && isLive) setTimeout(() => document.getElementById('nfc-scan-in')?.focus(), 80);
   if (mode === 'camera') populateCameraList();
   if (mode === 'face') {
@@ -6052,8 +6109,10 @@ function stopFaceScanner() {
   if (_faceLoopId) { cancelAnimationFrame(_faceLoopId); _faceLoopId = null; }
   if (_faceStream) { _faceStream.getTracks().forEach(t => t.stop()); _faceStream = null; }
   const box = document.getElementById('face-box'), btn = document.getElementById('face-toggle-btn'), st = document.getElementById('cam-status');
-  const ov = document.getElementById('face-overlay');
+  const ov = document.getElementById('face-overlay'), hud = document.getElementById('face-live-hud'), ring = document.getElementById('scanner-ring');
   if (ov) { const c = ov.getContext('2d'); c?.clearRect(0, 0, ov.width, ov.height); }
+  if (hud) hud.style.display = 'none';
+  if (ring && state.scanMode === 'face') ring.style.aspectRatio = '';
   if (box) box.classList.remove('live');
   if (st && state.scanMode === 'face') st.style.display = 'none';
   if (btn) btn.textContent = state.lang === 'ar' ? 'تشغيل كاميرا بصمة الوجه' : 'Start Face ID Camera';
@@ -6069,8 +6128,8 @@ async function toggleFaceScanner() {
   try {
     const devId = sel?.value;
     const constraints = devId
-      ? { video: { deviceId: { exact: devId }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false }
-      : { video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false };
+      ? { video: { deviceId: { exact: devId }, width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 30 } }, audio: false }
+      : { video: { facingMode: { ideal: 'user' }, width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 30 } }, audio: false };
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia(constraints); }
     catch (_) { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
@@ -6089,9 +6148,14 @@ async function toggleFaceScanner() {
     video.srcObject = _faceStream;
     await video.play();
     if (!_faceStream) return;
+    if (video.videoWidth > 0 && video.videoHeight > 0) {
+      const ringEl = document.getElementById('scanner-ring');
+      if (ringEl) ringEl.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+    }
     if (box) box.classList.add('live');
     if (btn) btn.textContent = ar ? 'إيقاف الكاميرا' : 'Stop Camera';
     if (st) { st.style.display = 'block'; st.textContent = ar ? 'جارٍ تحميل نماذج بصمة الوجه وبصمات الشعبة...' : 'Loading models & section faces...'; st.style.color = '#38bdf8'; }
+    setTimeout(() => document.getElementById('scanner-stage-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
     _fillCameraSelect('face-cam-sel');
 
     const lid = state.activeLectureId;
@@ -6166,8 +6230,15 @@ async function toggleFaceScanner() {
             if (overlay.width !== video.videoWidth || overlay.height !== video.videoHeight) {
               overlay.width = video.videoWidth;
               overlay.height = video.videoHeight;
+              const ringEl = document.getElementById('scanner-ring');
+              if (ringEl) ringEl.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
             }
             ctx.clearRect(0, 0, overlay.width, overlay.height);
+            const hudEl = document.getElementById('face-live-hud');
+            if (hudEl) {
+              hudEl.style.display = 'block';
+              hudEl.textContent = ar ? `وجوه في الكادر: ${dets.length}` : `Faces: ${dets.length}`;
+            }
             if (!dets.length) {
               emptyTicks += 1;
               if (emptyTicks >= 3) {
@@ -6205,12 +6276,12 @@ async function toggleFaceScanner() {
               const label = alreadyDone
                 ? `✓ ${best.full_name}`
                 : (isConfident ? `${best.full_name} (${rawPct}%)` : (ar ? `غير متطابق (${rawPct}%)` : `Unknown (${rawPct}%)`));
-              ctx.font = 'bold 16px sans-serif';
-              const tw = ctx.measureText(label).width + 16;
-              ctx.fillStyle = alreadyDone ? 'rgba(56,189,248,0.88)' : (isConfident ? 'rgba(16,185,129,0.88)' : 'rgba(245,158,11,0.88)');
-              ctx.fillRect(boxR.x, Math.max(0, boxR.y - 28), tw, 26);
+              ctx.font = 'bold 17px "Segoe UI", Tahoma, sans-serif';
+              const tw = ctx.measureText(label).width + 18;
+              ctx.fillStyle = alreadyDone ? 'rgba(56,189,248,0.92)' : (isConfident ? 'rgba(16,185,129,0.92)' : 'rgba(245,158,11,0.92)');
+              ctx.fillRect(boxR.x, Math.max(0, boxR.y - 30), tw, 28);
               ctx.fillStyle = '#0b1120';
-              ctx.fillText(label, boxR.x + 8, Math.max(18, boxR.y - 9));
+              ctx.fillText(label, boxR.x + 9, Math.max(19, boxR.y - 10));
 
               if (alreadyDone) {
                 statusHint = { text: ar ? `✓ تم تسجيل حضور ${best.full_name} مسبقاً` : `✓ ${best.full_name} already checked in`, color: '#38bdf8' };
@@ -6322,17 +6393,31 @@ function _shouldSkipScan(key) {
 }
 function _renderScanStatsAndFeed() {
   const s = window._scanSnap;
-  if (!s) return;
   const ar = state.lang === 'ar';
+  const chipsEl = document.getElementById('sc-recent-chips');
+  if (!s) {
+    if (chipsEl) chipsEl.innerHTML = '';
+    return;
+  }
   const statsEl = document.getElementById('sc-stats');
   if (statsEl) {
     statsEl.innerHTML = ar
       ? `الحضور: <b>${s.present}</b> · متأخر: <b>${s.late}</b> · المتبقي: <b>${s.remaining}</b> / ${s.enrolled}`
       : `Present: <b>${s.present}</b> · Late: <b>${s.late}</b> · Remaining: <b>${s.remaining}</b> / ${s.enrolled}`;
   }
+  const feed = Array.isArray(s.feed) ? s.feed : [];
+  if (chipsEl) {
+    const recent = feed.filter(r => r.status === 'present' || r.status === 'late').slice(0, 6);
+    chipsEl.innerHTML = recent.map((r, i) =>
+      `<span class="scan-recent-chip${i === 0 ? ' latest' : ''}">✓ ${esc(r.student)} <span class="rc-time">${esc(String(r.time || '').slice(11, 16))}</span></span>`
+    ).join('');
+  }
   const feedEl = document.getElementById('sc-feed');
   if (feedEl) {
-    feedEl.innerHTML = s.feed.slice(0, 80).map(r => `<tr><td>${esc(r.student)}</td><td>${esc(String(r.time || '').slice(11, 16))}</td><td><span class="badge b-${r.status}">${r.status}</span></td></tr>`).join('') || '<tr><td colspan="3" class="muted">No scans yet</td></tr>';
+    const stLbl = st => ar ? ({ present: 'حاضر', late: 'متأخر', excused: 'مجاز', absent: 'غائب' }[st] || st) : st;
+    feedEl.innerHTML = feed.slice(0, 80).map((r, i) =>
+      `<tr${i === 0 ? ' style="background:rgba(16,185,129,0.09)"' : ''}><td style="font-size:14px;font-weight:700">${esc(r.student)}</td><td class="mono" style="font-size:12.5px">${esc(String(r.time || '').slice(11, 16))}</td><td><span class="badge b-${esc(r.status)}">${esc(stLbl(r.status))}</span></td></tr>`
+    ).join('') || `<tr><td colspan="3" class="muted">${ar ? 'لا توجد عمليات تسجيل بعد' : 'No scans yet'}</td></tr>`;
   }
 }
 
@@ -6465,6 +6550,7 @@ async function toggleQrCamera() {
     if (!_camStream) return;
     if (box) box.classList.add('live');
     if (btn) btn.textContent = state.lang === 'ar' ? 'إيقاف الكاميرا' : 'Stop Camera';
+    setTimeout(() => document.getElementById('scanner-stage-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
     const ar = state.lang === 'ar';
 
     // Prefer GPU/native BarcodeDetector (~3-8ms/frame); fall back to tuned jsQR (~25-40ms/frame)
@@ -6633,7 +6719,12 @@ function showScanOutcome(res, expectedLectureId = null) {
     setRingState(ring, 'state-success');
     if (head) { head.textContent = ar ? 'تم التحقق بنجاح' : 'SUCCESS'; head.style.color = 'var(--emerald)'; }
     if (sub) sub.textContent = `${res.student.full_name} · ${loc.status}`;
-    if (box) box.innerHTML = `<b style="color:var(--emerald)">${ar ? 'تم تسجيل الحضور' : 'VERIFIED'}</b> | <b>${esc(res.student.full_name)}</b> (${esc(res.student.student_number)}) · ${esc(res.student.section)} · <b>${esc(loc.status)}</b>`;
+    if (box) {
+      box.className = 'scan-result-hero is-success';
+      void box.offsetWidth;
+      box.classList.add('pop');
+      box.innerHTML = `<div><div class="scan-hero-name" style="color:var(--emerald)">✓ ${esc(res.student.full_name)}</div><div class="scan-hero-meta">${ar ? 'تم تسجيل الحضور بنجاح' : 'Checked in'} · ${esc(res.student.student_number)} · ${esc(res.student.section)}</div></div><span class="badge b-${esc(res.status || 'present')}" style="font-size:13px;padding:6px 12px">${esc(loc.status)}</span>`;
+    }
     if (st) { st.textContent = `✓ ${res.student.full_name}`; st.style.color = '#34d399'; }
     // Instant local counter & feed update (zero extra HTTP round-trip!)
     if (window._scanSnap && (!window._scanSnap.lecture_id || window._scanSnap.lecture_id === (res.lecture?.id || state.activeLectureId))) {
@@ -6652,14 +6743,25 @@ function showScanOutcome(res, expectedLectureId = null) {
     setRingState(ring, 'state-warning');
     if (head) { head.textContent = loc.title; head.style.color = 'var(--amber)'; }
     if (sub) sub.textContent = loc.message;
-    if (box) box.innerHTML = `<b style="color:var(--amber)">${esc(loc.title)}</b> — ${esc(loc.message)}`;
+    if (box) {
+      box.className = 'scan-result-hero is-warning';
+      void box.offsetWidth;
+      box.classList.add('pop');
+      const stuName = res.student?.full_name ? `<div class="scan-hero-name" style="color:var(--amber)">${esc(res.student.full_name)}</div>` : '';
+      box.innerHTML = `<div>${stuName}<div class="scan-hero-meta" style="color:var(--amber);font-weight:700">${esc(loc.title)} — ${esc(loc.message)}</div></div>`;
+    }
     if (st) { st.textContent = loc.title; st.style.color = '#fbbf24'; }
   } else {
     playScanTone('error');
     setRingState(ring, 'state-error');
     if (head) { head.textContent = loc.title; head.style.color = 'var(--danger)'; }
     if (sub) sub.textContent = loc.message;
-    if (box) box.innerHTML = `<b style="color:var(--danger)">${esc(loc.title)}</b> — ${esc(loc.message)}`;
+    if (box) {
+      box.className = 'scan-result-hero is-error';
+      void box.offsetWidth;
+      box.classList.add('pop');
+      box.innerHTML = `<div><div class="scan-hero-name" style="color:var(--danger);font-size:17px">${esc(loc.title)}</div><div class="scan-hero-meta">${esc(loc.message)}</div></div>`;
+    }
     if (st) { st.textContent = loc.title; st.style.color = '#f87171'; }
   }
   if (window._scanResetTimer) clearTimeout(window._scanResetTimer);
