@@ -3191,7 +3191,7 @@ async function showAuth() {
           <div style="display:inline-block;cursor:default" onclick="tapDevLogo()">${vaiLogoSVG(44)}</div>
           <div class="brand-sub" style="margin-top:6px">Verified Attendance Intelligence</div>
           <h2 style="margin-top:12px;font-size:20px">${mode === 'dev' ? (ar ? 'بوابة المطور الخاصة' : 'Developer Console Login') : (ar ? 'تسجيل الدخول' : 'Sign In')}</h2>
-          ${mode === 'dev' ? `<p class="muted" style="margin-top:4px">${ar ? 'دخول حصري لمطور المنصة لإدارة الحسابات والتحكم الشامل' : 'Exclusive developer access'}</p>` : ''}
+          ${mode === 'dev' ? '' : ''}
         </div>
         ${mode === 'dev' ? `<div style="text-align:center;margin-bottom:12px"><button type="button" class="btn btn-ghost btn-sm" onclick="state.authTab='staff';showAuth()">${ar ? '→ العودة لتسجيل الدخول العادي' : '← Back to Standard Login'}</button></div>` : ''}
         <div class="err-banner" id="auth-err" role="alert"></div>
@@ -3574,7 +3574,6 @@ async function loadDashboard() {
       <div class="hero-banner">
         <div>
           <div class="page-title">${ar ? 'لوحة المطور' : 'Developer Console'}</div>
-          <div class="page-sub">${ar ? 'أنشئ حسابات الكليات مباشرة، ويدير كل مسؤول كليته وأقسامها باستقلالية تامة' : 'Create isolated college accounts directly and monitor platform metrics'}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn btn-primary" onclick="openCreateCollegeModal()">${ar ? '+ إنشاء حساب جديد' : '+ Create Account'}</button>
@@ -3974,7 +3973,6 @@ async function loadDepartments() {
       <div class="page-header">
         <div>
           <div class="page-title">${ar ? 'الأقسام' : 'Departments'}</div>
-          <div class="page-sub">${ar ? 'اختر قسمًا لاستعراض الشعب والطلاب المسجلين فيه' : 'Select a department to view its sections and students'}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${canStu ? `<a class="btn btn-ghost" href="/api/students/excel-template" download>${ar ? 'قالب Excel' : 'Excel Template'}</a>
@@ -4017,7 +4015,7 @@ async function loadDepartments() {
       <div class="page-header">
         <div>
           <div class="page-title">${esc(deptName)} — ${ar ? 'الشعب' : 'Sections'}</div>
-          <div class="page-sub">${ar ? 'اختر شعبة لعرض طلابها وبطاقات الحضور (QR)' : 'Select a section to view its students and QR cards'}</div>
+          <div class="page-sub">${ar ? 'الشعب' : 'Sections'}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${canStu ? `<button type="button" class="btn btn-emerald" onclick="openImportStudentsModal(${jsAttr(deptName)})">${icon('download', 14)} ${ar ? 'استيراد طلبة لكل الشعب (Excel)' : 'Import All Sections (Excel)'}</button>
@@ -4212,9 +4210,7 @@ async function loadSchedules() {
     <div class="${isStu ? 'page-header stu-sec-anim' : 'page-head'}">
       <div>
         <div class="page-title">${ar ? 'الجدول الأسبوعي' : 'Weekly Schedule'}</div>
-        <div class="page-sub">${isStu
-          ? (ar ? `${esc(data.department_name || '')}${data.section_name ? ' · ' + esc(data.section_name) : ''}` : `${esc(data.department_name || '')}`)
-          : (ar ? 'ارفع صورة الجدول أو أنشئ جدولاً تفاعلياً مع تحديد المحاضرات والأوقات وأيام العطل لكل قسم.' : 'Upload a schedule photo or build an interactive weekly timetable per department.')}</div>
+        ${isStu ? `<div class="page-sub">${esc(data.department_name || '')}${data.section_name ? ' · ' + esc(data.section_name) : ''}</div>` : ''}
       </div>
       ${canEdit && data.department_id ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="btn btn-primary" onclick="saveWeeklySchedule()">${ar ? 'حفظ الجدول' : 'Save Schedule'}</button>
@@ -4398,7 +4394,6 @@ async function loadMaterials() {
     <div class="page-header">
       <div>
         <div class="page-title">${ar ? 'الملفات والملازم الدراسية' : 'Files & Handouts'}</div>
-        <div class="page-sub">${isStu ? (ar ? 'ملفات وملازم قسمك الدراسي جاهزة للتحميل' : 'Lecture PDFs and handouts for your department') : (ar ? 'رفع ومشاركة ملفات PDF والمحاضرات لكل قسم' : 'Upload and share PDF handouts for each department')}</div>
       </div>
       ${canUpload ? `<button class="btn btn-primary" onclick="openUploadMaterialModal(window._matDeptId || null)">${ar ? '+ رفع ملف PDF' : '+ Upload PDF'}</button>` : ''}
     </div>
@@ -4513,8 +4508,8 @@ async function openStudentTelegramBot(btn) {
       <div style="text-align:center;padding:8px 4px">
         <div class="muted" style="margin-bottom:14px;line-height:1.6">
           ${ar
-            ? `اضغط على الزر أدناه لفتح تطبيق تيليجرام مباشرةً على بوت <b>${botLbl}</b>، ثم اضغط <b>Start</b> ليُربط حسابك تلقائياً (يعمل مباشرةً بالبروكسي بدون فتح t.me بالمتصفح).`
-            : `Tap below to open the Telegram app directly on <b>${botLbl}</b>, then tap <b>Start</b> to link your account.`}
+            ? `اضغط لفتح بوت <b>${botLbl}</b> في تطبيق تيليجرام ثم اضغط <b>Start</b>.`
+            : `Tap below to open <b>${botLbl}</b> in Telegram, then tap <b>Start</b>.`}
         </div>
         <a class="btn btn-primary" style="width:100%;height:44px;justify-content:center;text-decoration:none" href="${esc(tgUrl)}" onclick="setTimeout(closeModal,800)">
           ${icon('send', 16)} <span>${ar ? 'فتح تطبيق تيليجرام مباشرة' : 'Open Telegram App'}</span>
@@ -4567,7 +4562,6 @@ async function loadStudents() {
     <div class="page-head">
       <div>
         <div class="page-title">${ar ? 'الطلاب' : 'Students'}</div>
-        <div class="page-sub">${ar ? 'إدارة جميع الطلبة في الكلية، الاستيراد والتصدير عبر Excel، ومشاركة رابط بوابة الطالب.' : 'Manage all students across the college, import/export Excel, and share the dedicated student portal link.'}</div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="btn btn-ghost btn-sm" onclick="copyStudentPortalLink()">${icon('send', 15)}<span>${ar ? 'نسخ رابط بوابة الطلبة' : 'Copy Student Link'}</span></button>
@@ -4768,7 +4762,6 @@ async function transferSingleModal(studentId, studentName) {
     <div class="field"><label class="field-lbl">${ar ? 'الشعبة المستهدفة *' : 'Target Section *'}</label>
       <select id="tr1-sec" name="to_section_id" required></select>
     </div>
-    <p class="muted" style="font-size:12px;margin-bottom:10px">${ar ? 'سيتم نقل الطالب مع الاحتفاظ بكامل سجل حضوره وغيابه وبياناته.' : 'Student will be moved with all attendance records preserved.'}</p>
     <div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">${ar ? 'تأكيد النقل' : 'Confirm Transfer'}</button></div>
   </form>`);
   const dSel = document.getElementById('tr1-dept'), sSel = document.getElementById('tr1-sec');
@@ -5299,7 +5292,7 @@ async function loadSubjects() {
   const ar = state.lang === 'ar';
   const [rows, secs] = await Promise.all([api('/subjects'), api('/sections').catch(() => [])]);
   window._subjectsCache = rows; window._sectionsCache = secs;
-  el.innerHTML = `<div class="page-header"><div><div class="page-title">Subjects</div><div class="page-sub">Manage courses, instructors and section assignments</div></div>
+  el.innerHTML = `<div class="page-header"><div><div class="page-title">Subjects</div></div>
     ${can ? `<button class="btn btn-primary" onclick="editSubject()">Add Subject</button>` : ''}</div>
     ${rows.length ? `<div class="card-grid">
       ${rows.map(s => `<div class="glass glass-hover entity-card">
@@ -5402,7 +5395,7 @@ async function loadLectures() {
   const can = hasAny('manage_lectures','manage_assigned_lectures'), canRec = hasPerm('record_attendance');
   const [rows, subs, secs] = await Promise.all([api('/lectures'), api('/subjects').catch(()=>[]), api('/sections').catch(()=>[])]);
   window._lecturesCache = rows; window._subjectsCache = subs; window._sectionsCache = secs;
-  el.innerHTML = `<div class="page-header"><div><div class="page-title">Lectures</div><div class="page-sub">Schedule lectures and open attendance sessions</div></div>
+  el.innerHTML = `<div class="page-header"><div><div class="page-title">Lectures</div></div>
     ${can ? `<button class="btn btn-primary" onclick="editLecture()">Create Lecture</button>` : ''}</div>
     ${rows.length ? `<div class="record-list" role="list">
       ${rows.map(l => `<div class="glass record-row st-${esc(l.status)}" role="listitem">
@@ -5507,7 +5500,7 @@ async function loadAttendance() {
   const isStu = state.user?.role === 'Student';
   const ar = state.lang === 'ar';
   if (!canRec) state.attendanceTab = 'records';
-  el.innerHTML = `<div class="page-header${isStu ? ' stu-sec-anim' : ''}"><div><div class="page-title">${isStu ? (ar ? 'سجل الحضور الشخصي' : 'My Attendance Log') : 'Attendance'}</div><div class="page-sub">${isStu ? (ar ? 'سجل حضورك وغيابك الشخصي الموثّق لجميع المحاضرات' : 'Your verified attendance and absence history across lectures') : 'Centerpiece VAI Scanner and verified attendance logs'}</div></div>
+  el.innerHTML = `<div class="page-header${isStu ? ' stu-sec-anim' : ''}"><div><div class="page-title">${isStu ? (ar ? 'سجل الحضور الشخصي' : 'My Attendance Log') : 'Attendance'}</div></div>
     <div class="tabs">${canRec ? `<button class="tab-btn ${state.attendanceTab==='scanner'?'active':''}" onclick="state.attendanceTab='scanner';loadAttendance()">VAI Scanner</button>
       <button class="tab-btn ${state.attendanceTab==='rollcall'?'active':''}" onclick="state.attendanceTab='rollcall';loadAttendance()">Quick Roll-Call</button>` : ''}
       <button class="tab-btn ${state.attendanceTab==='records'?'active':''}" onclick="state.attendanceTab='records';loadAttendance()">${isStu ? (ar ? 'السجلات' : 'Records') : 'Attendance Records'}</button>
@@ -5661,7 +5654,6 @@ async function renderScanner() {
             <div class="cam-placeholder">
               ${icon('camera', 44)}
               <div style="font-size:13px;font-weight:700;color:var(--text)">${ar ? 'اضغط لتشغيل الكاميرا' : 'Tap to Start Camera'}</div>
-              <div class="muted" style="font-size:11px">${ar ? 'وجّه بطاقة QR للطالب أمام العدسة' : 'Point student QR card at lens'}</div>
             </div>
             <div class="cam-corner tl"></div><div class="cam-corner tr"></div>
             <div class="cam-corner bl"></div><div class="cam-corner br"></div>
@@ -5677,7 +5669,6 @@ async function renderScanner() {
             <div class="cam-placeholder">
               ${icon('face', 52)}
               <div style="font-size:15px;font-weight:800;color:var(--text)">${ar ? 'اضغط لتشغيل بصمة الوجه' : 'Tap to Start Face ID'}</div>
-              <div class="muted" style="font-size:12px">${ar ? 'تصوير واسع بالكامل للتعرف على أكبر عدد من الوجوه في آنٍ واحد' : 'Full-frame multi-face instant recognition'}</div>
             </div>
             <div class="cam-corner tl"></div><div class="cam-corner tr"></div>
             <div class="cam-corner bl"></div><div class="cam-corner br"></div>
@@ -5695,7 +5686,6 @@ async function renderScanner() {
         <div id="sc-result" class="scan-result-hero">
           <div>
             <div class="scan-hero-name" style="font-size:15.5px;color:var(--muted)">${ar ? 'بانتظار المسح...' : 'Waiting for scan...'}</div>
-            <div class="scan-hero-meta">${ar ? 'سيظهر اسم الطالب هنا بخط كبير فور تسجيله' : 'Student name will appear clearly here upon check-in'}</div>
           </div>
         </div>
         <div id="sc-recent-chips" class="scan-recent-strip"></div>
@@ -5964,8 +5954,7 @@ async function openFaceEnrollModal(studentId, studentName, hasFace) {
         <button type="button" class="btn btn-primary" id="fe-cap-btn" style="flex:1;min-width:190px" onclick="captureAndSaveFace(${studentId})">${icon('face', 16)} <span>${ar ? 'بدء تسجيل بصمة الوجه (3 زوايا)' : 'Start Face Enrollment (3 Angles)'}</span></button>
         <label class="btn" style="cursor:pointer">${icon('camera', 15)} <span>${ar ? 'تسجيل من صورة' : 'From Photo'}</span><input type="file" accept="image/*" style="display:none" onchange="enrollFaceFromPhoto(this,${studentId})"/></label>
       </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <span class="muted" style="font-size:11.5px">${ar ? 'لا تُحفظ صورة وجه الطالب — تُحفظ بصمة رقمية مشفّرة فقط.' : 'No photo is stored — only encrypted numeric descriptors.'}</span>
+      <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap">
         ${hasFace ? `<button type="button" class="btn btn-danger btn-sm" onclick="clearStudentFace(${studentId})">${ar ? 'حذف البصمة' : 'Remove Face'}</button>` : ''}
       </div>
     </div>
@@ -7006,7 +6995,6 @@ async function loadColleges() {
     <div class="page-header">
       <div>
         <div class="page-title">${ar ? 'حسابات الكليات' : 'College Accounts'}</div>
-        <div class="page-sub">${ar ? 'أنشئ حساباً مستقلاً لكل مسؤول كلية (باسم مستخدم وكلمة مرور)، ويسمّي كليته ويُنشئ أقسامه وشعبه من داخل حسابه' : 'Create isolated college accounts — each admin names their own college and manages its departments and students'}</div>
       </div>
       <button class="btn btn-primary" onclick="openCreateCollegeModal()">${ar ? '+ إنشاء حساب جديد' : '+ Create Account'}</button>
     </div>
@@ -7237,7 +7225,6 @@ async function loadMaster() {
     <div class="page-header">
       <div>
         <div class="page-title">${ar ? 'الرقابة الشاملة — المشرف الرئيسي' : 'Master Oversight — Primary Administrator'}</div>
-        <div class="page-sub">${ar ? 'رؤية كاملة لكل الأقسام والشعب والأساتذة والمحاضرات والحضور والغياب وجميع الحسابات والنسخ' : 'Full visibility across every department, section, professor, lecture, attendance/absence record, and all accounts'}</div>
       </div>
       <div class="tabs">
         <button class="tab-btn ${tab==='departments'?'active':''}" onclick="state.masterTab='departments';loadMaster()">${ar ? 'الأقسام والشعب' : 'Departments & Sections'}</button>
@@ -7280,7 +7267,7 @@ async function loadAccounts() {
   const allowedTabs = [...(canU ? ['users'] : []), ...(canR ? ['roles'] : []), ...(canA ? ['audit'] : [])];
   if (!allowedTabs.includes(state.accountsTab)) state.accountsTab = allowedTabs[0] || 'users';
   const t = state.accountsTab;
-  el.innerHTML = `<div class="page-header"><div><div class="page-title">Access Control</div><div class="page-sub">Accounts, Role-Based Access Control (RBAC) and Audit Logs</div></div>
+  el.innerHTML = `<div class="page-header"><div><div class="page-title">Access Control</div></div>
     <div class="tabs">
       ${canU ? `<button class="tab-btn ${t==='users'?'active':''}" onclick="state.accountsTab='users';loadAccounts()">Account Management</button>` : ''}
       ${canR ? `<button class="tab-btn ${t==='roles'?'active':''}" onclick="state.accountsTab='roles';loadAccounts()">Roles & Permissions</button>` : ''}
@@ -7475,7 +7462,6 @@ async function loadSettings() {
       <div class="page-header stu-sec-anim">
         <div>
           <div class="page-title">${ar ? 'إعدادات الطالب' : 'Student Settings'}</div>
-          <div class="page-sub">${ar ? 'خصّص المظهر واللغة وإدارة حسابك وربط بوت تيليجرام' : 'Customize your theme, language, and account preferences'}</div>
         </div>
         <div class="stu-hero-badge">${icon('settings', 14)}<span>${ar ? 'تفضيلاتك' : 'Preferences'}</span></div>
       </div>
@@ -7569,7 +7555,7 @@ async function loadSettings() {
       : syncSt.configured
         ? `<span class="badge b-scheduled">${ar ? 'جاهز للمزامنة' : 'Ready to Sync'}</span>`
         : `<span class="badge b-disabled">${ar ? 'محلي فقط' : 'Local Only'}</span>`;
-  el.innerHTML = `<div class="page-header"><div><div class="page-title">Settings</div><div class="page-sub">Appearance, institution policy and data backup</div></div></div>
+  el.innerHTML = `<div class="page-header"><div><div class="page-title">Settings</div></div></div>
     <div class="glass" style="padding:20px;max-width:680px">
       <div class="section-title" style="margin-bottom:12px">${ar ? 'المظهر' : 'Appearance'}</div>
       <div style="display:flex;gap:10px;margin-bottom:16px">
@@ -7626,7 +7612,6 @@ async function loadSettings() {
         <div class="section-title">Cloud Sync (Offline-First)</div>
         <div id="sync-status-pill">${syncBadge}</div>
       </div>
-      <p class="muted" style="margin-bottom:12px">Work 100% offline in lecture halls on local SQLite, then sync automatically with your Vercel / Neon PostgreSQL cloud database whenever internet returns.</p>
       <form id="sync-form">
         ${syncSt.preconfigured
           ? `<div class="muted" style="margin-bottom:10px;color:var(--emerald);font-weight:600">${ar ? 'متصل تلقائيًا بقاعدة البيانات السحابية (مُعدّ مسبقًا داخل التطبيق).' : 'Pre-configured cloud database connection is active.'}</div>`
@@ -7640,19 +7625,17 @@ async function loadSettings() {
       </form>
     </div>` : ''}
     ${showTg && isDev ? `<div class="glass" style="padding:20px;max-width:680px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;flex-wrap:wrap">
-        <div class="section-title">${ar ? 'بوت تيليجرام المنصة الموحّد (VAI System)' : 'Unified Platform Telegram Bot'}</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap">
+        <div class="section-title">${ar ? 'بوت تيليجرام (VAI System)' : 'Telegram Bot (VAI System)'}</div>
         <span id="tg-status-pill" class="badge ${cfg.telegram_bot_token ? 'b-active' : 'b-scheduled'}">${cfg.telegram_bot_token ? (ar ? 'مربوط' : 'Configured') : (ar ? 'غير مربوط' : 'Not Configured')}</span>
       </div>
-      <div class="muted" style="font-size:12px;color:var(--cyan);font-weight:600;margin-bottom:8px">${ar ? 'بوت واحد ثابت لكل المنصة (المطور، مسؤولو الكليات، التدريسيون، والطلاب)' : 'One single bot shared by Developer, College Admins, Doctors & Students'}</div>
-      <p class="muted" style="margin-bottom:12px">${ar ? 'يدخل جميع المستخدمين إلى هذا البوت الواحد فقط، ويعرض لكل شخص بياناته وصلاحياته وتقارير Excel الخاصة بكليته دون الحاجة لإنشاء بوت لكل كلية.' : 'All roles log into this single bot and automatically receive only their own scoped controls and college Excel reports.'}</p>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:rgba(148,163,184,0.08);border:1px solid var(--border);margin-bottom:12px;flex-wrap:wrap">
         <div style="min-width:0;flex:1"><div class="muted" style="font-size:11px">Webhook URL</div><code class="mono" style="font-size:11.5px;word-break:break-all">${esc(expectedWhUrl)}</code></div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText(${jsAttr(expectedWhUrl)});toast(${jsAttr(ar ? 'تم نسخ رابط Webhook!' : 'Webhook URL copied!')},'info')">${ar ? 'نسخ' : 'Copy'}</button>
       </div>
       <form id="tg-form">
-        <div class="field"><label class="field-lbl">${ar ? 'توكن البوت الموحّد (من BotFather)' : 'Master Bot Token (@BotFather)'}</label><input id="tg-token-in" type="password" autocomplete="off" value="${esc(cfg.telegram_bot_token || '')}" placeholder="123456789:ABCdef..."/></div>
-        <div class="field"><label class="field-lbl">${ar ? 'معرّف تليجرام للمطور الرئيسي (اختياري — للتعرف التلقائي)' : 'Developer Chat ID (optional — auto-login)'}</label><input id="tg-admin-cid-in" type="text" value="${esc(cfg.telegram_admin_chat_id || '')}" placeholder="e.g. 123456789"/></div>
+        <div class="field"><label class="field-lbl">${ar ? 'توكن البوت (BotFather)' : 'Bot Token (@BotFather)'}</label><input id="tg-token-in" type="password" autocomplete="off" value="${esc(cfg.telegram_bot_token || '')}" placeholder="123456789:ABCdef..."/></div>
+        <div class="field"><label class="field-lbl">${ar ? 'معرّف المطور (Chat ID)' : 'Developer Chat ID'}</label><input id="tg-admin-cid-in" type="text" value="${esc(cfg.telegram_admin_chat_id || '')}" placeholder="e.g. 123456789"/></div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
           <button class="btn btn-primary" type="submit">${ar ? 'حفظ وتفعيل البوت' : 'Save & Activate Bot'}</button>
           <button type="button" class="btn" onclick="openStudentTelegramBot(this)">${icon('send', 14)} <span>${ar ? 'ربط حسابي ببوت تيليجرام' : 'Connect My Account'}</span></button>
@@ -7662,25 +7645,20 @@ async function loadSettings() {
         <div id="tg-status-box" class="muted" style="margin-top:12px;font-size:12px"></div>
       </form>
     </div>` : showTg ? `<div class="glass" style="padding:20px;max-width:680px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;flex-wrap:wrap">
-        <div class="section-title">${ar ? 'بوت تيليجرام الموحّد — VAI System' : 'Unified Telegram Bot — VAI System'}</div>
-        <span class="badge b-active">${ar ? 'مُدار من المنصة' : 'Platform Managed'}</span>
-      </div>
-      <p class="muted" style="margin-bottom:14px;line-height:1.65">${ar ? 'لا تحتاج إلى إنشاء بوت خاص بكلية أو إضافة توكن. اضغط الزر أدناه لربط حسابك ببوت VAI System الموحّد لتتحكم بما يخصك وتصلك ملفات Excel الخاصة بمحاضراتك فقط فور انتهائها.' : 'No per-college bot token is needed. Tap below to link your account to the unified VAI System bot and receive only your own college/lecture Excel reports and controls.'}</p>
+      <div class="section-title" style="margin-bottom:12px">${ar ? 'بوت تيليجرام (VAI System)' : 'Telegram Bot (VAI System)'}</div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:${showPolicy ? '14px' : '0'}">
-        <button type="button" class="btn btn-primary" onclick="openStudentTelegramBot(this)">${icon('send', 15)} <span>${ar ? 'ربط حسابي ببوت تيليجرام (VAI System)' : 'Connect to VAI System Bot'}</span></button>
+        <button type="button" class="btn btn-primary" onclick="openStudentTelegramBot(this)">${icon('send', 15)} <span>${ar ? 'ربط حسابي ببوت تيليجرام' : 'Connect Telegram Bot'}</span></button>
         <button type="button" class="btn btn-emerald" onclick="testTelegramBot()">${ar ? 'إرسال رسالة تجريبية' : 'Send Test'}</button>
         ${showPolicy ? `<button type="button" class="btn" onclick="checkTelegramStatus()">${ar ? 'الحسابات المرتبطة بالكلية' : 'Linked College Chats'}</button>` : ''}
       </div>
       ${showPolicy ? `<form id="tg-col-form" style="padding-top:12px;border-top:1px solid var(--border)">
-        <label class="check-row" style="margin-bottom:10px"><input id="tg-col-auto-excel-cb" type="checkbox" ${cfg.telegram_auto_send_excel !== false ? 'checked' : ''}/><span>${ar ? 'إرسال ملف Excel الحضور تلقائياً لحسابي وحساب التدريسي عند إنهاء المحاضرة' : 'Auto-send attendance Excel on lecture close'}</span></label>
-        <button class="btn btn-sm" type="submit">${ar ? 'حفظ التفضيل' : 'Save Preference'}</button>
+        <label class="check-row" style="margin-bottom:10px"><input id="tg-col-auto-excel-cb" type="checkbox" ${cfg.telegram_auto_send_excel !== false ? 'checked' : ''}/><span>${ar ? 'إرسال ملف Excel تلقائياً عند إنهاء المحاضرة' : 'Auto-send Excel on lecture close'}</span></label>
+        <button class="btn btn-sm" type="submit">${ar ? 'حفظ' : 'Save'}</button>
       </form>` : ''}
       <div id="tg-status-box" class="muted" style="margin-top:12px;font-size:12px"></div>
     </div>` : ''}
     ${showBackup ? `<div class="glass" style="padding:20px;max-width:680px">
-      <div class="section-title" style="margin-bottom:8px">Backup & Portability</div>
-      <p class="muted" style="margin-bottom:12px">Create a local SQLite snapshot or export portable JSON.</p>
+      <div class="section-title" style="margin-bottom:12px">Backup & Portability</div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
         ${isDev && syncSt?.is_local_sqlite ? `<button class="btn btn-emerald" onclick="api('/backup/db',{method:'POST'}).then(r=>toast((state.lang==='ar'?'تم حفظ النسخة الاحتياطية: ':'Backup saved: ')+r.file,'success')).catch(e=>toast(e.message,'error'))">Backup Database</button>` : ''}
         ${hasPerm('export_excel') && !isDev ? `<a class="btn btn-primary" href="/api/reports/excel-all" download>Export All Data (.xlsx)</a>` : ''}
@@ -7689,8 +7667,7 @@ async function loadSettings() {
       </div>
     </div>` : ''}
     ${!isDev && showPolicy ? `<div class="glass" style="padding:20px;max-width:680px;border:1px solid rgba(239,68,68,0.28)">
-      <div class="section-title" style="margin-bottom:6px;color:var(--danger)">${ar ? 'تنظيف البيانات التجريبية' : 'Cleanup Test Data'}</div>
-      <p class="muted" style="margin-bottom:14px;line-height:1.6">${ar ? 'اختر الفئة التي تريد حذفها داخل حسابك فقط. لا يؤثر أي خيار على باقي الفئات غير المختارة ولا على حسابات الكليات الأخرى.' : 'Choose a specific category to clear inside this account only. Other data and other colleges remain untouched.'}</p>
+      <div class="section-title" style="margin-bottom:12px;color:var(--danger)">${ar ? 'تنظيف البيانات التجريبية' : 'Cleanup Test Data'}</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
         <button type="button" class="btn" onclick="runDataCleanup('lectures')">${icon('trash', 14)} <span>${ar ? 'حذف المحاضرات وسجلات الحضور' : 'Delete Lectures & Attendance'}</span></button>
         <button type="button" class="btn" onclick="runDataCleanup('faces')">${icon('face', 14)} <span>${ar ? 'مسح جميع بصمات الوجه' : 'Clear All Face Prints'}</span></button>
@@ -8377,7 +8354,6 @@ async function loadNotifications() {
       <div class="page-header stu-sec-anim">
         <div>
           <div class="page-title">${ar ? 'الإشعارات والتبليغات' : 'Notifications'}</div>
-          <div class="page-sub">${ar ? 'تبليغات الكلية وتنبيهات الحضور والغياب' : 'College announcements and attendance alerts'}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${(inbox.unread_count || 0) > 0 ? `<button type="button" class="btn btn-sm" onclick="markAllNotifsRead()">${icon('check', 14)} <span>${ar ? 'تحديد الكل كمقروء' : 'Mark All Read'}</span></button>` : ''}
@@ -8438,7 +8414,6 @@ async function loadNotifications() {
     <div class="page-header">
       <div>
         <div class="page-title">${ar ? 'مركز الإشعارات للطلاب' : 'Student Notifications Center'}</div>
-        <div class="page-sub">${isDev ? (ar ? 'أرسل إشعارات فورية (Web Push) لجميع طلاب المنصة أو لكلية محددة' : 'Broadcast Web Push notifications across the platform or to a specific college') : (ar ? 'أرسل تبليغات وإشعارات فورية (Web Push) لطلاب كليتك أو قسم أو شعبة محددة' : 'Send instant Web Push announcements to your college students')}</div>
       </div>
       <button type="button" class="btn btn-sm" onclick="loadNotifications()">${ar ? 'تحديث' : 'Refresh'}</button>
     </div>
