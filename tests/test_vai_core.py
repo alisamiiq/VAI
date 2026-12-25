@@ -1653,6 +1653,18 @@ class TestVAICore(unittest.TestCase):
             _, prof_f = stu_req("GET", "/api/students/me/profile")
             self.assertEqual(prof_f["student"]["id"], stu["id"])
 
+            # Multi-angle template enrollment (3 descriptors) + lecture faces & Face login near angle #2
+            vec2 = [round(v + (0.04 if idx % 3 == 0 else -0.02), 5) for idx, v in enumerate(base_vec)]
+            vec3 = [round(v + (0.03 if idx % 5 == 0 else 0.01), 5) for idx, v in enumerate(base_vec)]
+            enr_m = req("PUT", f"/api/students/{stu['id']}/face", {"descriptors": [base_vec, vec2, vec3]})[1]
+            self.assertTrue(enr_m["has_face"])
+            self.assertEqual(enr_m["templates"], 3)
+            faces_m = req("GET", f"/api/attendance/faces/{lec['id']}")[1]
+            self.assertEqual(len(faces_m["faces"][0]["descriptors"]), 3)
+            probe_near_vec2 = [round(v + (0.008 if idx % 2 == 0 else -0.008), 5) for idx, v in enumerate(vec2)]
+            _, fdata_m = stu_req("POST", "/api/auth/login-face", {"descriptor": probe_near_vec2})
+            self.assertEqual(fdata_m["user"]["user_id"], fdata["user"]["user_id"])
+
             # Delete descriptor clears has_face
             clr = req("DELETE", f"/api/students/{stu['id']}/face")[1]
             self.assertFalse(clr["has_face"])

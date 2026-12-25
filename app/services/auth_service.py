@@ -317,9 +317,9 @@ class AuthService(BaseService):
         return self.ctx.tokens.get() or "", principal
 
     def login_by_face(self, descriptor: list[float], *, client: str = "web", create_session: bool = True,
-                      remember_me: bool = False, threshold: float = 0.45) -> Principal:
+                      remember_me: bool = False, threshold: float = 0.52) -> Principal:
         """Sign in an enrolled student directly using their 128-D face descriptor."""
-        from app.services.student_service import _validate_face_descriptor
+        from app.services.student_service import _parse_stored_descriptors, _validate_face_descriptor
 
         probe = _validate_face_descriptor(descriptor)
         throttle_key = "__face_login__"
@@ -337,13 +337,13 @@ class AuthService(BaseService):
             second_dist = float("inf")
             best_st: Student | None = None
             for cand in candidates:
-                try:
-                    stored = json.loads(cand.face_descriptor or "")
-                    if not isinstance(stored, list) or len(stored) != 128:
-                        continue
-                    dist = math.sqrt(sum((a - float(b)) ** 2 for a, b in zip(probe, stored)))
-                except Exception:
+                templates = _parse_stored_descriptors(cand.face_descriptor)
+                if not templates:
                     continue
+                dist = min(
+                    math.sqrt(sum((a - b) ** 2 for a, b in zip(probe, stored)))
+                    for stored in templates
+                )
                 if dist < best_dist:
                     second_dist = best_dist
                     best_dist = dist
@@ -354,7 +354,7 @@ class AuthService(BaseService):
             if (
                 best_st is None
                 or best_dist > threshold
-                or (second_dist < float("inf") and (second_dist - best_dist) < 0.06)
+                or (second_dist < float("inf") and (second_dist - best_dist) < 0.05)
             ):
                 self._record_failure(throttle_key)
                 raise AuthenticationError(

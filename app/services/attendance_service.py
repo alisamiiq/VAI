@@ -22,7 +22,7 @@ from app.models import (
 from app.services import scope
 from app.services.base import BaseService, clean
 from app.services.lecture_service import lecture_dict
-from app.services.student_service import _validate_face_descriptor, student_dict
+from app.services.student_service import _parse_stored_descriptors, _validate_face_descriptor, student_dict
 from app.utils.qrcode_svg import parse_student_qr
 
 
@@ -192,17 +192,15 @@ class AttendanceService(BaseService):
             for st in all_students:
                 if not st.face_descriptor:
                     continue
-                try:
-                    desc = json.loads(st.face_descriptor)
-                    if isinstance(desc, list) and len(desc) == 128:
-                        faces.append({
-                            "student_id": st.id,
-                            "student_number": st.student_number,
-                            "full_name": st.full_name,
-                            "descriptor": desc,
-                        })
-                except Exception:
-                    continue
+                templates = _parse_stored_descriptors(st.face_descriptor)
+                if templates:
+                    faces.append({
+                        "student_id": st.id,
+                        "student_number": st.student_number,
+                        "full_name": st.full_name,
+                        "descriptor": templates[0],
+                        "descriptors": templates,
+                    })
             return {
                 "lecture_id": lec.id,
                 "section": lec.section.name if lec.section else "—",
@@ -211,7 +209,7 @@ class AttendanceService(BaseService):
                 "faces": faces,
             }
 
-    def record_by_face(self, lecture_id: int | None, descriptor: list[float], *, threshold: float = 0.50) -> ScanResult:
+    def record_by_face(self, lecture_id: int | None, descriptor: list[float], *, threshold: float = 0.54) -> ScanResult:
         """Verify a 128-D face descriptor server-side via Euclidean distance and record attendance."""
         p = self.authorize(P.RECORD_ATTENDANCE)
         probe = _validate_face_descriptor(descriptor)
@@ -242,21 +240,29 @@ class AttendanceService(BaseService):
                 )
             ))
             best_dist = float("inf")
+            second_dist = float("inf")
             best_student_id: int | None = None
             best_student_number = ""
             for st in candidates:
-                try:
-                    stored = json.loads(st.face_descriptor or "")
-                    if not isinstance(stored, list) or len(stored) != 128:
-                        continue
-                    dist = math.sqrt(sum((a - float(b)) ** 2 for a, b in zip(probe, stored)))
-                except Exception:
+                templates = _parse_stored_descriptors(st.face_descriptor)
+                if not templates:
                     continue
-                if dist < best_dist:
-                    best_dist = dist
+                min_dist = min(
+                    math.sqrt(sum((a - b) ** 2 for a, b in zip(probe, stored)))
+                    for stored in templates
+                )
+                if min_dist < best_dist:
+                    second_dist = best_dist
+                    best_dist = min_dist
                     best_student_id = st.id
                     best_student_number = st.student_number
-            if best_student_id is None or best_dist > threshold:
+                elif min_dist < second_dist:
+                    second_dist = min_dist
+            if (
+                best_student_id is None
+                or best_dist > threshold
+                or (second_dist < float("inf") and (second_dist - best_dist) < 0.04)
+            ):
                 return ScanResult(
                     ScanOutcome.NOT_FOUND, OUTCOME_TITLES[ScanOutcome.NOT_FOUND],
                     "No matching enrolled face found in this section.", lecture=ldict,

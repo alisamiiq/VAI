@@ -636,7 +636,11 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         return
                     if method == "PUT" and len(parts) == 4 and parts[3] == "face":
                         b = self._read_json()
-                        self._send_json(services.students.save_face_descriptor(sid, b.get("descriptor")))
+                        self._send_json(services.students.save_face_descriptor(
+                            sid,
+                            descriptor=b.get("descriptor"),
+                            descriptors=b.get("descriptors"),
+                        ))
                         return
                     if method == "DELETE" and len(parts) == 4 and parts[3] == "face":
                         self._send_json(services.students.save_face_descriptor(sid, None))

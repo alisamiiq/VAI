@@ -33,6 +33,25 @@ def _validate_face_descriptor(raw) -> list[float]:
     return out
 
 
+def _parse_stored_descriptors(raw_str: str | None) -> list[list[float]]:
+    """Parse legacy single 128-D vector or multi-template [[128], ...] JSON into a list of vectors."""
+    if not raw_str:
+        return []
+    try:
+        parsed = json.loads(raw_str)
+    except Exception:
+        return []
+    if not isinstance(parsed, list) or not parsed:
+        return []
+    if isinstance(parsed[0], (int, float)) and len(parsed) == 128:
+        return [[float(x) for x in parsed]]
+    vecs: list[list[float]] = []
+    for item in parsed:
+        if isinstance(item, list) and len(item) == 128 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in item):
+            vecs.append([float(x) for x in item])
+    return vecs
+
+
 def student_dict(st: Student) -> dict:
     return {
         "id": st.id, "student_number": st.student_number, "full_name": st.full_name,
@@ -248,10 +267,29 @@ class StudentService(BaseService):
         self.ctx.auth.invalidate_cache()
         return {"deleted": deleted}
 
-    def save_face_descriptor(self, student_id: int, descriptor: list[float] | None) -> dict:
-        """Enroll, update, or clear a student's 128-D face descriptor (zero images stored)."""
+    def save_face_descriptor(
+        self,
+        student_id: int,
+        descriptor: list[float] | None = None,
+        *,
+        descriptors: list[list[float]] | None = None,
+    ) -> dict:
+        """Enroll, update, or clear a student's 128-D face template(s) (zero images stored)."""
         p = self.authorize(P.MANAGE_STUDENTS)
-        vec = _validate_face_descriptor(descriptor) if descriptor is not None else None
+        clean_list: list[list[float]] | None = None
+        if descriptors is not None:
+            if not isinstance(descriptors, list) or not (1 <= len(descriptors) <= 5):
+                raise ValidationError("Face descriptors must contain between 1 and 5 templates.")
+            clean_list = [_validate_face_descriptor(item) for item in descriptors]
+            payload_str: str | None = json.dumps(clean_list)
+            tpl_count = len(clean_list)
+        elif descriptor is not None:
+            vec = _validate_face_descriptor(descriptor)
+            payload_str = json.dumps(vec)
+            tpl_count = 1
+        else:
+            payload_str = None
+            tpl_count = 0
         with self.db.session() as s:
             st = s.get(Student, student_id)
             if st is None:
@@ -259,13 +297,14 @@ class StudentService(BaseService):
             pred = scope.student_filter(s, p)
             if pred is not None and s.scalar(select(Student.id).where(Student.id == st.id, pred)) is None:
                 raise PermissionDeniedError("You can only manage your own students.")
-            if vec is None:
+            if payload_str is None:
                 st.face_descriptor = None
                 self.audit(s, "student.face_cleared", principal=p, entity_type="student", entity_id=st.id)
             else:
-                st.face_descriptor = json.dumps(vec)
-                self.audit(s, "student.face_enrolled", principal=p, entity_type="student", entity_id=st.id)
-            return {"ok": True, "student_id": st.id, "has_face": bool(st.face_descriptor)}
+                st.face_descriptor = payload_str
+                self.audit(s, "student.face_enrolled", principal=p, entity_type="student", entity_id=st.id,
+                           details={"templates": tpl_count})
+            return {"ok": True, "student_id": st.id, "has_face": bool(st.face_descriptor), "templates": tpl_count}
 
     def profile(self, student_id: int | None = None) -> dict:
         """Full profile. ``None`` resolves the signed-in student's own record."""

@@ -2571,7 +2571,7 @@ async function api(path, opts = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401 && path !== '/auth/login' && path !== '/auth/status') {
+    if (res.status === 401 && !path.startsWith('/auth/login') && path !== '/auth/status') {
       resetSessionState(); showAuth();
     }
     throw new Error(localizeMsg(data.error || 'Request failed'));
@@ -3355,8 +3355,12 @@ async function toggleAuthFaceCam() {
     if (hint) hint.textContent = ar ? 'جارٍ تحميل محرك بصمة الوجه...' : 'Loading Face ID engine...';
     await ensureFaceApi(msg => { if (hint && _authFaceStream) hint.textContent = msg; });
     if (!_authFaceStream) return;
+    // Brief warm-up so mobile/laptop auto-exposure and autofocus settle before capturing descriptors
+    await new Promise(r => setTimeout(r, 350));
+    if (!_authFaceStream) return;
     if (hint) hint.textContent = ar ? 'انظر مباشرةً للكاميرا بإضاءة واضحة...' : 'Look directly at the camera...';
-    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.55 });
+    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.58 });
+    const samples = [];
     let last = 0, busy = false;
     const tick = now => {
       if (!_authFaceStream) return;
@@ -3366,11 +3370,22 @@ async function toggleAuthFaceCam() {
         window.faceapi.detectSingleFace(vid, opts).withFaceLandmarks(true).withFaceDescriptor()
           .then(hit => {
             if (!_authFaceStream) return;
-            if (hit && hit.descriptor) {
-              const vec = Array.from(hit.descriptor, x => Math.round(x * 100000) / 100000);
-              stopAuthFaceCam();
-              submitFaceLogin(vec);
+            if (!hit || !hit.descriptor) return;
+            const minFaceW = Math.min(100, vid.videoWidth * 0.20);
+            if (hit.detection.box.width < minFaceW) {
+              if (hint) hint.textContent = ar ? 'اقترب قليلاً من الكاميرا...' : 'Move slightly closer to the camera...';
+              return;
             }
+            samples.push(hit.descriptor);
+            if (samples.length < 3) {
+              if (hint) hint.textContent = ar ? `جارٍ قراءة الوجه (${samples.length}/3)...` : `Scanning face (${samples.length}/3)...`;
+              return;
+            }
+            const avg = new Array(128).fill(0);
+            for (const sp of samples) { for (let k = 0; k < 128; k++) avg[k] += sp[k]; }
+            const vec = avg.map(x => Math.round((x / samples.length) * 100000) / 100000);
+            stopAuthFaceCam();
+            submitFaceLogin(vec);
           })
           .catch(() => {})
           .finally(() => { busy = false; });
@@ -5635,6 +5650,8 @@ async function renderScanner() {
   if (mode === 'camera') populateCameraList();
   if (mode === 'face') {
     _fillCameraSelect('face-cam-sel');
+    // Pre-warm Face ID models in background so Start Camera is instant
+    ensureFaceApi().catch(() => {});
     if (state.activeLectureId) {
       api(`/attendance/faces/${state.activeLectureId}`).then(d => {
         const b = document.getElementById('face-enrolled-badge');
@@ -5874,28 +5891,32 @@ async function captureAndSaveFace(studentId) {
   if (btn) btn.disabled = true;
   try {
     await ensureFaceApi(msg => { if (st) st.textContent = msg; });
-    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.55 });
+    const prompts = ar
+      ? ['اللقطة 1/3 — انظر مباشرةً للكاميرا...', 'اللقطة 2/3 — حرّك وجهك قليلاً لليمين...', 'اللقطة 3/3 — حرّك وجهك قليلاً لليسار...']
+      : ['Shot 1/3 — Look directly at camera...', 'Shot 2/3 — Turn slightly right...', 'Shot 3/3 — Turn slightly left...'];
+    const minFaceW = Math.min(110, (vid.videoWidth || 640) * 0.22);
     const samples = [];
-    for (let i = 1; i <= 3; i++) {
-      if (st) st.textContent = ar ? `جارٍ التقاط العيّنة ${i} من 3... ابقَ ثابتاً` : `Capturing sample ${i} of 3...`;
+    for (let i = 0; i < 3; i++) {
+      if (st) st.textContent = prompts[i];
       let hit = null;
-      for (let attempt = 0; attempt < 8; attempt++) {
-        hit = await window.faceapi.detectSingleFace(vid, opts).withFaceLandmarks(true).withFaceDescriptor();
-        if (hit && hit.descriptor) break;
-        await new Promise(r => setTimeout(r, 150));
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const det = await window.faceapi.detectSingleFace(vid, opts).withFaceLandmarks(true).withFaceDescriptor();
+        if (det && det.descriptor && det.detection.box.width >= minFaceW) { hit = det; break; }
+        await new Promise(r => setTimeout(r, 180));
       }
       if (!hit || !hit.descriptor) {
-        throw new Error(ar ? 'لم يتم اكتشاف وجه واضح. اقترب من الكاميرا مع إضاءة جيدة.' : 'No clear face detected.');
+        throw new Error(ar ? 'لم يتم اكتشاف وجه واضح وكافٍ. اقترب من الكاميرا مع إضاءة جيدة.' : 'No clear face detected. Move closer with good lighting.');
       }
-      samples.push(hit.descriptor);
-      if (i < 3) await new Promise(r => setTimeout(r, 250));
+      samples.push(Array.from(hit.descriptor, v => Math.round(v * 100000) / 100000));
+      playScanTone('success');
+      if (i < 2) await new Promise(r => setTimeout(r, 550));
     }
-    const avg = new Array(128).fill(0);
-    for (const s of samples) { for (let k = 0; k < 128; k++) avg[k] += s[k]; }
-    const norm = avg.map(v => Math.round((v / samples.length) * 100000) / 100000);
-    await api(`/students/${studentId}/face`, { method: 'PUT', body: { descriptor: norm } });
-    playScanTone('success');
-    toast(ar ? 'تم حفظ بصمة الوجه بنجاح!' : 'Face ID enrolled!', 'success');
+    const centroid = new Array(128).fill(0);
+    for (const s of samples) { for (let k = 0; k < 128; k++) centroid[k] += s[k]; }
+    const centroidVec = centroid.map(v => Math.round((v / samples.length) * 100000) / 100000);
+    await api(`/students/${studentId}/face`, { method: 'PUT', body: { descriptors: [centroidVec, ...samples] } });
+    toast(ar ? 'تم حفظ بصمة الوجه متعددة الزوايا بنجاح!' : 'Multi-angle Face ID enrolled!', 'success');
     closeModal();
     if (state.page === 'students') loadStudents(); else loadDepartments();
   } catch (err) {
@@ -5974,6 +5995,13 @@ async function toggleFaceScanner() {
       stream.getTracks().forEach(t => t.stop());
       return;
     }
+    try {
+      const vt = stream.getVideoTracks()[0];
+      const caps = vt?.getCapabilities?.();
+      if (caps?.focusMode?.includes('continuous')) {
+        vt.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+      }
+    } catch (_) {}
     _faceStream = stream;
     video.srcObject = _faceStream;
     await video.play();
@@ -5993,7 +6021,7 @@ async function toggleFaceScanner() {
       student_id: f.student_id,
       student_number: f.student_number,
       full_name: f.full_name,
-      vec: new Float32Array(f.descriptor),
+      vecs: (Array.isArray(f.descriptors) && f.descriptors.length ? f.descriptors : [f.descriptor]).map(v => new Float32Array(v)),
     }));
     if (badge) badge.textContent = ar ? `بصمات الشعبة: ${enrolled.length} / ${faceData?.enrolled_total ?? 0}` : `Enrolled: ${enrolled.length} / ${faceData?.enrolled_total ?? 0}`;
     if (!enrolled.length) {
@@ -6003,15 +6031,20 @@ async function toggleFaceScanner() {
     }
     if (st) { st.textContent = ar ? 'بصمة الوجه السريعة مفعّلة — قف أمام الكاميرا' : 'Fast Face ID active'; st.style.color = '#34d399'; }
 
-    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.50 });
     const ctx = overlay ? overlay.getContext('2d') : null;
+    const checkedIds = new Set();
+    const checkedNames = new Set((window._scanSnap?.feed || []).map(x => x.student));
+    const streakMap = new Map();
     let lastTick = 0, detectBusy = false;
-    const MATCH_THRESHOLD = 0.48;
+    const INSTANT_THRESHOLD = 0.46;
+    const CONFIRM_THRESHOLD = 0.54;
+    const MIN_MARGIN = 0.04;
     const FACE_DEDUP_MS = 2500;
 
     const faceLoop = (ts) => {
       if (!_faceStream) return;
-      if (!detectBusy && video.readyState >= 2 && video.videoWidth > 0 && ts - lastTick >= 70) {
+      if (!detectBusy && video.readyState >= 2 && video.videoWidth > 0 && ts - lastTick >= 65) {
         lastTick = ts;
         detectBusy = true;
         window.faceapi.detectAllFaces(video, opts).withFaceLandmarks(true).withFaceDescriptors()
@@ -6022,44 +6055,73 @@ async function toggleFaceScanner() {
               overlay.height = video.videoHeight;
             }
             ctx.clearRect(0, 0, overlay.width, overlay.height);
+            const seenInFrame = new Set();
             for (const d of dets) {
-              let best = null, bestDist = Infinity;
+              let best = null, bestDist = Infinity, secondDist = Infinity;
               for (const cand of enrolled) {
-                const dist = _euclidDist(d.descriptor, cand.vec);
-                if (dist < bestDist) { bestDist = dist; best = cand; }
+                let minD = Infinity;
+                for (const vec of cand.vecs) {
+                  const dist = _euclidDist(d.descriptor, vec);
+                  if (dist < minD) minD = dist;
+                }
+                if (minD < bestDist) { secondDist = bestDist; bestDist = minD; best = cand; }
+                else if (minD < secondDist) { secondDist = minD; }
               }
               const boxR = d.detection.box;
-              const matched = best && bestDist <= MATCH_THRESHOLD;
+              const isConfident = best && bestDist <= CONFIRM_THRESHOLD && (secondDist === Infinity || (secondDist - bestDist) >= MIN_MARGIN);
+              const alreadyDone = isConfident && (checkedIds.has(best.student_id) || checkedNames.has(best.full_name));
               ctx.lineWidth = 3;
-              ctx.strokeStyle = matched ? '#34d399' : '#fbbf24';
+              ctx.strokeStyle = alreadyDone ? '#38bdf8' : (isConfident ? '#34d399' : '#fbbf24');
               ctx.strokeRect(boxR.x, boxR.y, boxR.width, boxR.height);
-              const pct = matched ? Math.max(0, Math.min(99, Math.round((1 - bestDist) * 100))) : 0;
-              const label = matched ? `${best.full_name} (${pct}%)` : (ar ? 'غير معروف' : 'Unknown');
+              const pct = isConfident ? Math.max(0, Math.min(99, Math.round((1 - bestDist) * 100))) : 0;
+              const label = alreadyDone
+                ? `✓ ${best.full_name}`
+                : (isConfident ? `${best.full_name} (${pct}%)` : (ar ? 'غير معروف' : 'Unknown'));
               ctx.font = 'bold 16px sans-serif';
               const tw = ctx.measureText(label).width + 16;
-              ctx.fillStyle = matched ? 'rgba(16,185,129,0.88)' : 'rgba(245,158,11,0.88)';
+              ctx.fillStyle = alreadyDone ? 'rgba(56,189,248,0.88)' : (isConfident ? 'rgba(16,185,129,0.88)' : 'rgba(245,158,11,0.88)');
               ctx.fillRect(boxR.x, Math.max(0, boxR.y - 28), tw, 26);
               ctx.fillStyle = '#0b1120';
               ctx.fillText(label, boxR.x + 8, Math.max(18, boxR.y - 9));
 
-              if (matched) {
-                const dedupKey = `face:${best.student_id}`;
-                const now = Date.now();
-                const prev = _recentScans.get(dedupKey);
-                if (!prev || now - prev >= FACE_DEDUP_MS) {
-                  _recentScans.set(dedupKey, now);
-                  const vecArr = Array.from(d.descriptor, x => Math.round(x * 100000) / 100000);
-                  api('/attendance/scan-face', { method: 'POST', body: { lecture_id: lid, descriptor: vecArr } })
-                    .then(res => showScanOutcome(res, lid))
-                    .catch(err => {
-                      if (_isNetworkError(err)) {
-                        _enqueueOfflineScan({ method: 'face', lecture_id: lid, descriptor: vecArr });
-                      } else {
-                        _recentScans.delete(dedupKey);
-                      }
-                    });
+              if (isConfident && !alreadyDone) {
+                seenInFrame.add(best.student_id);
+                let shouldSubmit = bestDist <= INSTANT_THRESHOLD;
+                if (!shouldSubmit) {
+                  const stCount = (streakMap.get(best.student_id) || 0) + 1;
+                  streakMap.set(best.student_id, stCount);
+                  if (stCount >= 2) shouldSubmit = true;
+                }
+                if (shouldSubmit) {
+                  const dedupKey = `face:${best.student_id}`;
+                  const now = Date.now();
+                  const prev = _recentScans.get(dedupKey);
+                  if (!prev || now - prev >= FACE_DEDUP_MS) {
+                    _recentScans.set(dedupKey, now);
+                    const vecArr = Array.from(d.descriptor, x => Math.round(x * 100000) / 100000);
+                    api('/attendance/scan-face', { method: 'POST', body: { lecture_id: lid, descriptor: vecArr } })
+                      .then(res => {
+                        if (res && (res.ok || res.outcome === 'duplicate')) {
+                          checkedIds.add(best.student_id);
+                          checkedNames.add(best.full_name);
+                        }
+                        showScanOutcome(res, lid);
+                      })
+                      .catch(err => {
+                        if (_isNetworkError(err)) {
+                          checkedIds.add(best.student_id);
+                          checkedNames.add(best.full_name);
+                          _enqueueOfflineScan({ method: 'face', lecture_id: lid, descriptor: vecArr });
+                        } else {
+                          _recentScans.delete(dedupKey);
+                        }
+                      });
+                  }
                 }
               }
+            }
+            for (const key of streakMap.keys()) {
+              if (!seenInFrame.has(key)) streakMap.delete(key);
             }
           })
           .catch(() => {})
