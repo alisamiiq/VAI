@@ -493,6 +493,36 @@
   }
   .stu-btn-primary:disabled { opacity: 0.72; cursor: wait; transform: none; }
 
+  .stu-btn-face {
+    position: relative; overflow: hidden;
+    width: 100%; height: 48px; border-radius: 13px; border: none;
+    background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 52%, #6366f1 100%);
+    color: #ffffff; font-size: 14.5px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+    cursor: pointer;
+    box-shadow: 0 12px 30px rgba(14, 165, 233, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+    transition: transform 0.2s var(--ease-out), box-shadow 0.22s var(--ease-out), filter 0.2s ease;
+  }
+  .stu-btn-face::before {
+    content: ""; position: absolute; top: 0; left: -120%; width: 55%; height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.32), transparent);
+    transform: skewX(-20deg);
+    animation: stuBtnShine 4.2s ease-in-out 1.2s infinite;
+    pointer-events: none;
+  }
+  .stu-btn-face:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 16px 36px rgba(14, 165, 233, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+    filter: brightness(1.06);
+  }
+  .stu-btn-face:active { transform: translateY(0) scale(0.99); }
+  .stu-btn-face.cam-on {
+    background: linear-gradient(135deg, #dc2626 0%, #ef4444 100%);
+    box-shadow: 0 10px 24px rgba(239, 68, 68, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  }
+  .stu-btn-face.cam-on::before { display: none; }
+  .stu-btn-face:disabled { opacity: 0.72; cursor: wait; transform: none; }
+
   .stu-divider {
     display: flex; align-items: center; gap: 10px;
     margin: 2px 0; font-size: 11.5px; color: var(--muted);
@@ -1644,7 +1674,7 @@
       transition-duration: 0.01ms !important; scroll-behavior: auto !important;
     }
     .stu-anim, .stu-sec-anim, .stu-day-card, #app-shell.student-app .entity-card { opacity: 1 !important; transform: none !important; }
-    .stu-scan-beam, .stu-qr-ripple, .stu-btn-primary::before { display: none !important; }
+    .stu-scan-beam, .stu-qr-ripple, .stu-btn-primary::before, .stu-btn-face::before { display: none !important; }
   }
   @media (max-width: 440px) {
     .vai-card-3d { min-height: 288px; }
@@ -3078,14 +3108,9 @@ async function showAuth() {
             <div class="stu-cam-hint" id="auth-cam-hint">${ar ? 'وجّه رمز QR داخل الإطار' : 'Align QR code inside the frame'}</div>
           </div>
           <div class="stu-actions" style="margin-top:0">
-            <button type="button" id="auth-qr-cam-btn" class="stu-btn-primary" onclick="toggleAuthQrCam()">${icon('camera', 18)}<span>${ar ? 'فتح كاميرا مسح QR' : 'Scan QR with Camera'}</span></button>
-            <label class="stu-btn-secondary" id="auth-qr-upload-lbl" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.querySelector('input').click();}">
-              ${icon('image', 17)}
-              <span>${ar ? 'مسح بطاقة QR من صورة / الاستوديو' : 'Upload QR Card Image'}</span>
-              <input id="auth-qr-file-input" type="file" accept="image/*" style="display:none" onchange="scanAuthQrFromImage(this)"/>
-            </label>
+            <button type="button" id="auth-face-btn" class="stu-btn-face" onclick="toggleAuthFaceCam()">${icon('face', 18)}<span>${ar ? 'الدخول ببصمة الوجه' : 'Sign In with Face ID'}</span></button>
             <div class="stu-divider"><span>${ar ? 'أو' : 'or'}</span></div>
-            <button type="button" id="auth-face-btn" class="stu-btn-secondary" onclick="toggleAuthFaceCam()">${icon('face', 18)}<span>${ar ? 'الدخول ببصمة الوجه' : 'Sign In with Face ID'}</span></button>
+            <button type="button" id="auth-qr-cam-btn" class="stu-btn-primary" onclick="toggleAuthQrCam()">${icon('camera', 18)}<span>${ar ? 'فتح كاميرا مسح QR' : 'Scan QR with Camera'}</span></button>
           </div>
           <label class="stu-remember stu-anim stu-d4" for="qr-remember">
             <input type="checkbox" id="qr-remember" checked/>
@@ -3191,8 +3216,8 @@ async function toggleAuthQrCam() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     if (errEl) {
       errEl.textContent = ar
-        ? 'المتصفح لا يدعم الكاميرا المباشرة هنا (تأكد من فتح الموقع عبر HTTPS في Chrome/Safari أو استخدم زر «مسح من صورة / الاستوديو»).'
-        : 'Live camera is unavailable here. Open via HTTPS or use "Upload QR Image".';
+        ? 'المتصفح لا يدعم الكاميرا المباشرة هنا (تأكد من فتح الموقع عبر HTTPS في Chrome أو Safari).'
+        : 'Live camera is unavailable here. Please open via HTTPS in Chrome or Safari.';
       errEl.classList.add('show');
     }
     return;
@@ -3238,9 +3263,9 @@ async function toggleAuthQrCam() {
     stopAuthQrCam();
     const name = err?.name || '';
     let msg = ar
-      ? 'تعذّر فتح الكاميرا. اسمح بإذن الكاميرا من أيقونة القفل في شريط العنوان، أو استخدم زر «مسح من صورة / الاستوديو».'
-      : 'Camera access blocked. Allow camera permission in browser settings or use "Upload QR Image".';
-    if (name === 'NotFoundError') msg = ar ? 'لم يتم العثور على كاميرا في هذا الجهاز. استخدم «مسح من صورة / الاستوديو».' : 'No camera found.';
+      ? 'تعذّر فتح الكاميرا. اسمح بإذن الكاميرا من أيقونة القفل في شريط العنوان ثم أعد المحاولة.'
+      : 'Camera access blocked. Allow camera permission in browser settings and try again.';
+    if (name === 'NotFoundError') msg = ar ? 'لم يتم العثور على كاميرا في هذا الجهاز.' : 'No camera found on this device.';
     if (errEl) { errEl.textContent = msg; errEl.classList.add('show'); }
   }
 }
