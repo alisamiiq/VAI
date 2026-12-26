@@ -1906,6 +1906,88 @@ class TestVAICore(unittest.TestCase):
             self.svc.users.delete_user(col_admin_id)
         self.assertEqual(col["admin_username"], "col_x_mgr")
 
+    def test_instructor_account_inline_subjects_and_strict_lecture_lock(self) -> None:
+        from app.core.permissions import P
+
+        self._setup_admin()
+        self.svc.auth.login("admin", "AdminPass123")
+        self.svc.roles.save_role(None, "تدريسي", "أستاذ مادة", [
+            P.VIEW_ASSIGNED_SUBJECTS, P.MANAGE_ASSIGNED_LECTURES, P.RECORD_ATTENDANCE, P.VIEW_ATTENDANCE, P.VIEW_REPORTS,
+        ])
+        # Custom teacher role even WITH manage_lectures (no manage_users) must still be locked once assigned subjects
+        self.svc.roles.save_role(None, "تدريسي مخصص", "دور مخصص", [
+            P.MANAGE_LECTURES, P.RECORD_ATTENDANCE, P.VIEW_ATTENDANCE,
+        ])
+        self.svc.platform.create_college("College S", admin_name="Admin S", admin_username="col_s", admin_password="ColSPass1234")
+        self.svc.auth.logout()
+
+        self.svc.auth.login("col_s", "ColSPass1234")
+        roles = {r["name"]: r["id"] for r in self.svc.roles.list_roles()}
+        self.svc.sections.create_department("CS")
+        sec_s = self.svc.sections.save_section(None, "S1", "CS", [])
+        existing_sub_b = self.svc.subjects.save_subject(None, "NET101", "Networks", "", None, [sec_s])
+
+        # 1. Create Instructor A with TWO inline new subjects (auto-generated code + explicit code)
+        inst_a = self.svc.users.create_user(
+            "Dr. A", "inst_a", "InstAPass123", roles["تدريسي"],
+            new_subjects=[
+                {"name": "هياكل البيانات", "code": "", "section_ids": [sec_s]},
+                {"name": "ذكاء اصطناعي", "code": "AI301", "section_ids": [sec_s]},
+            ],
+        )
+        self.assertEqual(len(inst_a["subjects"]), 2)
+        sub_a_codes = {x["code"] for x in inst_a["subjects"]}
+        self.assertIn("AI301", sub_a_codes)
+        self.assertTrue(any(c.startswith("SUB-") for c in sub_a_codes))
+        sub_a_id = inst_a["subject_ids"][0]
+
+        # 2. Create Instructor B linking existing subject NET101
+        inst_b = self.svc.users.create_user(
+            "Dr. B", "inst_b", "InstBPass123", roles["تدريسي مخصص"],
+            subject_ids=[existing_sub_b],
+        )
+        self.assertEqual(inst_b["subject_ids"], [existing_sub_b])
+
+        # Verify list_users returns linked subjects and list_instructors includes custom roles
+        u_map = {u["username"]: u for u in self.svc.users.list_users()}
+        self.assertEqual(len(u_map["inst_a"]["subjects"]), 2)
+        inst_names = {u["username"] for u in self.svc.users.list_instructors()}
+        self.assertTrue({"inst_a", "inst_b"}.issubset(inst_names))
+        self.svc.auth.logout()
+
+        # 3. Instructor A sees ONLY their own subjects and CANNOT start lectures for Instructor B's subject
+        self.svc.auth.login("inst_a", "InstAPass123")
+        seen_a = {s["id"] for s in self.svc.subjects.list_subjects()}
+        self.assertEqual(seen_a, set(inst_a["subject_ids"]))
+        self.assertNotIn(existing_sub_b, seen_a)
+
+        # Own subject works
+        lec_a = self.svc.lectures.quick_start({"subject_id": sub_a_id, "section_id": sec_s, "attendance_timing": "start"})
+        self.assertEqual(lec_a["subject_id"], sub_a_id)
+
+        # Other instructor's subject MUST be rejected even when spoofing instructor_user_id
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.lectures.quick_start({
+                "subject_id": existing_sub_b, "section_id": sec_s, "instructor_user_id": inst_a["id"],
+            })
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.lectures.save_lecture(None, {
+                "subject_id": existing_sub_b, "section_id": sec_s, "instant": True, "instructor_user_id": inst_a["id"],
+            })
+        self.svc.auth.logout()
+
+        # 4. Custom teacher role WITH manage_lectures is STILL strictly locked to assigned subject NET101
+        self.svc.auth.login("inst_b", "InstBPass123")
+        seen_b = {s["id"] for s in self.svc.subjects.list_subjects()}
+        self.assertEqual(seen_b, {existing_sub_b})
+        lec_b = self.svc.lectures.quick_start({"subject_id": existing_sub_b, "section_id": sec_s})
+        self.assertEqual(lec_b["subject_id"], existing_sub_b)
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.lectures.quick_start({"subject_id": sub_a_id, "section_id": sec_s})
+        with self.assertRaises(PermissionDeniedError):
+            self.svc.lectures.save_lecture(None, {"subject_id": sub_a_id, "section_id": sec_s, "instant": True})
+        self.svc.auth.logout()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,7 @@ from __future__ import annotations
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.permissions import Principal
+from app.core.permissions import P, Principal
 from app.models import College, Department, Lecture, Section, Student, Subject, User, section_subjects
 
 
@@ -57,13 +57,29 @@ def own_student(s: Session, p: Principal) -> Student | None:
     return s.scalar(select(Student).where(func.lower(Student.student_number) == p.username.lower()))
 
 
+def is_subject_locked_instructor(s: Session, p: Principal) -> bool:
+    """Return True if the caller must only access/teach their own assigned subjects."""
+    if p.has(P.MANAGE_USERS):
+        return False
+    if p.is_instructor_scoped:
+        return True
+    if p.is_student_scoped:
+        return False
+    # Even if a custom teacher role was granted manage_lectures without manage_users,
+    # lock them to their assigned subjects as soon as any subject is linked to them.
+    has_assigned = s.scalar(
+        select(Subject.id).where(Subject.instructor_user_id == p.user_id, subject_tenant_filter(s, p)).limit(1)
+    )
+    return has_assigned is not None
+
+
 def subject_ids(s: Session, p: Principal) -> set[int] | None:
+    if is_subject_locked_instructor(s, p):
+        return set(s.scalars(
+            select(Subject.id).where(Subject.instructor_user_id == p.user_id, subject_tenant_filter(s, p))
+        ))
     if p.has_global_scope:
         return set(s.scalars(select(Subject.id).where(subject_tenant_filter(s, p))))
-    if p.is_instructor_scoped:
-        ids = set(s.scalars(select(Subject.id).where(Subject.instructor_user_id == p.user_id)))
-        ids |= set(s.scalars(select(Lecture.subject_id).where(Lecture.instructor_user_id == p.user_id)))
-        return ids
     if p.is_student_scoped:
         st = own_student(s, p)
         if st is None or st.section_id is None:
@@ -86,12 +102,12 @@ def section_ids(s: Session, p: Principal) -> set[int] | None:
 
 def lecture_filter(s: Session, p: Principal):
     """SQL predicate restricting ``Lecture`` rows, or ``None``."""
+    if is_subject_locked_instructor(s, p):
+        subs = subject_ids(s, p) or {-1}
+        return Lecture.subject_id.in_(subs)
     if p.has_global_scope:
         subs = subject_ids(s, p) or {-1}
         return Lecture.subject_id.in_(subs)
-    if p.is_instructor_scoped:
-        subs = subject_ids(s, p) or {-1}
-        return or_(Lecture.subject_id.in_(subs), Lecture.instructor_user_id == p.user_id)
     secs = section_ids(s, p) or {-1}
     return Lecture.section_id.in_(secs)
 
@@ -110,8 +126,8 @@ def student_filter(s: Session, p: Principal):
 
 
 def can_access_lecture(s: Session, p: Principal, lecture: Lecture) -> bool:
+    if is_subject_locked_instructor(s, p):
+        return lecture.subject_id in (subject_ids(s, p) or set())
     if p.has_global_scope:
         return lecture.subject_id in (subject_ids(s, p) or set())
-    if p.is_instructor_scoped:
-        return lecture.instructor_user_id == p.user_id or lecture.subject_id in (subject_ids(s, p) or set())
     return lecture.section_id in (section_ids(s, p) or set())

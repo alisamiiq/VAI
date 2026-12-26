@@ -100,7 +100,17 @@ class LectureService(BaseService):
                 raise ValidationError("Select a section.", field="section_id")
             if section not in subject.sections:
                 subject.sections.append(section)
-            self._require_manage(s, p, subject_id=subject.id, instructor_user_id=instructor_user_id)
+            locked_inst = scope.is_subject_locked_instructor(s, p)
+            if locked_inst or not p.has(P.MANAGE_LECTURES):
+                if subject.instructor_user_id != p.user_id:
+                    raise PermissionDeniedError("لا يمكنك إنشاء محاضرة إلا للمواد المرتبطة بحسابك فقط.")
+                instructor = s.get(User, p.user_id)
+            else:
+                self._require_manage(s, p, subject_id=subject.id, instructor_user_id=instructor_user_id)
+                instructor = (
+                    s.scalar(select(User).where(User.id == instructor_user_id, scope.user_tenant_filter(s, p)))
+                    if instructor_user_id else None
+                )
             overlap = select(Lecture.id).where(
                 Lecture.section_id == section.id, Lecture.date == day,
                 and_(Lecture.start_time < end, Lecture.end_time > start))
@@ -108,12 +118,6 @@ class LectureService(BaseService):
                 overlap = overlap.where(Lecture.id != lecture_id)
             if s.scalar(overlap) is not None:
                 raise ConflictError("This section already has a lecture during that time.", field="start_time")
-            instructor = (
-                s.scalar(select(User).where(User.id == instructor_user_id, scope.user_tenant_filter(s, p)))
-                if instructor_user_id else None
-            )
-            if instructor is None and p.is_instructor_scoped:
-                instructor = s.get(User, p.user_id)
             if lecture_id:
                 lec = self._lecture(s, lecture_id)
                 if not scope.can_access_lecture(s, p, lec):
@@ -178,15 +182,16 @@ class LectureService(BaseService):
                 raise ValidationError("Select a section.", field="section_id")
             if section not in subject.sections:
                 subject.sections.append(section)
-            if p.is_instructor_scoped and subject.instructor_user_id != p.user_id:
-                raise PermissionDeniedError("You can only start lectures for your own subjects.")
-
-            instructor = (
-                s.scalar(select(User).where(User.id == instructor_user_id, scope.user_tenant_filter(s, p)))
-                if instructor_user_id else None
-            )
-            if instructor is None and p.is_instructor_scoped:
+            locked_inst = scope.is_subject_locked_instructor(s, p)
+            if locked_inst or not p.has(P.MANAGE_LECTURES):
+                if subject.instructor_user_id != p.user_id:
+                    raise PermissionDeniedError("لا يمكنك بدء محاضرة إلا للمواد المرتبطة بحسابك فقط.")
                 instructor = s.get(User, p.user_id)
+            else:
+                instructor = (
+                    s.scalar(select(User).where(User.id == instructor_user_id, scope.user_tenant_filter(s, p)))
+                    if instructor_user_id else None
+                )
 
             # Reuse any currently active lecture for this same subject+section today if present,
             # otherwise create a fresh live session cleanly.
@@ -286,10 +291,10 @@ class LectureService(BaseService):
 
     @staticmethod
     def _require_manage(s, p: Principal, *, subject_id: int, instructor_user_id: int | None) -> None:
-        if p.has(P.MANAGE_LECTURES):
+        if p.has(P.MANAGE_LECTURES) and not scope.is_subject_locked_instructor(s, p):
             return
-        if p.has(P.MANAGE_ASSIGNED_LECTURES):
+        if p.has_any(P.MANAGE_ASSIGNED_LECTURES, P.MANAGE_LECTURES):
             assigned = scope.subject_ids(s, p) or set()
-            if subject_id in assigned or instructor_user_id == p.user_id:
+            if subject_id in assigned:
                 return
-        raise PermissionDeniedError(P.MANAGE_LECTURES)
+        raise PermissionDeniedError("لا يمكنك إدارة محاضرة لمادة غير مرتبطة بحسابك.")

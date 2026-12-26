@@ -968,8 +968,12 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     return
                 if method == "POST" and len(parts) == 2:
                     b = self._read_json()
-                    u = services.users.create_user(b.get("name", ""), b.get("username", ""),
-                                                   b.get("password", ""), int(b.get("role_id") or 0))
+                    u = services.users.create_user(
+                        b.get("name", ""), b.get("username", ""),
+                        b.get("password", ""), int(b.get("role_id") or 0),
+                        subject_ids=b.get("subject_ids"),
+                        new_subjects=b.get("new_subjects"),
+                    )
                     self._send_json(u, status=201)
                     return
                 if len(parts) >= 3 and (uid := _parse_int(parts[2])) is not None:
@@ -978,6 +982,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         self._send_json(services.users.update_user(
                             uid, b.get("name", ""), b.get("username", ""), int(b.get("role_id") or 0),
                             new_password=(b.get("password") or "").strip() or None,
+                            subject_ids=b.get("subject_ids"),
+                            new_subjects=b.get("new_subjects"),
                         ))
                         return
                     if method == "POST" and len(parts) == 4 and parts[3] == "password":

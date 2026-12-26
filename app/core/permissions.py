@@ -156,7 +156,10 @@ class Principal:
 
     @property
     def is_instructor_scoped(self) -> bool:
-        return not self.has_global_scope and self.has(P.VIEW_ASSIGNED_SUBJECTS)
+        return (
+            not self.has_global_scope
+            and self.has_any(P.VIEW_ASSIGNED_SUBJECTS, P.MANAGE_ASSIGNED_LECTURES, P.RECORD_ATTENDANCE)
+        )
 
     @property
     def is_student_scoped(self) -> bool:

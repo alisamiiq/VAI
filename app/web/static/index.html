@@ -3908,16 +3908,20 @@ async function quickStartLectureModal() {
   const depts = [...new Set(secs.map(x => x.department).filter(Boolean))].sort();
   const curUid = state.user?.user_id;
   const defTiming = cfg.attendance_timing || 'start';
+  const isAdminView = hasPerm('manage_users');
+  const noSubs = !subs.length;
   openModal(ar ? 'بدء محاضرة سريعة' : 'Quick Start Lecture', `<form id="qs-lec-form">
-    <div class="field"><label class="field-lbl">${ar ? 'الأستاذ' : 'Professor'}</label>
+    ${isAdminView ? `<div class="field"><label class="field-lbl">${ar ? 'الأستاذ' : 'Professor'}</label>
       <select name="instructor_user_id">
         <option value="">${ar ? 'تلقائي (حسب المادة / الحساب الحالي)' : 'Auto (Subject / Current Account)'}</option>
         ${instructors.map(u => `<option value="${u.id}" ${u.id===curUid?'selected':''}>${esc(u.name)} (@${esc(u.username)})</option>`).join('')}
       </select>
-    </div>
+    </div>` : ''}
     <div class="field"><label class="field-lbl">${ar ? 'المادة الدراسية *' : 'Subject *'}</label>
-      <select name="subject_id" required>
-        ${subs.length ? subs.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join('') : `<option value="">${ar ? 'أضف مادة أولًا' : 'Add a subject first'}</option>`}
+      <select name="subject_id" required ${noSubs ? 'disabled' : ''}>
+        ${noSubs
+          ? `<option value="">${ar ? 'لا توجد مواد مرتبطة بحسابك بعد' : 'No subjects assigned to your account'}</option>`
+          : subs.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join('')}
       </select>
     </div>
     <div class="split-2">
@@ -3937,7 +3941,7 @@ async function quickStartLectureModal() {
     <div class="field"><label class="field-lbl">${ar ? 'القاعة (اختياري)' : 'Room (Optional)'}</label><input name="room" placeholder="${ar ? 'مثال: قاعة B-204' : 'e.g. Hall B-204'}"/></div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
       <button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button>
-      <button class="btn btn-primary" type="submit">${ar ? 'بدء المحاضرة والماسح الآن' : 'Start Live Session Now'}</button>
+      <button class="btn btn-primary" type="submit" ${noSubs ? 'disabled' : ''}>${ar ? 'بدء المحاضرة والماسح الآن' : 'Start Live Session Now'}</button>
     </div>
   </form>`);
   const dSel = document.getElementById('qs-dept-sel'), sSel = document.getElementById('qs-sec-sel');
@@ -5432,8 +5436,9 @@ function editLecture() {
   const depts = [...new Set(secs.map(x => x.department).filter(Boolean))].sort();
   const today = new Date().toISOString().slice(0, 10);
   const ar = state.lang === 'ar';
+  const noSubs = !subs.length;
   openModal('Create Lecture', `<form id="lec-form">
-    <div class="field"><label class="field-lbl">Subject *</label><select name="subject_id" required>${subs.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join('')}</select></div>
+    <div class="field"><label class="field-lbl">Subject *</label><select name="subject_id" required ${noSubs ? 'disabled' : ''}>${noSubs ? `<option value="">${ar ? 'لا توجد مواد مرتبطة بحسابك بعد' : 'No assigned subjects'}</option>` : subs.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join('')}</select></div>
     <div class="split-2">
       <div class="field"><label class="field-lbl">Department</label><select id="lec-dept-sel"><option value="">${ar ? 'كل الأقسام' : 'All Departments'}</option>${depts.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select></div>
       <div class="field"><label class="field-lbl">Section *</label><select id="lec-sec-sel" name="section_id" required></select></div>
@@ -5450,7 +5455,7 @@ function editLecture() {
         <div class="field"><label class="field-lbl">End *</label><input id="lec-end-in" name="end_time" type="time" value="10:30"/></div></div>
     </div>
     <div class="field"><label class="field-lbl">Room</label><input name="room" placeholder="e.g. Hall B-204"/></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Lecture</button></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit" ${noSubs ? 'disabled' : ''}>Save Lecture</button></div>
   </form>`);
   const deptSel = document.getElementById('lec-dept-sel');
   const secSel = document.getElementById('lec-sec-sel');
@@ -7333,6 +7338,7 @@ async function filterUsers() {
             </div>
             <div class="record-meta">
               <span class="meta-chip">${icon('shield', 13)} ${esc(ar ? (AR_DICT[u.role] || u.role) : u.role)}</span>
+              ${(u.subjects || []).map(sj => `<span class="meta-chip" style="color:var(--cyan)">${icon('subjects', 13)} ${esc(sj.name)}</span>`).join('')}
             </div>
           </div>
         </div>
@@ -7348,27 +7354,106 @@ async function filterUsers() {
     }).join('')}
   </div>`;
 }
-function editAccountModal(id = null) {
+async function editAccountModal(id = null) {
   const ar = state.lang === 'ar';
+  const isDev = !!state.user?.is_platform_developer;
   const u = id ? (window._usersCache || []).find(x => x.id === id) : null;
   const roles = (window._rolesCache || []).filter(r => r.name !== 'Student');
+  const [allSubs, allSecs] = isDev ? [[], []] : await Promise.all([
+    api('/subjects').catch(() => []),
+    api('/sections').catch(() => []),
+  ]);
+  const linkedSet = new Set((u?.subject_ids || []).map(Number));
+  const pendingNew = [];
+
   openModal(u ? (ar ? 'تعديل الحساب' : 'Edit Account') : (ar ? 'إضافة حساب' : 'Add Account'), `<form id="acc-form">
-    <div class="field"><label class="field-lbl">Name *</label><input name="name" required value="${esc(u?.name||'')}" placeholder="e.g. Ahmed Ali"/></div>
-    <div class="field"><label class="field-lbl">Username *</label><input name="username" required value="${esc(u?.username||'')}" placeholder="e.g. ahmed"/></div>
-    <div class="field"><label class="field-lbl">${u ? 'New Password (Optional)' : 'Password *'}</label>
-      <div style="display:flex;gap:6px"><input id="acc-pw-in" name="password" type="password" ${u?'':'required'} autocomplete="new-password" placeholder="Min 8 chars, mixed"/>
+    <div class="field"><label class="field-lbl">${ar ? 'الاسم *' : 'Name *'}</label><input name="name" required value="${esc(u?.name||'')}" placeholder="${ar ? 'مثال: د. أحمد علي' : 'e.g. Ahmed Ali'}"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'اسم المستخدم *' : 'Username *'}</label><input name="username" required value="${esc(u?.username||'')}" placeholder="e.g. ahmed"/></div>
+    <div class="field"><label class="field-lbl">${u ? (ar ? 'كلمة مرور جديدة (اختياري)' : 'New Password (Optional)') : (ar ? 'كلمة المرور *' : 'Password *')}</label>
+      <div style="display:flex;gap:6px"><input id="acc-pw-in" name="password" type="password" ${u?'':'required'} autocomplete="new-password" placeholder="${ar ? '8 أحرف وأرقام على الأقل' : 'Min 8 chars, mixed'}"/>
       <button type="button" class="btn btn-ghost btn-sm" onclick="const p=document.getElementById('acc-pw-in');const sh=p.type==='password';p.type=sh?'text':'password';this.textContent=sh?(state.lang==='ar'?'إخفاء':'Hide'):(state.lang==='ar'?'إظهار':'Show')">${ar?'إظهار':'Show'}</button></div>
     </div>
-    <div class="field"><label class="field-lbl">Role *</label><select name="role_id" ${u && state.user?.user_id===u.id ? 'disabled' : ''}>${roles.map(r => `<option value="${r.id}" ${u?.role_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">${u?'Save Changes':'Create Account'}</button></div>
+    <div class="field"><label class="field-lbl">${ar ? 'الدور *' : 'Role *'}</label><select name="role_id" ${u && state.user?.user_id===u.id ? 'disabled' : ''}>${roles.map(r => `<option value="${r.id}" ${u?.role_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select></div>
+    ${!isDev ? `
+    <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px;display:flex;flex-direction:column;gap:10px">
+      <div style="font-size:13px;font-weight:700">${ar ? 'المواد الدراسية المرتبطة بالحساب' : 'Assigned Subjects'}</div>
+      ${allSubs.length ? `<div class="check-list" id="acc-subj-list" style="max-height:150px">
+        ${allSubs.map(sj => {
+          const otherLbl = sj.instructor_user_id && sj.instructor_user_id !== u?.id && sj.instructor && sj.instructor !== '—'
+            ? ` <span class="muted">(${esc(sj.instructor)})</span>` : '';
+          return `<label class="check-row"><input type="checkbox" name="acc_subj" value="${sj.id}" ${linkedSet.has(Number(sj.id))?'checked':''}/><span><b>${esc(sj.name)}</b> <code class="mono" style="font-size:11px">${esc(sj.code)}</code>${otherLbl}</span></label>`;
+        }).join('')}
+      </div>` : `<div class="muted" style="font-size:12px">${ar ? 'لا توجد مواد مضافة بعد — أضف المادة مباشرةً بالأسفل.' : 'No subjects yet — add one directly below.'}</div>`}
+      <div id="acc-new-subj-chips" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+      <div style="background:rgba(148,163,184,0.06);border:1px solid var(--border);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px">
+        <div style="font-size:12px;font-weight:700;color:var(--cyan)">${ar ? '+ إضافة مادة جديدة مرتبطة بهذا الحساب' : '+ Add New Subject for this Account'}</div>
+        <div class="split-2">
+          <input id="acc-new-subj-name" type="text" placeholder="${ar ? 'اسم المادة (مثال: هياكل البيانات)' : 'Subject name'}"/>
+          <input id="acc-new-subj-code" type="text" placeholder="${ar ? 'رمز المادة (اختياري)' : 'Code (optional)'}"/>
+        </div>
+        ${allSecs.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;max-height:76px;overflow-y:auto" id="acc-new-subj-secs">
+          ${allSecs.map(sc => `<label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:3px 8px;border:1px solid var(--border);border-radius:99px;cursor:pointer"><input type="checkbox" name="acc_ns_sec" value="${sc.id}"/><span>${esc(sc.label)}</span></label>`).join('')}
+        </div>` : ''}
+        <div style="display:flex;justify-content:flex-end">
+          <button type="button" class="btn btn-sm" id="acc-add-ns-btn">${ar ? '+ إضافة إلى القائمة' : '+ Queue Subject'}</button>
+        </div>
+      </div>
+    </div>` : ''}
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button><button class="btn btn-primary" type="submit">${u ? (ar ? 'حفظ التعديلات' : 'Save Changes') : (ar ? 'إنشاء الحساب' : 'Create Account')}</button></div>
   </form>`);
+
+  const renderChips = () => {
+    const host = document.getElementById('acc-new-subj-chips');
+    if (!host) return;
+    host.innerHTML = pendingNew.map((ns, i) =>
+      `<span class="meta-chip" style="color:var(--emerald);border-color:rgba(16,185,129,0.4)">${esc(ns.name)}${ns.code ? ` (${esc(ns.code)})` : ''} <button type="button" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:800;padding:0 2px" onclick="this.dispatchEvent(new CustomEvent('rmns',{bubbles:true,detail:${i}}))">×</button></span>`
+    ).join('');
+  };
+  const chipsHost = document.getElementById('acc-new-subj-chips');
+  if (chipsHost) chipsHost.addEventListener('rmns', ev => { pendingNew.splice(ev.detail, 1); renderChips(); });
+
+  const readDraftSubj = () => {
+    const nEl = document.getElementById('acc-new-subj-name');
+    const cEl = document.getElementById('acc-new-subj-code');
+    const sName = nEl?.value?.trim() || '';
+    if (!sName) return null;
+    const sCode = cEl?.value?.trim() || '';
+    const secIds = [...document.querySelectorAll('#acc-new-subj-secs input[name=acc_ns_sec]:checked')].map(c => Number(c.value));
+    if (nEl) nEl.value = '';
+    if (cEl) cEl.value = '';
+    document.querySelectorAll('#acc-new-subj-secs input[name=acc_ns_sec]').forEach(c => { c.checked = false; });
+    return { name: sName, code: sCode, section_ids: secIds };
+  };
+  const addBtn = document.getElementById('acc-add-ns-btn');
+  if (addBtn) addBtn.onclick = () => {
+    const draft = readDraftSubj();
+    if (!draft) { toast(ar ? 'اكتب اسم المادة أولاً.' : 'Enter subject name first.', 'warning'); return; }
+    pendingNew.push(draft);
+    renderChips();
+  };
+
   document.getElementById('acc-form').onsubmit = async e => {
     e.preventDefault();
     const sel = e.target.querySelector('select[name=role_id]'); const wasDis = sel?.disabled; if (sel) sel.disabled = false;
-    const fd = Object.fromEntries(new FormData(e.target));
+    const fd = {
+      name: e.target.name.value,
+      username: e.target.username.value,
+      password: e.target.password.value,
+      role_id: e.target.role_id.value,
+    };
     if (sel) sel.disabled = wasDis;
-    try { await api(u ? `/users/${u.id}` : '/users', { method: u ? 'PUT' : 'POST', body: fd }); closeModal(); toast(u ? 'Account updated.' : 'Account created.', 'success'); filterUsers(); }
-    catch (err) { modalError(err.message); }
+    if (!isDev) {
+      fd.subject_ids = [...e.target.querySelectorAll('input[name=acc_subj]:checked')].map(c => Number(c.value));
+      const draft = readDraftSubj();
+      if (draft) pendingNew.push(draft);
+      if (pendingNew.length) fd.new_subjects = pendingNew;
+    }
+    try {
+      await api(u ? `/users/${u.id}` : '/users', { method: u ? 'PUT' : 'POST', body: fd });
+      closeModal();
+      toast(u ? (ar ? 'تم تحديث الحساب والمواد.' : 'Account updated.') : (ar ? 'تم إنشاء الحساب وربط المواد.' : 'Account created.'), 'success');
+      filterUsers();
+    } catch (err) { modalError(err.message); }
   };
 }
 function changePwModal(id, username) {
