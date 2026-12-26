@@ -82,7 +82,7 @@
   button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
     outline: 2px solid var(--cyan); outline-offset: 2px;
   }
-  [dir="rtl"] .page-title, [dir="rtl"] .brand-sub { letter-spacing: 0; }
+  [dir="rtl"] *:not(code):not(.mono) { letter-spacing: 0 !important; }
   ::-webkit-scrollbar { width: 7px; height: 7px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: rgba(139, 149, 165, 0.28); border-radius: 99px; }
@@ -1611,9 +1611,10 @@
   .scan-recent-chip .rc-time { font-size: 11px; opacity: 0.78; font-weight: 600; }
 
   /* Modal */
-  .modal-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.56); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; padding: 20px; overscroll-behavior: contain; }
-  .modal-backdrop.open { display: flex; animation: fadeIn 0.16s ease; }
-  .modal-box { width: 100%; max-width: 470px; max-height: 88vh; overflow-y: auto; overscroll-behavior: contain; padding: 22px 24px; background: var(--glass-strong); border: 1px solid var(--border-strong); box-shadow: 0 20px 50px rgba(0,0,0,0.4); animation: modalPop 0.18s var(--ease-out); }
+  .modal-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(9, 13, 22, 0.28); display: none; align-items: center; justify-content: center; padding: 20px; overscroll-behavior: contain; }
+  [data-theme="light"] .modal-backdrop { background: rgba(15, 23, 42, 0.12); }
+  .modal-backdrop.open { display: flex; animation: fadeIn 0.14s ease; }
+  .modal-box { width: 100%; max-width: 470px; max-height: 88vh; overflow-y: auto; overscroll-behavior: contain; padding: 22px 24px; background: var(--glass-strong); border: 1px solid var(--border-strong); box-shadow: 0 20px 50px rgba(0,0,0,0.34); animation: modalPop 0.16s var(--ease-out); }
   .modal-box.wide { max-width: 680px; }
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
   @keyframes modalPop { from { opacity: 0; transform: scale(0.97) translateY(8px); } to { opacity: 1; transform: none; } }
@@ -1636,7 +1637,8 @@
 
   /* Mobile Top Bar & Drawer */
   .mobile-topbar { display: none; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: 12px; flex-shrink: 0; }
-  .drawer-backdrop { display: none; position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.52); }
+  .drawer-backdrop { display: none; position: fixed; inset: 0; z-index: 50; background: rgba(9, 13, 22, 0.26); }
+  [data-theme="light"] .drawer-backdrop { background: rgba(15, 23, 42, 0.12); }
   .drawer-backdrop.open { display: block; animation: fadeIn 0.16s ease; }
 
   @media (max-width: 900px) {
@@ -2075,34 +2077,34 @@
   }
   .badge { border-radius: 999px; }
 
-  /* Liquid Glass Modals & Toasts (ALL roles) */
+  /* Clean Solid Modals & Toasts (Zero full-screen blur / prevents laptop auto-dimming) */
   .modal-backdrop {
-    background: rgba(4, 8, 16, 0.48);
-    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    background: rgba(9, 13, 22, 0.28);
+    backdrop-filter: none; -webkit-backdrop-filter: none;
   }
+  [data-theme="light"] .modal-backdrop { background: rgba(15, 23, 42, 0.12); }
   .modal-box {
-    border-radius: 28px;
-    background: rgba(18, 24, 38, 0.72);
-    backdrop-filter: blur(44px) saturate(190%);
-    -webkit-backdrop-filter: blur(44px) saturate(190%);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    box-shadow: 0 30px 74px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+    border-radius: 20px;
+    background: #141b29;
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 24px 56px rgba(0, 0, 0, 0.36);
   }
   [data-theme="light"] .modal-box {
-    background: rgba(255, 255, 255, 0.78);
-    border-color: rgba(255, 255, 255, 0.94);
-    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.12), inset 0 1px 0 #ffffff;
+    background: #ffffff;
+    border-color: #e2e8f0;
+    box-shadow: 0 20px 48px rgba(15, 23, 42, 0.14);
   }
   .toast {
-    border-radius: 999px; padding: 11px 18px;
-    background: rgba(18, 24, 38, 0.78);
-    backdrop-filter: blur(32px) saturate(185%);
-    -webkit-backdrop-filter: blur(32px) saturate(185%);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    border-radius: 14px; padding: 11px 18px;
+    background: #141b29;
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
   }
   [data-theme="light"] .toast {
-    background: rgba(255, 255, 255, 0.84); border-color: rgba(255, 255, 255, 0.95);
+    background: #ffffff; border-color: #e2e8f0;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12);
   }
 
   /* Responsive Mobile Floating Topbar & Drawer (ALL roles) */
@@ -2137,55 +2139,35 @@
     .toolbar { border-radius: 20px; }
   }
 
-  /* =====================================================================
-     LUXURY LIQUID GLASS DEVELOPER CREDIT — developed By :: Ali Sami - علي سامي
-     ===================================================================== */
-  @keyframes vaiDevSheen {
-    0%, 28% { transform: translateX(-160%) skewX(-20deg); opacity: 0; }
-    42%     { opacity: 1; }
-    64%, 100% { transform: translateX(300%) skewX(-20deg); opacity: 0; }
-  }
+  /* Refined Minimal Developer Credit */
   .vai-dev-credit {
     position: relative; display: inline-flex; align-items: center; justify-content: center;
-    max-width: 100%; border-radius: 999px; overflow: hidden; user-select: text;
-    background: linear-gradient(135deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.035));
-    backdrop-filter: blur(28px) saturate(160%); -webkit-backdrop-filter: blur(28px) saturate(160%);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
-    transition: transform 0.25s var(--ease-out), border-color 0.25s ease, background 0.25s ease;
+    max-width: 100%; border-radius: 999px; user-select: text;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    transition: border-color 0.2s ease, background 0.2s ease;
   }
   .vai-dev-credit:hover {
-    transform: translateY(-1px);
-    background: linear-gradient(135deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.055));
-    border-color: rgba(255, 255, 255, 0.26);
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.18);
   }
   [data-theme="light"] .vai-dev-credit {
-    background: linear-gradient(135deg, rgba(255, 255, 255, 0.72), rgba(248, 250, 252, 0.56));
-    border-color: rgba(255, 255, 255, 0.92);
-    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.07), inset 0 1px 0 #ffffff, inset 0 -1px 0 rgba(15, 23, 42, 0.04);
+    background: rgba(15, 23, 42, 0.03);
+    border-color: rgba(15, 23, 42, 0.09);
   }
   [data-theme="light"] .vai-dev-credit:hover {
-    background: rgba(255, 255, 255, 0.88);
-    border-color: #ffffff;
+    background: rgba(15, 23, 42, 0.055);
+    border-color: rgba(15, 23, 42, 0.15);
   }
   .vai-dev-credit-inner {
-    position: relative; display: inline-flex; align-items: center; justify-content: center;
-    direction: ltr; max-width: 100%; padding: 8px 20px; border-radius: 999px; overflow: hidden;
-  }
-  .vai-dev-credit-inner::after {
-    content: ""; position: absolute; inset: 0; width: 42%; pointer-events: none; z-index: 0;
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
-    animation: vaiDevSheen 7s ease-in-out infinite;
-  }
-  [data-theme="light"] .vai-dev-credit-inner::after {
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.75), transparent);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    max-width: 100%; padding: 6px 16px; border-radius: 999px;
   }
   .vai-dev-text {
-    position: relative; z-index: 1; direction: ltr; unicode-bidi: isolate;
-    font-size: 12.2px; font-weight: 600; letter-spacing: 0.3px; line-height: 1.35;
-    white-space: nowrap; color: rgba(241, 245, 249, 0.88);
+    font-size: 12px; font-weight: 500; line-height: 1.4;
+    white-space: nowrap; color: var(--muted);
   }
-  [data-theme="light"] .vai-dev-text { color: rgba(15, 23, 42, 0.82); }
+  .vai-dev-text b, .vai-dev-name { font-weight: 700; color: var(--text-2); }
   .vai-dev-auth-foot { display: flex; justify-content: center; width: 100%; margin-top: 4px; animation: pageIn 0.45s var(--ease-out) both; }
   .vai-dev-stu-wrap { display: flex; justify-content: center; width: 100%; margin: 4px 0 2px; padding: 4px 0; }
   .vai-dev-modal-wrap { display: flex; justify-content: center; width: 100%; margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.10); }
@@ -2283,9 +2265,9 @@
     <div class="auth-stage" style="display:flex;flex-direction:column;align-items:center;gap:14px;width:100%;max-width:430px;margin:auto">
       <div class="glass auth-card" id="auth-card"></div>
       <div class="vai-dev-auth-foot">
-        <div class="vai-dev-credit" role="contentinfo" aria-label="developed By :: Ali Sami - علي سامي">
+        <div class="vai-dev-credit" role="contentinfo" aria-label="تطوير علي سامي">
           <div class="vai-dev-credit-inner">
-            <span class="vai-dev-text" dir="ltr">developed By :: Ali Sami - علي سامي</span>
+            <span class="vai-dev-text"><span class="vai-dev-lbl">تطوير</span> <span class="vai-dev-name">علي سامي</span></span>
           </div>
         </div>
       </div>
@@ -2318,7 +2300,7 @@
     <aside class="glass sidebar" id="sidebar">
       <div class="brand-box">
         <div id="sidebar-logo-slot"></div>
-        <div class="brand-sub">Verified Attendance · V1.24</div>
+        <div class="brand-sub" id="sidebar-brand-sub">نظام الحضور الذكي</div>
       </div>
       <nav class="nav-list" id="nav-list">
         <div class="nav-indicator" id="nav-indicator"></div>
@@ -2340,9 +2322,9 @@
           <button class="btn btn-ghost btn-sm" id="logout-btn" style="margin-top:10px;width:100%;justify-content:flex-start">Sign Out</button>
         </div>
         <div class="vai-dev-sidebar-wrap">
-          <div class="vai-dev-credit sb" role="contentinfo" aria-label="developed By :: Ali Sami - علي سامي">
+          <div class="vai-dev-credit sb" role="contentinfo" aria-label="تطوير علي سامي">
             <div class="vai-dev-credit-inner">
-              <span class="vai-dev-text" dir="ltr">developed By :: Ali Sami - علي سامي</span>
+              <span class="vai-dev-text"><span class="vai-dev-lbl">تطوير</span> <span class="vai-dev-name">علي سامي</span></span>
             </div>
           </div>
         </div>
@@ -2364,10 +2346,10 @@
       <section class="page" id="page-notifications"></section>
       <section class="page" id="page-accounts"></section>
       <section class="page" id="page-settings"></section>
-      <footer class="vai-app-footer" aria-label="developed By :: Ali Sami - علي سامي">
+      <footer class="vai-app-footer" aria-label="تطوير علي سامي">
         <div class="vai-dev-credit">
           <div class="vai-dev-credit-inner">
-            <span class="vai-dev-text" dir="ltr">developed By :: Ali Sami - علي سامي</span>
+            <span class="vai-dev-text"><span class="vai-dev-lbl">تطوير</span> <span class="vai-dev-name">علي سامي</span></span>
           </div>
         </div>
       </footer>
@@ -2392,9 +2374,10 @@ function vaiLogoSVG(h = 34) {
   </svg>`;
 }
 function devCreditHTML(compact = false) {
-  return `<div class="vai-dev-credit${compact ? ' compact' : ''}" role="contentinfo" aria-label="developed By :: Ali Sami - علي سامي">
+  const ar = state.lang === 'ar';
+  return `<div class="vai-dev-credit${compact ? ' compact' : ''}" role="contentinfo" aria-label="${ar ? 'تطوير علي سامي' : 'Developed by Ali Sami'}">
     <div class="vai-dev-credit-inner">
-      <span class="vai-dev-text" dir="ltr">developed By :: Ali Sami - علي سامي</span>
+      <span class="vai-dev-text"><span class="vai-dev-lbl">${ar ? 'تطوير' : 'Developed by'}</span> <span class="vai-dev-name">${ar ? 'علي سامي' : 'Ali Sami'}</span></span>
     </div>
   </div>`;
 }
@@ -3514,7 +3497,8 @@ function enterApp(user) {
   document.getElementById('u-name').textContent = user.name;
   const avEl = document.getElementById('u-avatar');
   if (avEl) avEl.textContent = (user.name || 'V').trim().charAt(0).toUpperCase();
-  document.getElementById('u-role').textContent = `${user.role} · @${user.username}`;
+  const roleDisp = state.lang === 'ar' ? (AR_DICT[user.role] || user.role) : user.role;
+  document.getElementById('u-role').textContent = `${roleDisp} · @${user.username}`;
   buildNav();
   const deptSpec = NAV_SPECS.find(x => x[0] === 'departments');
   if (deptSpec && deptSpec[3]()) refreshNavDeptTree();
@@ -7657,21 +7641,21 @@ async function loadSettings() {
         <button class="btn ${curTheme==='dark'?'btn-primary':''}" onclick="setTheme('dark');loadSettings()">${ar ? 'المظهر الداكن' : 'Dark Mode'}</button>
         <button class="btn ${curTheme==='light'?'btn-primary':''}" onclick="setTheme('light');loadSettings()">${ar ? 'المظهر الفاتح' : 'Light Mode'}</button>
       </div>
-      <div class="section-title" style="margin-bottom:10px">Language / اللغة</div>
+      <div class="section-title" style="margin-bottom:10px">${ar ? 'اللغة' : 'Language'}</div>
       <div style="display:flex;gap:10px">
-        <button class="btn ${state.lang==='ar'?'btn-primary':''}" onclick="setLang('ar')">العربية (RTL)</button>
-        <button class="btn ${state.lang==='en'?'btn-primary':''}" onclick="setLang('en')">English (LTR)</button>
+        <button class="btn ${state.lang==='ar'?'btn-primary':''}" onclick="setLang('ar')">العربية</button>
+        <button class="btn ${state.lang==='en'?'btn-primary':''}" onclick="setLang('en')">English</button>
       </div>
     </div>
     ${state.user?.role !== 'Student' ? `<div class="glass" style="padding:20px;max-width:680px">
-      <div class="section-title" style="margin-bottom:12px">Account Security — Change Password</div>
+      <div class="section-title" style="margin-bottom:12px">${ar ? 'أمان الحساب وتغيير كلمة المرور' : 'Account Security'}</div>
       <form id="self-pw-form">
-        <div class="field"><label class="field-lbl">Current Password *</label><input name="current" type="password" required autocomplete="current-password"/></div>
+        <div class="field"><label class="field-lbl">${ar ? 'كلمة المرور الحالية *' : 'Current Password *'}</label><input name="current" type="password" required autocomplete="current-password"/></div>
         <div class="split-2">
-          <div class="field"><label class="field-lbl">New Password *</label><input name="password" type="password" required autocomplete="new-password" placeholder="Min 8 chars, mixed"/></div>
-          <div class="field"><label class="field-lbl">Confirm Password *</label><input name="confirm" type="password" required autocomplete="new-password"/></div>
+          <div class="field"><label class="field-lbl">${ar ? 'كلمة المرور الجديدة *' : 'New Password *'}</label><input name="password" type="password" required autocomplete="new-password" placeholder="${ar ? '8 أحرف وأرقام على الأقل' : 'Min 8 chars, mixed'}"/></div>
+          <div class="field"><label class="field-lbl">${ar ? 'تأكيد كلمة المرور *' : 'Confirm Password *'}</label><input name="confirm" type="password" required autocomplete="new-password"/></div>
         </div>
-        <button class="btn btn-primary" type="submit">Update Password</button>
+        <button class="btn btn-primary" type="submit">${ar ? 'تحديث كلمة المرور' : 'Update Password'}</button>
       </form>
     </div>` : ''}
     ${isDev ? `<div class="glass" style="padding:20px;max-width:680px">
@@ -7689,32 +7673,32 @@ async function loadSettings() {
       <form id="set-form">
         ${isCol ? `<div class="field"><label class="field-lbl">${ar ? 'اسم الكلية' : 'College Name'}</label><input name="college_name" value="${esc(cfg.college_name || '')}" placeholder="${ar ? 'مثال: كلية الهندسة — الدراسة الصباحية' : 'e.g. College of Engineering'}"/></div>
         <div class="field"><label class="field-lbl">${ar ? 'اسم الجامعة (اختياري)' : 'University Name (optional)'}</label><input name="university_name" value="${esc(cfg.university_name || '')}" placeholder="${ar ? 'مثال: جامعة الفرات الأوسط التقنية' : 'e.g. University Name'}"/></div>` : ''}
-        <div class="field"><label class="field-lbl">Default Department</label><input name="department_name" value="${esc(cfg.department_name)}"/></div>
-        <div class="field"><label class="field-lbl">Attendance Recording Timing</label>
+        <div class="field"><label class="field-lbl">${ar ? 'القسم الافتراضي' : 'Default Department'}</label><input name="department_name" value="${esc(cfg.department_name)}"/></div>
+        <div class="field"><label class="field-lbl">${ar ? 'توقيت تسجيل الحضور' : 'Attendance Recording Timing'}</label>
           <select id="att-timing-sel" name="attendance_timing" onchange="syncLateTiming()">
-            <option value="start" ${(cfg.attendance_timing||'start')==='start'?'selected':''}>At Start of Lecture (Apply Late Threshold)</option>
-            <option value="end" ${cfg.attendance_timing==='end'?'selected':''}>At End of Lecture / Exit (Disable Late Threshold)</option>
+            <option value="start" ${(cfg.attendance_timing||'start')==='start'?'selected':''}>${ar ? 'بداية المحاضرة (مع احتساب التأخير)' : 'At Start of Lecture'}</option>
+            <option value="end" ${cfg.attendance_timing==='end'?'selected':''}>${ar ? 'نهاية المحاضرة (بدون تأخير)' : 'At End of Lecture'}</option>
           </select>
         </div>
         <div class="split-2">
-          <div class="field"><label class="field-lbl">Late Threshold (min)</label><input id="late-min-in" name="late_threshold_minutes" type="number" value="${cfg.late_threshold_minutes}"/><div id="late-note" class="muted" style="font-size:11px;margin-top:4px;display:none">Late threshold is disabled when recording attendance at lecture exit.</div></div>
+          <div class="field"><label class="field-lbl">${ar ? 'حد التأخير (بالدقائق)' : 'Late Threshold (min)'}</label><input id="late-min-in" name="late_threshold_minutes" type="number" value="${cfg.late_threshold_minutes}"/><div id="late-note" class="muted" style="font-size:11px;margin-top:4px;display:none">${ar ? 'تم تعطيل احتساب التأخير عند التسجيل في نهاية المحاضرة.' : 'Disabled when recording at lecture exit.'}</div></div>
         </div>
-        <button class="btn btn-primary" type="submit">Save Settings</button>
+        <button class="btn btn-primary" type="submit">${ar ? 'حفظ الإعدادات' : 'Save Settings'}</button>
       </form>
     </div>` : ''}
     ${showSync ? `<div class="glass" style="padding:20px;max-width:680px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap">
-        <div class="section-title">Cloud Sync (Offline-First)</div>
+        <div class="section-title">${ar ? 'المزامنة السحابية' : 'Cloud Sync'}</div>
         <div id="sync-status-pill">${syncBadge}</div>
       </div>
       <form id="sync-form">
         ${syncSt.preconfigured
-          ? `<div class="muted" style="margin-bottom:10px;color:var(--emerald);font-weight:600">${ar ? 'متصل تلقائيًا بقاعدة البيانات السحابية (مُعدّ مسبقًا داخل التطبيق).' : 'Pre-configured cloud database connection is active.'}</div>`
-          : `<div class="field"><label class="field-lbl">Cloud Database URL (Neon / PostgreSQL)</label><input id="sync-url-in" name="cloud_sync_url" type="password" autocomplete="off" value="${esc(cfg.cloud_sync_url || '')}" placeholder="postgresql://user:pass@host/neondb?sslmode=require"/></div>`}
-        <label class="check-row" style="margin-bottom:12px"><input id="sync-auto-cb" type="checkbox" ${cfg.auto_sync ? 'checked' : ''}/><span>Auto-sync in background every 60 seconds when online</span></label>
+          ? `<div class="muted" style="margin-bottom:10px;color:var(--emerald);font-weight:600">${ar ? 'متصل تلقائياً بقاعدة البيانات السحابية.' : 'Cloud database connection is active.'}</div>`
+          : `<div class="field"><label class="field-lbl">${ar ? 'رابط قاعدة البيانات السحابية' : 'Cloud Database URL'}</label><input id="sync-url-in" name="cloud_sync_url" type="password" autocomplete="off" value="${esc(cfg.cloud_sync_url || '')}" placeholder="postgresql://user:pass@host/db?sslmode=require"/></div>`}
+        <label class="check-row" style="margin-bottom:12px"><input id="sync-auto-cb" type="checkbox" ${cfg.auto_sync ? 'checked' : ''}/><span>${ar ? 'مزامنة تلقائية كل دقيقة عند توفر الإنترنت' : 'Auto-sync every 60 seconds when online'}</span></label>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-          <button class="btn btn-primary" type="submit">Save Sync Settings</button>
-          <button type="button" id="sync-now-btn" class="btn btn-emerald" onclick="runManualSync()">Sync Now</button>
+          <button class="btn btn-primary" type="submit">${ar ? 'حفظ الإعدادات' : 'Save Sync Settings'}</button>
+          <button type="button" id="sync-now-btn" class="btn btn-emerald" onclick="runManualSync()">${ar ? 'مزامنة الآن' : 'Sync Now'}</button>
           <span id="sync-meta" class="muted" style="font-size:11.5px">${syncSt.last_sync_at ? (ar ? 'آخر مزامنة: ' : 'Last sync: ') + esc(String(syncSt.last_sync_at).replace('T',' ').slice(0,19)) : ''}</span>
         </div>
       </form>
@@ -7730,7 +7714,7 @@ async function loadSettings() {
       </div>
       <form id="tg-form">
         <div class="field"><label class="field-lbl">${ar ? 'توكن البوت (BotFather)' : 'Bot Token (@BotFather)'}</label><input id="tg-token-in" type="password" autocomplete="off" value="${esc(cfg.telegram_bot_token || '')}" placeholder="123456789:ABCdef..."/></div>
-        <div class="field"><label class="field-lbl">${ar ? 'معرّف المطور (Chat ID)' : 'Developer Chat ID'}</label><input id="tg-admin-cid-in" type="text" value="${esc(cfg.telegram_admin_chat_id || '')}" placeholder="e.g. 123456789"/></div>
+        <div class="field"><label class="field-lbl">${ar ? 'معرّف المطور (Chat ID)' : 'Developer Chat ID'}</label><input id="tg-admin-cid-in" type="text" value="${esc(cfg.telegram_admin_chat_id || '')}" placeholder="${ar ? 'مثال: 123456789' : '123456789'}"/></div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
           <button class="btn btn-primary" type="submit">${ar ? 'حفظ وتفعيل البوت' : 'Save & Activate Bot'}</button>
           <button type="button" class="btn" onclick="openStudentTelegramBot(this)">${icon('send', 14)} <span>${ar ? 'ربط حسابي ببوت تيليجرام' : 'Connect My Account'}</span></button>
@@ -7753,12 +7737,12 @@ async function loadSettings() {
       <div id="tg-status-box" class="muted" style="margin-top:12px;font-size:12px"></div>
     </div>` : ''}
     ${showBackup ? `<div class="glass" style="padding:20px;max-width:680px">
-      <div class="section-title" style="margin-bottom:12px">Backup & Portability</div>
+      <div class="section-title" style="margin-bottom:12px">${ar ? 'النسخ الاحتياطي وتصدير البيانات' : 'Backup & Export'}</div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
-        ${isDev && syncSt?.is_local_sqlite ? `<button class="btn btn-emerald" onclick="api('/backup/db',{method:'POST'}).then(r=>toast((state.lang==='ar'?'تم حفظ النسخة الاحتياطية: ':'Backup saved: ')+r.file,'success')).catch(e=>toast(e.message,'error'))">Backup Database</button>` : ''}
-        ${hasPerm('export_excel') && !isDev ? `<a class="btn btn-primary" href="/api/reports/excel-all" download>Export All Data (.xlsx)</a>` : ''}
-        <a class="btn" href="/api/backup/json" download>Export JSON</a>
-        <label class="btn" style="cursor:pointer">Import JSON<input type="file" accept=".json" style="display:none" onchange="importJsonFile(this)"/></label>
+        ${isDev && syncSt?.is_local_sqlite ? `<button class="btn btn-emerald" onclick="api('/backup/db',{method:'POST'}).then(r=>toast((state.lang==='ar'?'تم حفظ النسخة الاحتياطية: ':'Backup saved: ')+r.file,'success')).catch(e=>toast(e.message,'error'))">${ar ? 'نسخ احتياطي للقاعدة' : 'Backup Database'}</button>` : ''}
+        ${hasPerm('export_excel') && !isDev ? `<a class="btn btn-primary" href="/api/reports/excel-all" download>${ar ? 'تصدير البيانات (Excel)' : 'Export Excel'}</a>` : ''}
+        <a class="btn" href="/api/backup/json" download>${ar ? 'تصدير JSON' : 'Export JSON'}</a>
+        <label class="btn" style="cursor:pointer">${ar ? 'استيراد JSON' : 'Import JSON'}<input type="file" accept=".json" style="display:none" onchange="importJsonFile(this)"/></label>
       </div>
     </div>` : ''}
     ${!isDev && showPolicy ? `<div class="glass" style="padding:20px;max-width:680px;border:1px solid rgba(239,68,68,0.28)">
@@ -7773,7 +7757,7 @@ async function loadSettings() {
     <div class="glass credits-pulse" style="padding:20px;max-width:680px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px">
         <div class="section-title">${ar ? 'فريق العمل' : 'Team'}</div>
-        <span class="badge b-scheduled">VAI V1.24</span>
+        <span class="badge b-scheduled">${ar ? 'الإصدار 1.24' : 'Version 1.24'}</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:10px">
         <div style="padding:10px 14px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.2)">
@@ -8137,6 +8121,19 @@ function setLang(lang) {
   if (loBtn) loBtn.textContent = ar ? 'تسجيل الخروج' : 'Sign Out';
   const pwaBtn = document.getElementById('pwa-install-btn');
   if (pwaBtn) pwaBtn.textContent = ar ? 'تثبيت التطبيق' : 'Install App';
+  const brandSub = document.getElementById('sidebar-brand-sub');
+  if (brandSub) brandSub.textContent = ar ? 'نظام الحضور الذكي' : 'Verified Attendance';
+  document.querySelectorAll('.vai-dev-credit').forEach(el => {
+    el.setAttribute('aria-label', ar ? 'تطوير علي سامي' : 'Developed by Ali Sami');
+    const lbl = el.querySelector('.vai-dev-lbl');
+    const nm = el.querySelector('.vai-dev-name');
+    if (lbl) lbl.textContent = ar ? 'تطوير' : 'Developed by';
+    if (nm) nm.textContent = ar ? 'علي سامي' : 'Ali Sami';
+  });
+  if (state.user) {
+    const uRole = document.getElementById('u-role');
+    if (uRole) uRole.textContent = `${ar ? (AR_DICT[state.user.role] || state.user.role) : state.user.role} · @${state.user.username}`;
+  }
   setTheme(document.documentElement.getAttribute('data-theme') || 'dark');
   if (state.user) { buildNav(); navigate(state.page); }
   else if (document.getElementById('auth-screen').classList.contains('active')) { showAuth(); }
