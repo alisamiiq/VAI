@@ -2265,9 +2265,9 @@
     <div class="auth-stage" style="display:flex;flex-direction:column;align-items:center;gap:14px;width:100%;max-width:430px;margin:auto">
       <div class="glass auth-card" id="auth-card"></div>
       <div class="vai-dev-auth-foot">
-        <div class="vai-dev-credit" role="contentinfo" aria-label="تطوير علي سامي">
+        <div class="vai-dev-credit" role="contentinfo" aria-label="علي سامي Developed by Ali Sami">
           <div class="vai-dev-credit-inner">
-            <span class="vai-dev-text"><span class="vai-dev-lbl">تطوير</span> <span class="vai-dev-name">علي سامي</span></span>
+            <span class="vai-dev-text"><span class="vai-dev-name">علي سامي</span> <span class="vai-dev-lbl" dir="ltr">Developed by Ali Sami</span></span>
           </div>
         </div>
       </div>
@@ -2322,9 +2322,9 @@
           <button class="btn btn-ghost btn-sm" id="logout-btn" style="margin-top:10px;width:100%;justify-content:flex-start">Sign Out</button>
         </div>
         <div class="vai-dev-sidebar-wrap">
-          <div class="vai-dev-credit sb" role="contentinfo" aria-label="تطوير علي سامي">
+          <div class="vai-dev-credit sb" role="contentinfo" aria-label="علي سامي Developed by Ali Sami">
             <div class="vai-dev-credit-inner">
-              <span class="vai-dev-text"><span class="vai-dev-lbl">تطوير</span> <span class="vai-dev-name">علي سامي</span></span>
+              <span class="vai-dev-text"><span class="vai-dev-name">علي سامي</span> <span class="vai-dev-lbl" dir="ltr">Developed by Ali Sami</span></span>
             </div>
           </div>
         </div>
@@ -2346,10 +2346,10 @@
       <section class="page" id="page-notifications"></section>
       <section class="page" id="page-accounts"></section>
       <section class="page" id="page-settings"></section>
-      <footer class="vai-app-footer" aria-label="تطوير علي سامي">
+      <footer class="vai-app-footer" aria-label="علي سامي Developed by Ali Sami">
         <div class="vai-dev-credit">
           <div class="vai-dev-credit-inner">
-            <span class="vai-dev-text"><span class="vai-dev-lbl">تطوير</span> <span class="vai-dev-name">علي سامي</span></span>
+            <span class="vai-dev-text"><span class="vai-dev-name">علي سامي</span> <span class="vai-dev-lbl" dir="ltr">Developed by Ali Sami</span></span>
           </div>
         </div>
       </footer>
@@ -2374,10 +2374,9 @@ function vaiLogoSVG(h = 34) {
   </svg>`;
 }
 function devCreditHTML(compact = false) {
-  const ar = state.lang === 'ar';
-  return `<div class="vai-dev-credit${compact ? ' compact' : ''}" role="contentinfo" aria-label="${ar ? 'تطوير علي سامي' : 'Developed by Ali Sami'}">
+  return `<div class="vai-dev-credit${compact ? ' compact' : ''}" role="contentinfo" aria-label="علي سامي Developed by Ali Sami">
     <div class="vai-dev-credit-inner">
-      <span class="vai-dev-text"><span class="vai-dev-lbl">${ar ? 'تطوير' : 'Developed by'}</span> <span class="vai-dev-name">${ar ? 'علي سامي' : 'Ali Sami'}</span></span>
+      <span class="vai-dev-text"><span class="vai-dev-name">علي سامي</span> <span class="vai-dev-lbl" dir="ltr">Developed by Ali Sami</span></span>
     </div>
   </div>`;
 }
@@ -8124,11 +8123,11 @@ function setLang(lang) {
   const brandSub = document.getElementById('sidebar-brand-sub');
   if (brandSub) brandSub.textContent = ar ? 'نظام الحضور الذكي' : 'Verified Attendance';
   document.querySelectorAll('.vai-dev-credit').forEach(el => {
-    el.setAttribute('aria-label', ar ? 'تطوير علي سامي' : 'Developed by Ali Sami');
+    el.setAttribute('aria-label', 'علي سامي Developed by Ali Sami');
     const lbl = el.querySelector('.vai-dev-lbl');
     const nm = el.querySelector('.vai-dev-name');
-    if (lbl) lbl.textContent = ar ? 'تطوير' : 'Developed by';
-    if (nm) nm.textContent = ar ? 'علي سامي' : 'Ali Sami';
+    if (nm) nm.textContent = 'علي سامي';
+    if (lbl) lbl.textContent = 'Developed by Ali Sami';
   });
   if (state.user) {
     const uRole = document.getElementById('u-role');

@@ -48,7 +48,7 @@ _COMMANDS = [
 ]
 
 
-_DEV_CREDIT_TG = "\n\nتطوير: <b>علي سامي</b>"
+_DEV_CREDIT_TG = "\n\n<b>علي سامي Developed by Ali Sami</b>"
 
 
 def _esc(val: Any) -> str:
