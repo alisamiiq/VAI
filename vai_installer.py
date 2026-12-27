@@ -547,7 +547,6 @@ _INSTALLER_HTML = f"""<!DOCTYPE html>
       <div class="title">مثبّت نظام VAI — الإصدار {APP_VERSION}</div>
       <div class="pill-row">
         <span class="pill green"><span class="dot-live"></span>متصل بالسحابة · يعمل بدون إنترنت</span>
-        <span class="pill" dir="ltr">{CLOUD_URL_DISPLAY}</span>
       </div>
     </div>
 
