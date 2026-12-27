@@ -3049,6 +3049,17 @@ async function showAuth() {
   let status;
   try {
     status = await api('/auth/status');
+    if (status && status.desktop_mode && !window._vaiDesktopPingStarted) {
+      window._vaiDesktopPingStarted = true;
+      setInterval(() => fetch('/api/desktop-ping').catch(() => {}), 5000);
+      window.addEventListener('pagehide', () => {
+        try {
+          fetch('/api/desktop-bye', { method: 'POST', headers: { 'X-VAI-CSRF': '1' }, body: '{}', keepalive: true }).catch(() => {});
+        } catch (_) {
+          try { navigator.sendBeacon('/api/desktop-bye', '{}'); } catch (__) {}
+        }
+      });
+    }
   } catch (err) {
     screen.classList.remove('student-portal');
     card.classList.remove('student-card', 'is-success');

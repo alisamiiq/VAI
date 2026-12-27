@@ -150,6 +150,30 @@ class InstallerState:
         self.install_dir = str(_default_install_dir())
         self.auto_launch = True
         self.launched = False
+        self.started_at = time.monotonic()
+        self.connected = False
+        self.last_ping_at: float | None = None
+        self.bye_at: float | None = None
+
+    def mark_alive(self) -> None:
+        with self.lock:
+            self.connected = True
+            self.last_ping_at = time.monotonic()
+            self.bye_at = None
+
+    def mark_bye(self) -> None:
+        with self.lock:
+            self.bye_at = time.monotonic()
+
+    def lifecycle(self) -> dict:
+        with self.lock:
+            return {
+                "phase": self.phase,
+                "started_at": self.started_at,
+                "connected": self.connected,
+                "last_ping_at": self.last_ping_at,
+                "bye_at": self.bye_at,
+            }
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -708,6 +732,10 @@ async function cancelInstaller() {{
 }}
 
 loadStatus();
+setInterval(() => fetch('/api/ping').catch(() => {{}}), 2000);
+window.addEventListener('pagehide', () => {{
+  try {{ navigator.sendBeacon('/api/bye', '{{}}'); }} catch (_) {{}}
+}});
 </script>
 </body>
 </html>
@@ -762,9 +790,15 @@ def main() -> int:
                 return {}
 
         def do_GET(self):
+            if self.path.startswith("/api/ping"):
+                state.mark_alive()
+                self._send_json({"ok": True})
+                return
             if self.path.startswith("/api/status"):
+                state.mark_alive()
                 self._send_json(state.snapshot())
                 return
+            state.mark_alive()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(html_bytes)))
@@ -798,6 +832,10 @@ def main() -> int:
                 self._send_json({"ok": True})
                 threading.Timer(0.25, stop_event.set).start()
                 return
+            if self.path == "/api/bye":
+                state.mark_bye()
+                self._send_json({"ok": True})
+                return
             if self.path == "/api/cancel":
                 self._send_json({"ok": True})
                 threading.Timer(0.15, stop_event.set).start()
@@ -813,6 +851,23 @@ def main() -> int:
     url = f"http://127.0.0.1:{port}/"
     srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
     srv_thread.start()
+
+    # Wait until the local HTTP server is actively accepting connections before spawning Edge/Chrome
+    import urllib.request as _ureq
+    ready_deadline = time.monotonic() + 5.0
+    while time.monotonic() < ready_deadline:
+        try:
+            with _ureq.urlopen(f"{url}api/status", timeout=0.4) as _r:
+                if _r.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.1)
+    # Reset connected flag after self-probe so lifecycle only tracks real browser windows
+    with state.lock:
+        state.connected = False
+        state.last_ping_at = None
+        state.bye_at = None
+        state.started_at = time.monotonic()
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
@@ -837,13 +892,26 @@ def main() -> int:
                     f"--app={url}",
                     f"--user-data-dir={prof}",
                     "--window-size=780,680",
+                    "--new-window",
+                    "--disable-background-mode",
                     "--disable-features=TranslateUI",
                     "--no-first-run",
                     "--no-default-browser-check",
                 ],
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
             )
-            while proc.poll() is None and not stop_event.is_set():
+            # Do NOT exit when msedge.exe returns immediately due to Windows Startup Boost!
+            # Stay alive driven by the browser's /api/ping heartbeat and /api/bye beacon.
+            while not stop_event.is_set():
+                lc = state.lifecycle()
+                now_m = time.monotonic()
+                if lc["phase"] != "running":
+                    if lc["bye_at"] is not None and (now_m - lc["bye_at"]) >= 2.0:
+                        break
+                    if lc["connected"] and lc["last_ping_at"] is not None and (now_m - lc["last_ping_at"]) >= 15.0:
+                        break
+                    if not lc["connected"] and (now_m - lc["started_at"]) >= 90.0:
+                        break
                 time.sleep(0.25)
         else:
             import webbrowser

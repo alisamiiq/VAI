@@ -14,6 +14,7 @@ import os
 import secrets
 import tempfile
 import threading
+import time as _mono_time
 from datetime import date, datetime, time
 from email.message import Message
 from http import HTTPStatus
@@ -69,6 +70,45 @@ _CSP = (
     "frame-ancestors 'none'"
 )
 _log = logging.getLogger("vai.web")
+
+_DESKTOP_STATE: dict = {"enabled": False, "connected": False, "last_ping": 0.0, "bye_at": None}
+_DESKTOP_LOCK = threading.Lock()
+
+
+def enable_desktop_lifecycle() -> None:
+    with _DESKTOP_LOCK:
+        _DESKTOP_STATE["enabled"] = True
+        _DESKTOP_STATE["connected"] = False
+        _DESKTOP_STATE["last_ping"] = _mono_time.monotonic()
+        _DESKTOP_STATE["bye_at"] = None
+
+
+def reset_desktop_connected() -> None:
+    with _DESKTOP_LOCK:
+        _DESKTOP_STATE["connected"] = False
+        _DESKTOP_STATE["last_ping"] = _mono_time.monotonic()
+        _DESKTOP_STATE["bye_at"] = None
+
+
+def get_desktop_lifecycle_state() -> dict:
+    with _DESKTOP_LOCK:
+        return dict(_DESKTOP_STATE)
+
+
+def _touch_desktop_alive() -> None:
+    if not _DESKTOP_STATE["enabled"]:
+        return
+    with _DESKTOP_LOCK:
+        _DESKTOP_STATE["connected"] = True
+        _DESKTOP_STATE["last_ping"] = _mono_time.monotonic()
+        _DESKTOP_STATE["bye_at"] = None
+
+
+def _mark_desktop_bye() -> None:
+    if not _DESKTOP_STATE["enabled"]:
+        return
+    with _DESKTOP_LOCK:
+        _DESKTOP_STATE["bye_at"] = _mono_time.monotonic()
 
 
 def _json_default(obj):
@@ -383,10 +423,13 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 return
 
             try:
+                if _DESKTOP_STATE["enabled"] and path not in ("/api/desktop-bye", "/api/auth/status"):
+                    _touch_desktop_alive()
                 is_tg_wh = method == "POST" and (
                     path == "/api/telegram/webhook" or path.startswith("/api/telegram/webhook/")
                 )
-                if not is_tg_wh:
+                is_desk_bye = method == "POST" and path == "/api/desktop-bye"
+                if not is_tg_wh and not is_desk_bye:
                     self._verify_csrf(method)
                 self._route_api(method, path, qs)
             except VAIError as exc:
@@ -407,6 +450,16 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
 
             res = parts[1]
 
+            # ---- Desktop Window Heartbeat ----
+            if res == "desktop-ping" and method == "GET":
+                _touch_desktop_alive()
+                self._send_json({"ok": True})
+                return
+            if res == "desktop-bye" and method == "POST":
+                _mark_desktop_bye()
+                self._send_json({"ok": True})
+                return
+
             # ---- Auth & Bootstrap ----
             if res == "auth":
                 sub = parts[2] if len(parts) > 2 else ""
@@ -420,7 +473,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     except SessionExpiredError:
                         pass
                     self._send_json({"has_administrator": has_admin, "user": me,
-                                     "study_mode": self._study_mode, "cloud_mode": bridge.enabled})
+                                     "study_mode": self._study_mode, "cloud_mode": bridge.enabled,
+                                     "desktop_mode": bool(_DESKTOP_STATE["enabled"])})
                     return
                 if method == "POST" and sub == "study-mode":
                     b = self._read_json()

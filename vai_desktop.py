@@ -23,7 +23,13 @@ from app.core.config import load_config
 from app.services.base import ContextTokenStore
 from app.services.cloud_bridge import get_cloud_bridge
 from app.services.container import ServiceContainer
-from app.web.server import StudyModeRegistry, make_handler
+from app.web.server import (
+    StudyModeRegistry,
+    enable_desktop_lifecycle,
+    get_desktop_lifecycle_state,
+    make_handler,
+    reset_desktop_connected,
+)
 
 DEFAULT_CLOUD_APP_URL = "https://vaisystem.vercel.app"
 PREFERRED_PORT = 18787
@@ -85,6 +91,8 @@ def _open_app_window(url: str, profile_dir: Path) -> subprocess.Popen | None:
         f"--app={url}",
         f"--user-data-dir={profile_dir}",
         "--window-size=1360,860",
+        "--new-window",
+        "--disable-background-mode",
         "--disable-features=TranslateUI",
         "--no-first-run",
         "--no-default-browser-check",
@@ -139,6 +147,7 @@ def main() -> int:
 
     port = int(server.server_address[1])
     url = f"http://127.0.0.1:{port}/"
+    enable_desktop_lifecycle()
     thread = threading.Thread(target=server.serve_forever, daemon=True, name="vai-local-http")
     thread.start()
 
@@ -148,6 +157,8 @@ def main() -> int:
         if _probe_vai_server(port):
             break
         time.sleep(0.1)
+    reset_desktop_connected()
+    started_at = time.monotonic()
 
     stop_event = threading.Event()
 
@@ -181,7 +192,18 @@ def main() -> int:
 
         proc = _open_app_window(url, profile_dir)
         if proc is not None:
-            proc.wait()
+            # Do NOT exit when msedge.exe returns immediately due to Windows Startup Boost!
+            # Stay alive driven by the app window's /api/desktop-ping heartbeat & /api/desktop-bye beacon.
+            while not stop_event.is_set():
+                st = get_desktop_lifecycle_state()
+                now_m = time.monotonic()
+                if st["bye_at"] is not None and (now_m - st["bye_at"]) >= 4.0:
+                    break
+                if st["connected"] and (now_m - st["last_ping"]) >= 30.0:
+                    break
+                if not st["connected"] and (now_m - started_at) >= 90.0:
+                    break
+                time.sleep(0.25)
         else:
             webbrowser.open(url)
             _show_fallback_notice(url)
