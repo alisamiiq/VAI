@@ -236,6 +236,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             if length > max_bytes:
                 raise ValidationError("Request payload exceeds maximum allowed size.")
             raw = self.rfile.read(length)
+            self._body_remaining = 0
             try:
                 payload = json.loads(raw.decode("utf-8"))
             except Exception:
@@ -244,15 +245,31 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 raise ValidationError("JSON body must be an object.")
             return payload
 
+        def _drain_unread_body(self) -> bool:
+            rem = int(getattr(self, "_body_remaining", 0) or 0)
+            if rem > 0:
+                self._body_remaining = 0
+                if rem <= 65536:
+                    try:
+                        self.rfile.read(rem)
+                    except Exception:
+                        self.close_connection = True
+                else:
+                    self.close_connection = True
+            return bool(getattr(self, "close_connection", False))
+
         def _send_json(self, data, status: int = 200, *, set_cookie: str | None = None,
                        clear_cookie: bool = False, set_study_mode: str | None = None,
                        cookie_max_age: int | None = None, cookie_name: str | None = None) -> None:
+            must_close = self._drain_unread_body()
             body = json.dumps(data, ensure_ascii=False, default=_json_default).encode("utf-8")
             self.send_response(status)
             self._send_security_headers()
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if must_close:
+                self.send_header("Connection", "close")
             sec_flag = "; Secure" if self._is_https() else ""
             cname = cookie_name or (STUDENT_COOKIE_NAME if getattr(self, "_is_student_portal", False) else COOKIE_NAME)
             if set_cookie is not None:
@@ -266,11 +283,14 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             self.wfile.write(body)
 
         def _send_bytes(self, data: bytes, content_type: str, filename: str | None = None) -> None:
+            must_close = self._drain_unread_body()
             safe_ct = "".join(c for c in str(content_type or "application/octet-stream") if c not in "\r\n")
             self.send_response(200)
             self._send_security_headers()
             self.send_header("Content-Type", safe_ct)
             self.send_header("Content-Length", str(len(data)))
+            if must_close:
+                self.send_header("Connection", "close")
             if filename:
                 self.send_header("Cache-Control", "private, no-store")
                 clean_fn = "".join(c for c in str(filename) if c not in '\r\n"\\/') or "export"
@@ -299,6 +319,10 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             self._dispatch("DELETE")
 
         def _dispatch(self, method: str) -> None:
+            try:
+                self._body_remaining = max(0, int(self.headers.get("Content-Length", "0") or "0"))
+            except ValueError:
+                self._body_remaining = 0
             parsed = urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
             qs = {k: v[0] for k, v in parse_qs(parsed.query).items()}
@@ -367,6 +391,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 msg = "An unexpected server error occurred."
                 self._send_json({"error": msg}, status=500)
             finally:
+                self._drain_unread_body()
                 self._svc.ctx.tokens.set(None)
 
         def _route_api(self, method: str, path: str, qs: dict[str, str]) -> None:
@@ -596,6 +621,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     if length <= 0 or length > 15 * 1024 * 1024:
                         raise ValidationError("Invalid Excel file size.")
                     raw_xlsx = self.rfile.read(length)
+                    self._body_remaining = 0
                     self._send_json(services.students.import_from_excel(
                         raw_xlsx,
                         default_department=qs.get("department", ""),

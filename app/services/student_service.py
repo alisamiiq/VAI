@@ -429,7 +429,7 @@ class StudentService(BaseService):
             uni_name, col_name = scope.tenant_institution_names(s, p, self.ctx.settings)
             return {
                 "student": student_dict(st),
-                "university_name": uni_name or "University",
+                "university_name": uni_name or "",
                 "college_name": col_name,
                 "qr_payload": payload,
                 "qr_svg": qr_svg(payload),
@@ -458,7 +458,7 @@ class StudentService(BaseService):
             return {
                 "section": sec.name,
                 "department": sec.department.name if sec.department else "",
-                "university_name": uni_name or "University",
+                "university_name": uni_name or "",
                 "college_name": col_name,
                 "cards": cards,
             }

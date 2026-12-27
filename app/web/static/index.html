@@ -1820,7 +1820,7 @@
   }
 
   /* Pure Transparent Liquid Glass Cards across ALL pages (Refracts colors when scrolling!) */
-  .glass:not(.sidebar):not(.mobile-topbar) {
+  .glass:not(.sidebar):not(.mobile-topbar):not(.modal-box) {
     border-radius: 24px;
     background: rgba(255, 255, 255, 0.048);
     backdrop-filter: blur(34px) saturate(190%);
@@ -1829,7 +1829,7 @@
     box-shadow: 0 18px 44px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.20), inset 0 -1px 0 rgba(255, 255, 255, 0.03);
     transition: transform 0.22s var(--ease-out), background 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease;
   }
-  [data-theme="light"] .glass:not(.sidebar):not(.mobile-topbar) {
+  [data-theme="light"] .glass:not(.sidebar):not(.mobile-topbar):not(.modal-box) {
     background: rgba(255, 255, 255, 0.50);
     border: 1px solid rgba(255, 255, 255, 0.86);
     box-shadow: 0 14px 34px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 0 rgba(15, 23, 42, 0.03);
@@ -2083,15 +2083,15 @@
     backdrop-filter: none; -webkit-backdrop-filter: none;
   }
   [data-theme="light"] .modal-backdrop { background: rgba(15, 23, 42, 0.12); }
-  .modal-box {
+  .glass.modal-box, .modal-box {
     border-radius: 20px;
-    background: #141b29;
-    backdrop-filter: none; -webkit-backdrop-filter: none;
+    background: #141b29 !important;
+    backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
     border: 1px solid rgba(255, 255, 255, 0.14);
     box-shadow: 0 24px 56px rgba(0, 0, 0, 0.36);
   }
-  [data-theme="light"] .modal-box {
-    background: #ffffff;
+  [data-theme="light"] .glass.modal-box, [data-theme="light"] .modal-box {
+    background: #ffffff !important;
     border-color: #e2e8f0;
     box-shadow: 0 20px 48px rgba(15, 23, 42, 0.14);
   }
@@ -2177,6 +2177,8 @@
   .vai-dev-credit.sb .vai-dev-credit-inner { width: 100%; padding: 7px 10px; }
   .vai-dev-credit.sb .vai-dev-text { font-size: 10px; letter-spacing: 0.1px; }
   .vai-app-footer { display: flex; justify-content: center; align-items: center; width: 100%; max-width: 1220px; margin: 28px auto 6px; padding: 4px 8px 12px; }
+  @media (min-width: 901px) { .vai-app-footer, .vai-dev-stu-wrap { display: none !important; } }
+  .at-handle { direction: ltr; unicode-bidi: isolate; display: inline-block; }
   .vai-dev-credit.compact .vai-dev-credit-inner { padding: 6px 14px; }
   .vai-dev-credit.compact .vai-dev-text { font-size: 11.2px; }
   @media (max-width: 480px) {
@@ -2347,7 +2349,7 @@
       <section class="page" id="page-accounts"></section>
       <section class="page" id="page-settings"></section>
       <footer class="vai-app-footer" aria-label="علي سامي Developed by Ali Sami">
-        <div class="vai-dev-credit">
+        <div class="vai-dev-credit" role="contentinfo" aria-label="علي سامي Developed by Ali Sami">
           <div class="vai-dev-credit-inner">
             <span class="vai-dev-text"><span class="vai-dev-name">علي سامي</span> <span class="vai-dev-lbl" dir="ltr">Developed by Ali Sami</span></span>
           </div>
@@ -2445,6 +2447,21 @@ function ensureFaceApi(onStatus) {
     const loadModels = async () => {
       try {
         if (onStatus) onStatus(ar ? 'جارٍ تهيئة نماذج التعرف على الوجه (أول مرة فقط)...' : 'Loading Face ID models...');
+        const tf = window.faceapi?.tf;
+        if (tf) {
+          try { if (typeof tf.removeBackend === 'function') tf.removeBackend('wasm'); } catch (_) {}
+          if (typeof tf.setBackend === 'function') {
+            try {
+              await tf.setBackend('webgl');
+              await tf.ready();
+            } catch (_) {
+              try {
+                await tf.setBackend('cpu');
+                await tf.ready();
+              } catch (__) {}
+            }
+          }
+        }
         await Promise.all([
           window.faceapi.nets.tinyFaceDetector.loadFromUri(FACE_MODEL_URL),
           window.faceapi.nets.faceLandmark68TinyNet.loadFromUri(FACE_MODEL_URL),
@@ -2496,6 +2513,10 @@ function _euclidDist(a, b) {
 /* ---------- State & API Helper ---------- */
 const state = { user: null, page: 'dashboard', activeLectureId: null, attendanceTab: 'scanner', accountsTab: 'users', scanMode: 'camera' };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+function _localDateISO(offsetDays = 0) {
+  const d = new Date(Date.now() + offsetDays * 86400000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 const jsAttr = s => esc(JSON.stringify(String(s ?? '')));
 const hasPerm = (...ps) => !!state.user && ps.every(p => state.user.permissions.includes(p));
 const hasAny = (...ps) => !!state.user && ps.some(p => state.user.permissions.includes(p));
@@ -3497,7 +3518,7 @@ function enterApp(user) {
   const avEl = document.getElementById('u-avatar');
   if (avEl) avEl.textContent = (user.name || 'V').trim().charAt(0).toUpperCase();
   const roleDisp = state.lang === 'ar' ? (AR_DICT[user.role] || user.role) : user.role;
-  document.getElementById('u-role').textContent = `${roleDisp} · @${user.username}`;
+  document.getElementById('u-role').innerHTML = `${esc(roleDisp)} · <span class="at-handle">@${esc(user.username)}</span>`;
   buildNav();
   const deptSpec = NAV_SPECS.find(x => x[0] === 'departments');
   if (deptSpec && deptSpec[3]()) refreshNavDeptTree();
@@ -3579,7 +3600,7 @@ async function loadDashboard() {
             <div class="record-main">
               <div class="record-title-row">
                 <span class="record-title">${esc(c.name)}</span>
-                ${c.admin_username ? `<code class="mono" style="font-size:11.8px;color:var(--cyan)">@${esc(c.admin_username)}</code>` : ''}
+                ${c.admin_username ? `<code class="mono at-handle" dir="ltr" style="font-size:11.8px;color:var(--cyan)">@${esc(c.admin_username)}</code>` : ''}
                 <span class="badge ${c.is_active ? 'b-present' : 'b-disabled'}">${c.is_active ? (ar ? 'مفعّل' : 'Active') : (ar ? 'موقوف' : 'Suspended')}</span>
               </div>
               <div class="record-meta">
@@ -4168,6 +4189,14 @@ function _fmt12h(hhmm) {
   const h12 = (h % 12) || 12;
   return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${per}`;
 }
+function _fmtDateTime12h(str) {
+  const raw = String(str || '').trim();
+  if (!raw) return '—';
+  const m = raw.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})/);
+  if (!m) return raw;
+  const [, datePart, hh, mm] = m;
+  return `${datePart} · ${_fmt12h(`${String(hh).padStart(2, '0')}:${mm}`)}`;
+}
 async function loadSchedules() {
   const el = document.getElementById('page-schedules');
   const ar = state.lang === 'ar';
@@ -4194,7 +4223,7 @@ async function loadSchedules() {
     : '';
 
   el.innerHTML = `
-    <div class="${isStu ? 'page-header stu-sec-anim' : 'page-head'}">
+    <div class="page-header${isStu ? ' stu-sec-anim' : ''}">
       <div>
         <div class="page-title">${ar ? 'الجدول الأسبوعي' : 'Weekly Schedule'}</div>
         ${isStu ? `<div class="page-sub">${esc(data.department_name || '')}${data.section_name ? ' · ' + esc(data.section_name) : ''}</div>` : ''}
@@ -4263,7 +4292,7 @@ function renderScheduleDays(canEdit) {
           ${isOff ? `<span class="badge b-warning">${ar ? 'يوم أوف / لا يوجد دوام' : 'Day Off'}</span>` : `<span class="muted" style="font-size:12px">${slots.length} ${ar ? 'محاضرة' : 'lecture(s)'}</span>`}
         </div>
         ${canEdit ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;margin:0">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;margin:0;white-space:nowrap">
             <input type="checkbox" ${isOff ? 'checked' : ''} onchange="toggleScheduleDayOff('${dk}', this.checked)"/>
             <span>${ar ? 'يوم أوف (عطلة)' : 'Day Off'}</span>
           </label>
@@ -5027,12 +5056,14 @@ function buildLuxuryCardFaces(d, s, ar) {
         tip1: 'Present the front QR code to the lecture scanner to record attendance.',
         tip2: 'Use the same QR code to sign in to the VAI Student Portal.' };
   const dir = ar ? 'rtl' : 'ltr';
+  const topOrg = d.university_name || d.college_name || 'VAI';
+  const subOrg = (d.university_name && d.college_name) ? d.college_name : '';
   const front = `<div class="vai-card-face vai-card-front" dir="${dir}">
     <div style="padding:14px 18px 11px;background:rgba(15,23,42,0.45);border-bottom:1px solid rgba(226,232,240,0.10);display:flex;align-items:center;justify-content:space-between;gap:10px">
       <div style="min-width:0">
-        <div style="font-size:13.5px;font-weight:800;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(d.university_name)}</div>
+        <div style="font-size:13.5px;font-weight:800;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(topOrg)}</div>
         <div style="display:flex;align-items:center;gap:6px;margin-top:3px;flex-wrap:wrap">
-          ${d.college_name ? `<span style="font-size:11px;color:#94a3b8">${esc(d.college_name)}</span><span style="color:#475569">·</span>` : ''}
+          ${subOrg ? `<span style="font-size:11px;color:#94a3b8">${esc(subOrg)}</span><span style="color:#475569">·</span>` : ''}
           <span style="font-size:10.5px;font-weight:700;color:#38bdf8;background:rgba(56,189,248,0.14);border:1px solid rgba(56,189,248,0.32);padding:1px 8px;border-radius:99px">${lbl.title}</span>
         </div>
       </div>
@@ -5097,11 +5128,13 @@ function buildPrintableCR80Pair(d, s, ar) {
         tip1: 'Present the front QR code to the lecture scanner to record attendance.',
         tip2: 'Use the same QR code to sign in to the VAI Student Portal.' };
   const dir = ar ? 'rtl' : 'ltr';
+  const topOrg = d.university_name || d.college_name || 'VAI';
+  const subOrg = (d.university_name && d.college_name) ? d.college_name : '';
   const front = `<div class="cr80-face cr80-front" dir="${dir}">
     <div class="cr80-top">
       <div class="cr80-brand">
-        <div class="cr80-uni">${esc(d.university_name)}</div>
-        <div class="cr80-sub">${d.college_name ? `<span>${esc(d.college_name)}</span> · ` : ''}<span class="cr80-pill">${lbl.title}</span></div>
+        <div class="cr80-uni">${esc(topOrg)}</div>
+        <div class="cr80-sub">${subOrg ? `<span>${esc(subOrg)}</span> · ` : ''}<span class="cr80-pill">${lbl.title}</span></div>
       </div>
       <div class="cr80-logo">${vaiLogoSVG(17)}</div>
     </div>
@@ -5417,7 +5450,7 @@ async function loadLectures() {
 function editLecture() {
   const subs = window._subjectsCache || [], secs = window._sectionsCache || [];
   const depts = [...new Set(secs.map(x => x.department).filter(Boolean))].sort();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = _localDateISO(0);
   const ar = state.lang === 'ar';
   const noSubs = !subs.length;
   openModal('Create Lecture', `<form id="lec-form">
@@ -5472,12 +5505,19 @@ async function startLecture(id) {
   catch (e) { toast(e.message, 'error'); }
 }
 async function closeLecture(id) {
+  const ar = state.lang === 'ar';
+  const ok = await vaiConfirm(
+    ar ? 'هل أنت متأكد من إنهاء هذه المحاضرة؟ سيتم تسجيل الطلبة غير المسجلين غائباً تلقائياً.' : 'End this lecture session? Unmarked students will be automatically marked absent.',
+    { title: ar ? 'إنهاء المحاضرة' : 'End Lecture', confirmText: ar ? 'إنهاء الجلسة' : 'Close Session', danger: true }
+  );
+  if (!ok) return false;
   try {
     await api(`/lectures/${id}/close`, { method: 'POST' });
     if (Number(state.activeLectureId) === Number(id)) state.activeLectureId = null;
-    toast('Session closed.', 'info');
+    toast(ar ? 'تم إنهاء الجلسة وتسجيل الغياب التلقائي.' : 'Session closed.', 'info');
     if (state.page === 'lectures') loadLectures();
-  } catch (e) { toast(e.message, 'error'); }
+    return true;
+  } catch (e) { toast(e.message, 'error'); return false; }
 }
 async function delLecture(id) { if (!(await vaiConfirm(state.lang==='ar'?'هل أنت متأكد من حذف هذه المحاضرة؟':'Delete this lecture?'))) return; try { await api(`/lectures/${id}`, { method: 'DELETE' }); toast('Lecture deleted.', 'warning'); loadLectures(); } catch (e) { toast(e.message, 'error'); } }
 function openScannerFor(id) { state.activeLectureId = id; state.attendanceTab = 'scanner'; navigate('attendance'); }
@@ -5618,7 +5658,7 @@ async function renderScanner() {
       </select>
       ${snap && !isLive ? `<button class="btn btn-emerald" onclick="startLecture(${snap.lecture.id})">Start Session</button>` : ''}
       ${isLive ? `<button class="btn" onclick="openRemainingModal(${snap.lecture.id})">${icon('students', 15)}<span>${ar ? 'الغائبون / المتبقون' : 'Remaining / Absent'}</span></button>` : ''}
-      ${isLive ? `<button class="btn btn-danger" onclick="closeLecture(${snap.lecture.id}).then(()=>renderScanner())">Close Session</button>` : ''}
+      ${isLive ? `<button class="btn btn-danger" onclick="closeLecture(${snap.lecture.id}).then(ok => { if (ok) renderScanner(); })">${ar ? 'إنهاء الجلسة' : 'Close Session'}</button>` : ''}
       ${snap ? `<a class="btn" href="/api/lectures/${snap.lecture.id}/excel" download>Export Lecture Excel</a>` : ''}
       <button type="button" class="btn btn-ghost btn-sm" id="sc-offline-badge" style="display:none;border-color:rgba(245,158,11,0.5);color:var(--amber)" onclick="flushOfflineScanQueue(true)"></button>
     </div>
@@ -5815,7 +5855,7 @@ async function openRemainingModal(lectureId) {
   try {
     data = await api(`/attendance/roster/${lectureId}`);
   } catch (err) { toast(err.message, 'error'); return; }
-  const rows = (data.roster || []).filter(r => r.status === 'unmarked' || r.status === 'absent');
+  const rows = (data.students || data.roster || []).filter(r => r.status === 'unmarked' || r.status === 'absent');
   const unmarkedCount = rows.filter(r => r.status === 'unmarked').length;
   const renderRows = () => rows.length ? rows.map(r => `
     <div class="feed-row" id="rem-row-${r.student_id}" style="gap:8px;flex-wrap:wrap">
@@ -6770,8 +6810,8 @@ async function renderAttendanceRecords() {
   const isStu = state.user?.role === 'Student';
   const ar = state.lang === 'ar';
   const [subs, secs] = await Promise.all([api('/subjects').catch(()=>[]), isStu ? Promise.resolve([]) : api('/sections').catch(()=>[])]);
-  const today = new Date().toISOString().slice(0, 10);
-  const d30 = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+  const today = _localDateISO(0);
+  const d30 = _localDateISO(-30);
   host.innerHTML = `
     <div class="glass toolbar" style="margin-bottom:12px">
       <input id="ar-q" placeholder="${isStu ? (ar ? 'ابحث باسم المادة أو الرمز...' : 'Search by subject name or code...') : 'Search student, ID or subject...'}" oninput="filterAttendanceRecords()"/>
@@ -6891,9 +6931,9 @@ async function loadReports() {
   el.innerHTML = `<div class="page-header"><div><div class="page-title">Reports Center</div><div class="page-sub">${esc(localizeReportText(rep.title))} · ${esc(localizeReportText(rep.subtitle))}</div></div>
     ${canXls ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="/api/reports/excel-all" download>Export All Data (.xlsx)</a><a class="btn btn-primary" href="/api/reports/excel?type=${type}" download>Export Excel (.xlsx)</a></div>` : ''}</div>
     <div class="glass toolbar">
-      <select onchange="window._repType=this.value;loadReports()">${rep.types.map(([k, t]) => `<option value="${k}" ${k===type?'selected':''}>${esc(localizeReportText(t))}</option>`).join('')}</select>
+      <select style="max-width:280px" onchange="window._repType=this.value;loadReports()">${rep.types.map(([k, t]) => `<option value="${k}" ${k===type?'selected':''}>${esc(localizeReportText(t))}</option>`).join('')}</select>
     </div>
-    <div class="kpi-grid">${Object.entries(rep.summary).map(([k, v]) => `<div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${esc(localizeReportText(k))}</div><div class="kpi-val" style="font-size:22px;color:var(--cyan)">${esc(v)}</div></div>`).join('')}</div>
+    <div class="kpi-grid${Object.keys(rep.summary).length === 4 ? ' cols-4' : ''}">${Object.entries(rep.summary).map(([k, v]) => `<div class="glass kpi-card" style="opacity:1;transform:none"><div class="kpi-label">${esc(localizeReportText(k))}</div><div class="kpi-val" style="font-size:22px;color:var(--cyan)">${esc(v)}</div></div>`).join('')}</div>
     <div class="glass table-card"><table><thead><tr>${rep.columns.map(c => `<th>${esc(localizeReportText(c))}</th>`).join('')}</tr></thead><tbody>
       ${rep.rows.map(r => `<tr>${r.map(v => `<td>${esc(localizeReportText(v))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${rep.columns.length}" class="muted">${ar ? 'لا توجد بيانات لهذا التقرير بعد.' : 'No data for this report yet.'}</td></tr>`}
     </tbody></table></div>`;
@@ -6914,7 +6954,7 @@ async function openCollegeDetailsModal(id) {
       <div style="display:flex;flex-direction:column;gap:12px">
         <div class="glass" style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
           <div>
-            <div class="muted" style="font-size:12px">${detSub ? `${detSub} · ` : ''}<span class="mono">@${esc(c.admin_username || '—')}</span></div>
+            <div class="muted" style="font-size:12px">${detSub ? `${detSub} · ` : ''}<span class="mono at-handle" dir="ltr">@${esc(c.admin_username || '—')}</span></div>
             <div style="font-size:12.5px;margin-top:4px">
               ${ar ? 'الأقسام:' : 'Depts:'} <b>${cnt.departments}</b> · ${ar ? 'الشعب:' : 'Secs:'} <b>${cnt.sections}</b> · ${ar ? 'الحسابات:' : 'Users:'} <b>${cnt.users}</b> · ${ar ? 'الطلبة:' : 'Students:'} <b>${cnt.students}</b> · ${ar ? 'المحاضرات:' : 'Lectures:'} <b>${cnt.lectures}</b>
             </div>
@@ -6941,7 +6981,7 @@ async function openCollegeDetailsModal(id) {
           </div>
           <div data-cdpane="users" style="display:none">
             ${users.length ? users.map(u => `<div class="feed-row">
-              <div><b>${esc(u.name)}</b> <code class="mono" style="color:var(--cyan)">@${esc(u.username)}</code><div class="muted" style="font-size:11.5px">${esc(ar ? (AR_DICT[u.role] || u.role) : u.role)}</div></div>
+              <div><b>${esc(u.name)}</b> <code class="mono at-handle" dir="ltr" style="color:var(--cyan)">@${esc(u.username)}</code><div class="muted" style="font-size:11.5px">${esc(ar ? (AR_DICT[u.role] || u.role) : u.role)}</div></div>
               <span class="badge ${u.is_active ? 'b-present' : 'b-disabled'}">${u.is_active ? (ar ? 'مفعّل' : 'Active') : (ar ? 'معطّل' : 'Disabled')}</span>
             </div>`).join('') : `<div class="muted">${ar ? 'لا توجد حسابات.' : 'No accounts.'}</div>`}
           </div>
@@ -6998,7 +7038,7 @@ async function loadColleges() {
           <span class="meta-chip">${icon('students', 14)} ${ar ? 'الطلبة:' : 'Students:'} <b>${c.students}</b></span>
           <span class="meta-chip">${icon('user', 14)} ${ar ? 'الحسابات:' : 'Users:'} <b>${c.users || 0}</b></span>
         </div>
-        <div class="muted" style="font-size:12px">${c.admin_name ? `${esc(c.admin_name)} · ` : ''}<code class="mono" style="color:var(--cyan)">@${esc(c.admin_username || '—')}</code></div>
+        <div class="muted" style="font-size:12px">${c.admin_name ? `${esc(c.admin_name)} · ` : ''}<code class="mono at-handle" dir="ltr" style="color:var(--cyan)">@${esc(c.admin_username || '—')}</code></div>
         <div class="entity-card-foot">
           <span class="muted" style="font-size:11px">${esc(String(c.created_at || '').slice(0, 10))}</span>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -7191,7 +7231,7 @@ async function loadMaster() {
 
   const accRows = data.accounts.map(a => `<tr>
     <td><b>${esc(a.name)}</b></td>
-    <td><code>@${esc(a.username)}</code></td>
+    <td><code class="at-handle" dir="ltr">@${esc(a.username)}</code></td>
     <td>${esc(a.role)}</td>
     <td><span class="badge b-${a.is_active ? 'active' : 'disabled'}">${a.is_active ? (ar ? 'نشط' : 'Active') : (ar ? 'معطّل' : 'Disabled')}</span></td>
     <td class="muted">${a.last_login_at ? esc(String(a.last_login_at).replace('T',' ').slice(0,16)) : '—'}</td>
@@ -7202,7 +7242,7 @@ async function loadMaster() {
 
   const actRows = data.recent_activity.map(l => `<tr>
     <td class="muted">${esc(String(l.created_at).replace('T',' ').slice(0,19))}</td>
-    <td><b>@${esc(l.actor)}</b></td>
+    <td><b class="at-handle" dir="ltr">@${esc(l.actor)}</b></td>
     <td><code>${esc(l.action)}</code></td>
     <td>${esc(l.entity_type)} #${esc(l.entity_id)}</td>
     <td><span class="badge b-${l.result}">${esc(l.result)}</span></td>
@@ -7315,7 +7355,7 @@ async function filterUsers() {
           <div class="record-main">
             <div class="record-title-row">
               <span class="record-title">${esc(u.name)}</span>
-              <code class="mono" style="font-size:11.8px;color:var(--cyan)">@${esc(u.username)}</code>
+              <code class="mono at-handle" dir="ltr" style="font-size:11.8px;color:var(--cyan)">@${esc(u.username)}</code>
               ${primTag}
               <span class="badge b-${stCls}">${esc(ar ? (AR_DICT[u.status] || u.status) : u.status)}</span>
             </div>
@@ -7328,7 +7368,7 @@ async function filterUsers() {
         <div class="record-aside">
           <div class="record-actions">
             ${canTouch ? `<button type="button" class="btn btn-ghost btn-sm" onclick="editAccountModal(${u.id})">${ar ? 'تعديل' : 'Edit'}</button>
-            <button type="button" class="btn btn-emerald btn-sm" onclick="changePwModal(${u.id},${jsAttr(u.username)})">${ar ? 'تغيير الرمز' : 'Change Password'}</button>` : ''}
+            <button type="button" class="btn btn-ghost btn-sm" onclick="changePwModal(${u.id},${jsAttr(u.username)})">${ar ? 'تغيير الرمز' : 'Change Password'}</button>` : ''}
             ${!u.is_primary ? `<button type="button" class="btn btn-ghost btn-sm" onclick="toggleUser(${u.id},${!u.is_active})">${u.is_active ? (ar ? 'تعطيل' : 'Disable') : (ar ? 'تفعيل' : 'Enable')}</button>
             <button type="button" class="btn btn-danger btn-sm" onclick="delUser(${u.id})">${ar ? 'حذف' : 'Delete'}</button>` : ''}
           </div>
@@ -7550,7 +7590,7 @@ async function loadSettings() {
               <div class="stu-profile-avatar">${esc(init)}</div>
               <div style="min-width:0">
                 <div style="font-size:16px;font-weight:700;word-break:break-word">${esc(u.name || '—')}</div>
-                <div class="muted" style="font-size:12.5px;margin-top:2px">@${esc(u.username || '—')} · ${ar ? 'حساب طالب' : 'Student Account'}</div>
+                <div class="muted" style="font-size:12.5px;margin-top:2px"><span class="at-handle" dir="ltr">@${esc(u.username || '—')}</span> · ${ar ? 'حساب طالب' : 'Student Account'}</div>
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -7891,7 +7931,7 @@ async function loadSettings() {
       const whUrl = st.webhook?.url || (ar ? 'غير مفعّل' : 'Not set');
       const listHtml = linked.length
         ? `<div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">${linked.map(u => `<div class="feed-row" style="margin-bottom:0;padding:7px 10px">
-            <div><b>${esc(u.user_name || u.username)}</b> <code class="mono">@${esc(u.username)}</code> <span class="muted">(${esc(u.telegram_name || u.chat_id)})</span></div>
+            <div><b>${esc(u.user_name || u.username)}</b> <code class="mono at-handle" dir="ltr">@${esc(u.username)}</code> <span class="muted">(${esc(u.telegram_name || u.chat_id)})</span></div>
             <button type="button" class="btn btn-danger btn-sm" onclick="unlinkTelegramChat(${jsAttr(u.chat_id)})">${ar ? 'فصل' : 'Unlink'}</button>
           </div>`).join('')}</div>`
         : `<div class="muted" style="margin-top:6px">${ar ? 'لا توجد حسابات مرتبطة بالبوت بعد.' : 'No linked Telegram chats yet.'}</div>`;
@@ -8131,7 +8171,7 @@ function setLang(lang) {
   });
   if (state.user) {
     const uRole = document.getElementById('u-role');
-    if (uRole) uRole.textContent = `${ar ? (AR_DICT[state.user.role] || state.user.role) : state.user.role} · @${state.user.username}`;
+    if (uRole) uRole.innerHTML = `${esc(ar ? (AR_DICT[state.user.role] || state.user.role) : state.user.role)} · <span class="at-handle">@${esc(state.user.username)}</span>`;
   }
   setTheme(document.documentElement.getAttribute('data-theme') || 'dark');
   if (state.user) { buildNav(); navigate(state.page); }
@@ -8469,7 +8509,7 @@ async function loadNotifications() {
               ${!n.is_read ? `<span class="badge b-scheduled">${ar ? 'جديد' : 'New'}</span>` : ''}
               <b style="font-size:14.5px">${esc(n.title)}</b>
             </div>
-            <span class="muted mono" style="font-size:11.5px">${esc(n.created_at)}</span>
+            <span class="muted mono" style="font-size:11.5px">${esc(_fmtDateTime12h(n.created_at))}</span>
           </div>
           <div class="notif-body">${esc(n.body)}</div>
           <div class="notif-meta">
@@ -8565,7 +8605,7 @@ async function loadNotifications() {
               <span class="code-pill">${esc(n.target_label)}</span>
             </div>
             <div style="display:flex;align-items:center;gap:8px">
-              <span class="muted mono" style="font-size:11.5px">${esc(n.created_at)}</span>
+              <span class="muted mono" style="font-size:11.5px">${esc(_fmtDateTime12h(n.created_at))}</span>
               <button type="button" class="btn btn-danger btn-sm" onclick="deleteSentNotif(${n.id})">${ar ? 'حذف' : 'Delete'}</button>
             </div>
           </div>
