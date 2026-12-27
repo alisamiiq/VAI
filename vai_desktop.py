@@ -19,7 +19,7 @@ import time
 import urllib.request
 import webbrowser
 
-from app.core.config import load_config
+from app.core.config import _default_data_dir, load_config
 from app.services.base import ContextTokenStore
 from app.services.cloud_bridge import get_cloud_bridge
 from app.services.container import ServiceContainer
@@ -124,6 +124,11 @@ def _show_fallback_notice(url: str) -> None:
 def main() -> int:
     _set_app_user_model_id()
     os.environ.setdefault("VAI_CLOUD_APP_URL", DEFAULT_CLOUD_APP_URL)
+    # Isolate cloud-synced desktop cache from any old standalone local vai.db
+    if os.environ.get("VAI_CLOUD_APP_URL") and not os.environ.get("VAI_DATABASE_URL") and not os.environ.get("DATABASE_URL"):
+        _ddir = Path(os.environ.get("VAI_DATA_DIR") or _default_data_dir())
+        _ddir.mkdir(parents=True, exist_ok=True)
+        os.environ["VAI_DATABASE_URL"] = f"sqlite:///{(_ddir / 'vai_cloud_cache.db').as_posix()}"
     cfg = load_config("morning")
     cfg.ensure_dirs()
     profile_dir = cfg.data_dir / "desktop_profile"

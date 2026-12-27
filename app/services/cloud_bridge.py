@@ -236,6 +236,14 @@ def export_tenant_snapshot(services: ServiceContainer) -> dict:
                 "permissions": sorted(p.permissions),
                 "college": col_info,
             },
+            "colleges": [
+                {
+                    "name": c.name,
+                    "university_name": c.university.name if c.university else "",
+                    "is_active": bool(c.is_active),
+                }
+                for c in s.scalars(select(College))
+            ] if p.is_platform_developer else [],
             "departments": departments,
             "sections": sections,
             "subjects": subjects,
@@ -252,13 +260,17 @@ def import_tenant_push(services: ServiceContainer, payload: dict) -> dict:
     if p.role == "Student":
         raise PermissionDeniedError("Students cannot push sync payloads.")
 
+    can_sec = p.has(P.MANAGE_SECTIONS)
     can_lec = p.has_any(P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES, P.RECORD_ATTENDANCE)
     can_att = p.has_any(P.RECORD_ATTENDANCE, P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES)
     can_stu = p.has_any(P.MANAGE_STUDENTS, P.RECORD_ATTENDANCE)
-    if not (can_lec or can_att or can_stu):
+    if not (can_sec or can_lec or can_att or can_stu):
         raise PermissionDeniedError("Missing sync push permissions.")
 
-    counts = {"lectures": 0, "attendance": 0, "biometrics": 0}
+    counts = {"departments": 0, "sections": 0, "students": 0, "lectures": 0, "attendance": 0, "biometrics": 0}
+    raw_depts = payload.get("departments") if isinstance(payload.get("departments"), list) else []
+    raw_secs = payload.get("sections") if isinstance(payload.get("sections"), list) else []
+    raw_stus = payload.get("students") if isinstance(payload.get("students"), list) else []
     raw_lecs = payload.get("lectures") if isinstance(payload.get("lectures"), list) else []
     raw_att = payload.get("attendance") if isinstance(payload.get("attendance"), list) else []
     raw_bio = payload.get("biometrics") if isinstance(payload.get("biometrics"), list) else []
@@ -266,6 +278,20 @@ def import_tenant_push(services: ServiceContainer, payload: dict) -> dict:
     with services.db.session() as s:
         d_pred = scope.department_filter(s, p)
         depts = list(s.scalars(select(Department).where(d_pred))) if d_pred is not None else list(s.scalars(select(Department)))
+        dept_by_name = {d.name.lower(): d for d in depts}
+        if can_sec:
+            for d in raw_depts:
+                if not isinstance(d, dict):
+                    continue
+                dname = str(d.get("name") or "").strip()[:120]
+                if not dname or dname.lower() in dept_by_name:
+                    continue
+                dobj = Department(name=dname, code=str(d.get("code") or "")[:16] or None, college_id=p.college_id)
+                s.add(dobj)
+                s.flush()
+                depts.append(dobj)
+                dept_by_name[dname.lower()] = dobj
+                counts["departments"] += 1
         dept_ids = {d.id for d in depts}
 
         allowed_sec_ids = scope.section_ids(s, p)
@@ -279,6 +305,22 @@ def import_tenant_push(services: ServiceContainer, payload: dict) -> dict:
             for x in sec_rows
             if x.department is not None and x.department_id in dept_ids
         }
+        if can_sec:
+            for sc in raw_secs:
+                if not isinstance(sc, dict):
+                    continue
+                dname = str(sc.get("dept_name") or "").strip().lower()
+                sname = str(sc.get("name") or "").strip()[:64]
+                d_obj = dept_by_name.get(dname)
+                if d_obj is None or not sname:
+                    continue
+                skey = (dname, sname.lower())
+                if skey not in sec_by_key:
+                    sobj = Section(name=sname, department_id=d_obj.id, stage=str(sc.get("stage") or "")[:32])
+                    s.add(sobj)
+                    s.flush()
+                    sec_by_key[skey] = sobj
+                    counts["sections"] += 1
 
         allowed_sub_ids = scope.subject_ids(s, p)
         if allowed_sub_ids is None:
@@ -292,7 +334,53 @@ def import_tenant_push(services: ServiceContainer, payload: dict) -> dict:
         st_pred = scope.student_filter(s, p)
         st_rows = list(s.scalars(select(Student).where(st_pred)).unique()) if st_pred is not None else list(s.scalars(select(Student)).unique())
         st_by_num = {st.student_number.lower(): st for st in st_rows}
+        used_fps = {st.fingerprint_id for st in st_rows if st.fingerprint_id}
         used_nfcs = {st.nfc_uid for st in st_rows if st.nfc_uid}
+        if p.has(P.MANAGE_STUDENTS):
+            for st in raw_stus:
+                if not isinstance(st, dict):
+                    continue
+                snum = str(st.get("student_number") or "").strip()[:32]
+                if not snum or snum.lower() in st_by_num:
+                    continue
+                # Avoid unique collisions with students outside scope
+                if s.scalar(select(Student.id).where(Student.student_number == snum)) is not None:
+                    continue
+                dname = str(st.get("dept_name") or "").strip().lower()
+                sname = str(st.get("sec_name") or "").strip().lower()
+                d_obj = dept_by_name.get(dname) if dname else None
+                sec_obj = sec_by_key.get((dname, sname)) if (dname and sname) else None
+                fp = str(st.get("fingerprint_id") or "").strip() or None
+                if fp and fp in used_fps:
+                    fp = None
+                elif fp:
+                    used_fps.add(fp)
+                nfc = str(st.get("nfc_uid") or "").strip() or None
+                if nfc and nfc in used_nfcs:
+                    nfc = None
+                elif nfc:
+                    used_nfcs.add(nfc)
+                status_val = str(st.get("status") or StudentStatus.ACTIVE)
+                if status_val not in StudentStatus.ALL:
+                    status_val = StudentStatus.ACTIVE
+                obj = Student(
+                    student_number=snum,
+                    full_name=str(st.get("full_name") or snum)[:160],
+                    department_id=d_obj.id if d_obj else (sec_obj.department_id if sec_obj else None),
+                    section_id=sec_obj.id if sec_obj else None,
+                    stage=str(st.get("stage") or "")[:32],
+                    gender=str(st.get("gender") or "")[:16],
+                    phone=st.get("phone"),
+                    email=st.get("email"),
+                    fingerprint_id=fp,
+                    nfc_uid=nfc,
+                    face_descriptor=st.get("face_descriptor"),
+                    status=status_val,
+                )
+                s.add(obj)
+                s.flush()
+                st_by_num[snum.lower()] = obj
+                counts["students"] += 1
 
         lec_pred = scope.lecture_filter(s, p)
         lec_rows = list(s.scalars(select(Lecture).where(lec_pred)).unique()) if lec_pred is not None else list(s.scalars(select(Lecture)).unique())
@@ -668,20 +756,43 @@ class CloudAppBridge:
             if not snapshot:
                 return
 
-            # 4. Merge Departments
-            dept_by_name = {d.name.lower(): d for d in s.scalars(select(Department))}
+            # 3b. Merge Colleges (for Platform Developer view)
+            if is_dev:
+                for c_item in snapshot.get("colleges") or []:
+                    cname = str(c_item.get("name") or "").strip()
+                    if not cname:
+                        continue
+                    uname = str(c_item.get("university_name") or cname).strip()
+                    uni_o = s.scalar(select(University).where(University.name == uname))
+                    if uni_o is None:
+                        uni_o = University(name=uname, invite_code=f"SYNC-U-{security.new_session_token()[:8]}")
+                        s.add(uni_o)
+                        s.flush()
+                    if s.scalar(select(College.id).where(College.name == cname, College.university_id == uni_o.id)) is None:
+                        s.add(College(
+                            university_id=uni_o.id,
+                            name=cname,
+                            invite_code=f"SYNC-C-{security.new_session_token()[:8]}",
+                            is_active=bool(c_item.get("is_active", True)),
+                        ))
+                        s.flush()
+
+            # 4. Merge Departments (STRICTLY scoped to caller's college_id so legacy NULL rows never collide!)
+            dept_scope = (Department.college_id == col_id) if col_id is not None else Department.college_id.is_(None)
+            dept_by_name = {d.name.lower(): d for d in s.scalars(select(Department).where(dept_scope))}
             for d in snapshot.get("departments") or []:
                 dname = str(d.get("name") or "").strip()
                 if not dname:
                     continue
                 if dname.lower() not in dept_by_name:
-                    obj = Department(name=dname, code=str(d.get("code") or "")[:32], college_id=col_id)
+                    obj = Department(name=dname, code=str(d.get("code") or "")[:16] or None, college_id=col_id)
                     s.add(obj)
                     s.flush()
                     dept_by_name[dname.lower()] = obj
 
-            # 5. Merge Subjects
-            sub_by_code = {x.code.upper(): x for x in s.scalars(select(Subject))}
+            # 5. Merge Subjects (strictly scoped to caller's college_id)
+            sub_scope = (Subject.college_id == col_id) if col_id is not None else Subject.college_id.is_(None)
+            sub_by_code = {x.code.upper(): x for x in s.scalars(select(Subject).where(sub_scope))}
             for sub in snapshot.get("subjects") or []:
                 code = str(sub.get("code") or "").strip().upper()
                 if not code:
@@ -701,10 +812,11 @@ class CloudAppBridge:
                 elif sub.get("assigned_to_me") and obj.instructor_user_id != user.id:
                     obj.instructor_user_id = user.id
 
-            # 6. Merge Sections + Subject links
+            # 6. Merge Sections + Subject links (strictly scoped to caller's college_id)
             sec_by_key = {
-                (x.department.name.lower() if x.department else "", x.name.lower()): x
+                (x.department.name.lower(), x.name.lower()): x
                 for x in s.scalars(select(Section)).unique()
+                if x.department is not None and x.department.college_id == col_id
             }
             for sc in snapshot.get("sections") or []:
                 dname = str(sc.get("dept_name") or "").strip().lower()
@@ -765,6 +877,18 @@ class CloudAppBridge:
                     stu_by_num[key] = obj
                 else:
                     ex = stu_by_num[key]
+                    if d_obj is not None:
+                        ex.department_id = d_obj.id
+                    if sec_obj is not None:
+                        ex.section_id = sec_obj.id
+                    if st.get("full_name"):
+                        ex.full_name = str(st["full_name"])[:160]
+                    if st.get("status") in StudentStatus.ALL:
+                        ex.status = str(st["status"])
+                    if st.get("phone"):
+                        ex.phone = st["phone"]
+                    if st.get("email"):
+                        ex.email = st["email"]
                     if not ex.face_descriptor and st.get("face_descriptor"):
                         ex.face_descriptor = st["face_descriptor"]
                     if not ex.nfc_uid and st.get("nfc_uid") and st["nfc_uid"] not in used_nfcs:
@@ -775,17 +899,17 @@ class CloudAppBridge:
                     if not ex.gender and st.get("gender"):
                         ex.gender = str(st["gender"])[:16]
 
-            # 8. Merge Lectures
+            # 8. Merge Lectures (strictly scoped to caller's college_id)
             lec_by_key = {
                 (
                     l.subject.code.upper(),
-                    l.section.department.name.lower() if l.section and l.section.department else "",
-                    l.section.name.lower() if l.section else "",
+                    l.section.department.name.lower(),
+                    l.section.name.lower(),
                     l.date,
                     l.start_time,
                 ): l
                 for l in s.scalars(select(Lecture)).unique()
-                if l.subject is not None and l.section is not None
+                if l.subject is not None and l.section is not None and l.section.department is not None and l.section.department.college_id == col_id
             }
             for l in snapshot.get("lectures") or []:
                 code = str(l.get("subject_code") or "").upper()
@@ -864,6 +988,26 @@ class CloudAppBridge:
         cookie, _uname = sess
         try:
             with services.db.session() as s:
+                departments = [{"name": d.name, "code": d.code} for d in s.scalars(select(Department))]
+                sections = [{
+                    "dept_name": x.department.name,
+                    "name": x.name,
+                    "stage": x.stage or "",
+                } for x in s.scalars(select(Section)).unique() if x.department is not None]
+                students_out = [{
+                    "student_number": st.student_number,
+                    "full_name": st.full_name,
+                    "dept_name": st.department.name if st.department else None,
+                    "sec_name": st.section.name if st.section else None,
+                    "stage": st.stage or "",
+                    "gender": st.gender or "",
+                    "phone": st.phone,
+                    "email": st.email,
+                    "fingerprint_id": st.fingerprint_id,
+                    "nfc_uid": st.nfc_uid,
+                    "face_descriptor": st.face_descriptor,
+                    "status": st.status,
+                } for st in s.scalars(select(Student)).unique()]
                 lectures = [{
                     "subject_code": l.subject.code,
                     "dept_name": l.section.department.name if l.section and l.section.department else "",
@@ -898,8 +1042,15 @@ class CloudAppBridge:
 
             status, data, _ = self._req(
                 "POST", "/api/sync/tenant-push",
-                payload={"lectures": lectures, "attendance": attendance, "biometrics": biometrics},
-                cookie=cookie, study_mode=study_mode, timeout=18.0,
+                payload={
+                    "departments": departments,
+                    "sections": sections,
+                    "students": students_out,
+                    "lectures": lectures,
+                    "attendance": attendance,
+                    "biometrics": biometrics,
+                },
+                cookie=cookie, study_mode=study_mode, timeout=22.0,
             )
             if status == 200:
                 self._last_sync_at = datetime.now().replace(microsecond=0)

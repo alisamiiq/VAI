@@ -171,14 +171,38 @@ class StudentService(BaseService):
             if nfc_uid and taken(Student.nfc_uid, nfc_uid):
                 raise ConflictError("This NFC card UID is already linked to another student.",
                                     field="nfc_uid")
-            section = s.get(Section, section_id) if section_id else None
-            if section_id and section is None:
+            new_dept_name = clean(data.get("new_department"))[:120]
+            new_sec_name = clean(data.get("new_section"))[:64]
+            section = s.get(Section, section_id) if (section_id and not new_sec_name) else None
+            if section_id and not new_sec_name and section is None:
                 raise ValidationError("Selected section does not exist.", field="section_id")
             if section is not None:
                 allowed_secs = scope.section_ids(s, p)
                 if allowed_secs is not None and section.id not in allowed_secs:
                     raise PermissionDeniedError("You can only assign students to your own sections.")
-            dept = section.department if section else SectionService.resolve_department(s, data.get("department"), college_id=p.college_id)
+            if new_dept_name:
+                dept = SectionService.resolve_department(s, new_dept_name, college_id=p.college_id)
+                if section is not None and dept is not None and section.department_id != dept.id:
+                    section = None
+            else:
+                dept = section.department if section else SectionService.resolve_department(s, data.get("department"), college_id=p.college_id)
+            if new_sec_name:
+                if dept is None:
+                    raise ValidationError("اختر قسماً أو أضف قسماً جديداً لربط الشعبة الجديدة به.", field="department")
+                existing_sec = s.scalar(
+                    select(Section).where(
+                        Section.department_id == dept.id,
+                        func.lower(Section.name) == new_sec_name.lower(),
+                    )
+                )
+                if existing_sec is None:
+                    stage_val = clean(data.get("stage"))[:32]
+                    existing_sec = Section(name=new_sec_name, department_id=dept.id, stage=stage_val)
+                    s.add(existing_sec)
+                    s.flush()
+                    self.audit(s, "section.created", principal=p, entity_type="section", entity_id=existing_sec.id,
+                               details={"name": new_sec_name, "department": dept.name, "inline_student": True})
+                section = existing_sec
             if p.college_id is not None and dept is None and section is None:
                 raise ValidationError("Select a section or department for this student.", field="section_id")
 

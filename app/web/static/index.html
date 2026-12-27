@@ -4866,54 +4866,141 @@ async function batchTransferModal(fromSecId, deptName, secName) {
   };
 }
 async function editStudent(id = null, presetSecId = null, presetDept = '') {
+  const ar = state.lang === 'ar';
   const s = id ? (window._studentsCache || []).find(x => x.id === id) : null;
-  const secs = await api('/sections').catch(() => window._sectionsCache || []);
+  const [deptRows, secs] = await Promise.all([
+    api('/departments').catch(() => []),
+    api('/sections').catch(() => window._sectionsCache || []),
+  ]);
   window._sectionsCache = secs;
-  const depts = [...new Set(secs.map(x => x.department).filter(Boolean))].sort();
+  const deptSet = new Set([
+    ...deptRows.map(d => d.name).filter(Boolean),
+    ...secs.map(x => x.department).filter(Boolean),
+  ]);
+  const depts = [...deptSet].sort();
   const curDept = (s && s.department && s.department !== '—') ? s.department : (presetDept || '');
   if (curDept && !depts.includes(curDept)) depts.push(curDept);
+  const noDepts = depts.length === 0;
 
-  openModal(s ? 'Edit Student' : 'Add Student', `<form id="st-form">
-    <div class="field"><label class="field-lbl">Student ID *</label><input name="student_number" required value="${esc(s?.student_number || '')}"/></div>
-    <div class="field"><label class="field-lbl">Full Name *</label><input name="full_name" required value="${esc(s?.full_name || '')}"/></div>
-    <div class="field"><label class="field-lbl">Department</label><select id="st-dept-sel" name="department"><option value="">Select Department</option>${depts.map(d => `<option value="${esc(d)}" ${curDept===d?'selected':''}>${esc(d)}</option>`).join('')}</select></div>
-    <div class="split-2">
-      <div class="field"><label class="field-lbl">Section</label><select id="st-sec-sel" name="section_id"></select></div>
-      <div class="field"><label class="field-lbl">${state.lang==='ar'?'المرحلة الدراسية':'Academic Stage'}</label><select id="st-stage-sel" name="stage"><option value="">${state.lang==='ar'?'حسب الشعبة / غير محدد':'From Section / Unset'}</option>${STAGES_AR.map(st => `<option value="${esc(st)}" ${s?.stage===st?'selected':''}>${esc(st)}</option>`).join('')}</select></div>
+  openModal(s ? (ar ? 'تعديل بيانات الطالب' : 'Edit Student') : (ar ? 'إضافة طالب' : 'Add Student'), `<form id="st-form">
+    <div class="field"><label class="field-lbl">${ar ? 'الرقم الجامعي *' : 'Student ID *'}</label><input name="student_number" required value="${esc(s?.student_number || '')}"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'اسم الطالب الكامل *' : 'Full Name *'}</label><input name="full_name" required value="${esc(s?.full_name || '')}"/></div>
+    <div class="field">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px">
+        <label class="field-lbl" style="margin:0">${ar ? 'القسم' : 'Department'}</label>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-inline-dept" style="padding:3px 10px;font-size:11.5px;color:var(--cyan)">${noDepts ? (ar ? 'اختيار من القائمة' : 'Select existing') : (ar ? '+ قسم جديد' : '+ New Department')}</button>
+      </div>
+      <select id="st-dept-sel" name="department" style="${noDepts ? 'display:none' : ''}"><option value="">${ar ? 'اختر القسم' : 'Select Department'}</option>${depts.map(d => `<option value="${esc(d)}" ${curDept===d?'selected':''}>${esc(d)}</option>`).join('')}</select>
+      <div id="st-new-dept-wrap" style="display:${noDepts ? 'block' : 'none'};margin-top:${noDepts ? '0' : '6px'}">
+        <input id="st-new-dept" name="new_department" placeholder="${ar ? 'اكتب اسم القسم الجديد...' : 'Enter new department name...'}" autocomplete="off"/>
+      </div>
     </div>
     <div class="split-2">
-      <div class="field"><label class="field-lbl">${state.lang==='ar'?'الجنس':'Gender'}</label>
+      <div class="field">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px">
+          <label class="field-lbl" style="margin:0">${ar ? 'الشعبة' : 'Section'}</label>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-inline-sec" style="padding:3px 10px;font-size:11.5px;color:var(--cyan)">${noDepts ? (ar ? 'اختيار من القائمة' : 'Select existing') : (ar ? '+ شعبة جديدة' : '+ New Section')}</button>
+        </div>
+        <select id="st-sec-sel" name="section_id" style="${noDepts ? 'display:none' : ''}"></select>
+        <div id="st-new-sec-wrap" style="display:${noDepts ? 'block' : 'none'};margin-top:${noDepts ? '0' : '6px'}">
+          <input id="st-new-sec" name="new_section" placeholder="${ar ? 'مثال: 1 أو A' : 'e.g. 1 or A'}" autocomplete="off"/>
+        </div>
+      </div>
+      <div class="field"><label class="field-lbl">${ar ? 'المرحلة الدراسية' : 'Academic Stage'}</label><select id="st-stage-sel" name="stage"><option value="">${ar ? 'حسب الشعبة / غير محدد' : 'From Section / Unset'}</option>${STAGES_AR.map(st => `<option value="${esc(st)}" ${s?.stage===st?'selected':''}>${esc(st)}</option>`).join('')}</select></div>
+    </div>
+    <div class="split-2">
+      <div class="field"><label class="field-lbl">${ar ? 'الجنس' : 'Gender'}</label>
         <select name="gender">
-          <option value="">${state.lang==='ar'?'غير محدد':'Unspecified'}</option>
-          <option value="ذكر" ${s?.gender==='ذكر'?'selected':''}>${state.lang==='ar'?'ذكر':'Male'}</option>
-          <option value="أنثى" ${s?.gender==='أنثى'?'selected':''}>${state.lang==='ar'?'أنثى':'Female'}</option>
+          <option value="">${ar ? 'غير محدد' : 'Unspecified'}</option>
+          <option value="ذكر" ${s?.gender==='ذكر'?'selected':''}>${ar ? 'ذكر' : 'Male'}</option>
+          <option value="أنثى" ${s?.gender==='أنثى'?'selected':''}>${ar ? 'أنثى' : 'Female'}</option>
         </select>
       </div>
-      <div class="field"><label class="field-lbl">Phone</label><input name="phone" value="${esc(s?.phone || '')}"/></div>
+      <div class="field"><label class="field-lbl">${ar ? 'رقم الهاتف' : 'Phone'}</label><input name="phone" value="${esc(s?.phone || '')}"/></div>
     </div>
-    <div class="field"><label class="field-lbl">Email</label><input name="email" value="${esc(s?.email || '')}"/></div>
-    <div class="field"><label class="field-lbl">${state.lang==='ar'?'معرف بطاقة NFC':'NFC Card UID'}</label><div style="display:flex;gap:8px"><input id="nfc-in" name="nfc_uid" value="${esc(s?.nfc_uid || '')}" placeholder="04:A1:B2:C3..."/><button type="button" class="btn" onclick="enrollNfcUid()">${state.lang==='ar'?'مسح NFC':'Tap NFC'}</button></div></div>
-    <div class="field"><label class="field-lbl">Status</label><select name="status">${['active','suspended','graduated','withdrawn'].map(x => `<option value="${x}" ${s?.status===x?'selected':''}>${x}</option>`).join('')}</select></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Student</button></div>
+    <div class="field"><label class="field-lbl">${ar ? 'البريد الإلكتروني' : 'Email'}</label><input name="email" value="${esc(s?.email || '')}"/></div>
+    <div class="field"><label class="field-lbl">${ar ? 'معرف بطاقة NFC' : 'NFC Card UID'}</label><div style="display:flex;gap:8px"><input id="nfc-in" name="nfc_uid" value="${esc(s?.nfc_uid || '')}" placeholder="04:A1:B2:C3..."/><button type="button" class="btn" onclick="enrollNfcUid()">${ar ? 'مسح NFC' : 'Tap NFC'}</button></div></div>
+    <div class="field"><label class="field-lbl">${ar ? 'الحالة' : 'Status'}</label><select name="status">${['active','suspended','graduated','withdrawn'].map(x => `<option value="${x}" ${s?.status===x?'selected':''}>${ar ? (AR_DICT[x] || x) : x}</option>`).join('')}</select></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button><button class="btn btn-primary" type="submit">${ar ? 'حفظ الطالب' : 'Save Student'}</button></div>
   </form>`);
 
   const deptSel = document.getElementById('st-dept-sel');
   const secSel = document.getElementById('st-sec-sel');
+  const newDeptWrap = document.getElementById('st-new-dept-wrap');
+  const newDeptIn = document.getElementById('st-new-dept');
+  const newSecWrap = document.getElementById('st-new-sec-wrap');
+  const newSecIn = document.getElementById('st-new-sec');
+  const btnDept = document.getElementById('btn-inline-dept');
+  const btnSec = document.getElementById('btn-inline-sec');
+
+  let inlineDeptOn = noDepts;
+  let inlineSecOn = noDepts;
+
+  function setInlineDept(on) {
+    inlineDeptOn = !!on;
+    deptSel.style.display = inlineDeptOn ? 'none' : '';
+    newDeptWrap.style.display = inlineDeptOn ? 'block' : 'none';
+    btnDept.textContent = inlineDeptOn ? (ar ? 'اختيار قسم موجود' : 'Choose existing') : (ar ? '+ قسم جديد' : '+ New Department');
+    if (inlineDeptOn) {
+      deptSel.value = '';
+      setInlineSec(true);
+      setTimeout(() => newDeptIn.focus(), 40);
+    } else {
+      newDeptIn.value = '';
+    }
+  }
+  function setInlineSec(on) {
+    inlineSecOn = !!on;
+    secSel.style.display = inlineSecOn ? 'none' : '';
+    newSecWrap.style.display = inlineSecOn ? 'block' : 'none';
+    btnSec.textContent = inlineSecOn ? (ar ? 'اختيار شعبة موجودة' : 'Choose existing') : (ar ? '+ شعبة جديدة' : '+ New Section');
+    if (inlineSecOn) {
+      secSel.value = '';
+    } else {
+      newSecIn.value = '';
+    }
+  }
+  btnDept.onclick = () => {
+    setInlineDept(!inlineDeptOn);
+    if (!inlineDeptOn) syncSections(null);
+  };
+  btnSec.onclick = () => setInlineSec(!inlineSecOn);
+
   function syncSections(selectedSecId = null) {
     const chosenDept = deptSel.value;
     const filtered = chosenDept ? secs.filter(x => x.department === chosenDept) : secs;
-    secSel.innerHTML = `<option value="">Unassigned</option>` + filtered.map(x =>
+    secSel.innerHTML = `<option value="">${ar ? 'غير محدد' : 'Unassigned'}</option>` + filtered.map(x =>
       `<option value="${x.id}" ${Number(selectedSecId)===x.id?'selected':''}>${esc(chosenDept ? x.name : x.label)}</option>`
     ).join('');
-    translateNode(secSel);
+    if (chosenDept && filtered.length === 0 && !inlineSecOn) {
+      setInlineSec(true);
+    }
   }
-  deptSel.onchange = () => syncSections(null);
+  deptSel.onchange = () => {
+    if (inlineDeptOn) return;
+    const chosenDept = deptSel.value;
+    const filtered = chosenDept ? secs.filter(x => x.department === chosenDept) : secs;
+    if (chosenDept && filtered.length === 0) setInlineSec(true);
+    else if (inlineSecOn) setInlineSec(false);
+    syncSections(null);
+  };
   syncSections(s?.section_id || presetSecId || null);
+  if (noDepts) setTimeout(() => newDeptIn.focus(), 80);
 
   document.getElementById('st-form').onsubmit = async e => {
-    e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
-    try { await api(s ? `/students/${s.id}` : '/students', { method: s ? 'PUT' : 'POST', body: fd }); closeModal(); toast('Student saved.', 'success'); refreshNavDeptTree(); if (state.page === 'students') loadStudents(); else loadDepartments(); }
-    catch (err) { modalError(err.message); }
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    fd.new_department = (inlineDeptOn ? (newDeptIn.value || '').trim() : '');
+    fd.new_section = (inlineSecOn ? (newSecIn.value || '').trim() : '');
+    if (fd.new_department) fd.department = '';
+    if (fd.new_section) fd.section_id = '';
+    try {
+      await api(s ? `/students/${s.id}` : '/students', { method: s ? 'PUT' : 'POST', body: fd });
+      closeModal();
+      toast(ar ? 'تم حفظ بيانات الطالب بنجاح.' : 'Student saved.', 'success');
+      refreshNavDeptTree();
+      if (state.page === 'students') loadStudents(); else loadDepartments();
+    } catch (err) { modalError(err.message); }
   };
 }
 let _enrollNfcCtrl = null;

@@ -680,6 +680,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     return
                 if method == "POST" and len(parts) == 2:
                     sid = services.students.save_student(None, self._read_json())
+                    get_cloud_bridge().push_pending_async(services, self._study_mode)
                     self._send_json({"id": sid}, status=201)
                     return
                 if method == "POST" and len(parts) == 3 and parts[2] == "bulk-delete":
@@ -757,6 +758,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         return
                     if method == "PUT" and len(parts) == 3:
                         services.students.save_student(sid, self._read_json())
+                        get_cloud_bridge().push_pending_async(services, self._study_mode)
                         self._send_json({"ok": True})
                         return
                     if method == "DELETE" and len(parts) == 3:
@@ -771,7 +773,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     return
                 if method == "POST" and len(parts) == 2:
                     b = self._read_json()
-                    self._send_json(services.sections.create_department(b.get("name", "")), status=201)
+                    dept_res = services.sections.create_department(b.get("name", ""))
+                    get_cloud_bridge().push_pending_async(services, self._study_mode)
+                    self._send_json(dept_res, status=201)
                     return
                 if method == "DELETE" and len(parts) == 3 and (did := _parse_int(parts[2])) is not None:
                     services.sections.delete_department(did, force=(qs.get("force") == "1"))
@@ -789,6 +793,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     b = self._read_json()
                     sid = services.sections.save_section(None, b.get("name", ""), b.get("department", ""),
                                                          b.get("subject_ids", []), b.get("stage", ""))
+                    get_cloud_bridge().push_pending_async(services, self._study_mode)
                     self._send_json({"id": sid}, status=201)
                     return
                 if method == "POST" and len(parts) == 3 and parts[2] == "transfer":
