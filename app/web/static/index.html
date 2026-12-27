@@ -2435,7 +2435,9 @@ function ensureJsQR() {
   return window._jsQrPromise;
 }
 
-/* ---------- Lazy Face Recognition Loader (@vladmandic/face-api) ---------- */
+/* ---------- Lazy Face Recognition Loader (@vladmandic/face-api, Local-First Offline) ---------- */
+const FACE_API_LOCAL = '/static/face/face-api.js';
+const FACE_MODEL_LOCAL = '/static/face/model/';
 const FACE_API_CDN = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1/dist/face-api.js';
 const FACE_MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1/model/';
 function ensureFaceApi(onStatus) {
@@ -2444,9 +2446,16 @@ function ensureFaceApi(onStatus) {
   const ar = state.lang === 'ar';
   if (onStatus) onStatus(ar ? 'جارٍ تحميل محرك بصمة الوجه...' : 'Loading Face ID engine...');
   window._faceModelsPromise = new Promise((resolve, reject) => {
+    const loadFrom = async (baseUrl) => {
+      await Promise.all([
+        window.faceapi.nets.tinyFaceDetector.loadFromUri(baseUrl),
+        window.faceapi.nets.faceLandmark68TinyNet.loadFromUri(baseUrl),
+        window.faceapi.nets.faceRecognitionNet.loadFromUri(baseUrl),
+      ]);
+    };
     const loadModels = async () => {
       try {
-        if (onStatus) onStatus(ar ? 'جارٍ تهيئة نماذج التعرف على الوجه (أول مرة فقط)...' : 'Loading Face ID models...');
+        if (onStatus) onStatus(ar ? 'جارٍ تهيئة نماذج التعرف على الوجه...' : 'Loading Face ID models...');
         const tf = window.faceapi?.tf;
         if (tf) {
           try { if (typeof tf.removeBackend === 'function') tf.removeBackend('wasm'); } catch (_) {}
@@ -2462,11 +2471,11 @@ function ensureFaceApi(onStatus) {
             }
           }
         }
-        await Promise.all([
-          window.faceapi.nets.tinyFaceDetector.loadFromUri(FACE_MODEL_URL),
-          window.faceapi.nets.faceLandmark68TinyNet.loadFromUri(FACE_MODEL_URL),
-          window.faceapi.nets.faceRecognitionNet.loadFromUri(FACE_MODEL_URL),
-        ]);
+        try {
+          await loadFrom(FACE_MODEL_LOCAL);
+        } catch (_) {
+          await loadFrom(FACE_MODEL_URL);
+        }
         window._faceModelsReady = true;
         if (onStatus) onStatus(ar ? 'محرك بصمة الوجه جاهز' : 'Face ID engine ready');
         resolve();
@@ -2476,15 +2485,20 @@ function ensureFaceApi(onStatus) {
       }
     };
     if (typeof window.faceapi !== 'undefined') { loadModels(); return; }
-    const sc = document.createElement('script');
-    sc.src = FACE_API_CDN;
-    sc.crossOrigin = 'anonymous';
-    sc.onload = loadModels;
-    sc.onerror = () => {
-      window._faceModelsPromise = null;
-      reject(new Error(ar ? 'تعذّر تحميل مكتبة بصمة الوجه (تأكد من الاتصال بالإنترنت).' : 'Failed to load Face ID library.'));
+    const loadScript = (src, fallback) => {
+      const sc = document.createElement('script');
+      sc.src = src;
+      if (src.startsWith('http')) sc.crossOrigin = 'anonymous';
+      sc.onload = loadModels;
+      sc.onerror = () => {
+        sc.remove();
+        if (fallback) { loadScript(fallback, null); return; }
+        window._faceModelsPromise = null;
+        reject(new Error(ar ? 'تعذّر تحميل مكتبة بصمة الوجه (تأكد من الاتصال بالإنترنت).' : 'Failed to load Face ID library.'));
+      };
+      document.head.appendChild(sc);
     };
-    document.head.appendChild(sc);
+    loadScript(FACE_API_LOCAL, FACE_API_CDN);
   });
   return window._faceModelsPromise;
 }

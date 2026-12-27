@@ -22,7 +22,7 @@ from app.core.exceptions import ValidationError
 from app.core.permissions import P
 from app.database.bootstrap import bootstrap
 from app.database.engine import Database
-from app.models import Attendance, Department, Lecture, LectureStatus, Section, Student, Subject
+from app.models import Attendance, Department, Lecture, LectureStatus, Section, Setting, Student, Subject
 from app.services.base import BaseService
 
 _LEC_RANK = {LectureStatus.SCHEDULED: 0, LectureStatus.ACTIVE: 1, LectureStatus.CLOSED: 2}
@@ -138,22 +138,44 @@ class SyncService(BaseService):
     @staticmethod
     def _merge_one_way(src_db: Database, dst_db: Database) -> dict[str, int]:
         """Idempotently merge academic entities from ``src_db`` into ``dst_db``."""
-        counts = {"departments": 0, "subjects": 0, "sections": 0, "students": 0, "lectures": 0, "attendance": 0}
+        counts = {"departments": 0, "subjects": 0, "sections": 0, "students": 0, "lectures": 0, "attendance": 0, "schedules": 0}
         with src_db.session() as src:
             depts = [{"name": d.name, "code": d.code} for d in src.scalars(select(Department))]
+            dept_name_by_id = {d.id: d.name for d in src.scalars(select(Department))}
             subjs = [{"code": x.code, "name": x.name, "instructor_name": x.instructor_name}
                      for x in src.scalars(select(Subject))]
+            all_secs = list(src.scalars(select(Section)).unique())
+            sec_name_by_id = {x.id: x.name for x in all_secs}
             secs = [{
                 "name": x.name,
                 "dept_name": x.department.name if x.department else "",
                 "subject_codes": [sub.code for sub in x.subjects],
-            } for x in src.scalars(select(Section)).unique()]
+            } for x in all_secs]
             students = [{
                 "student_number": st.student_number, "full_name": st.full_name,
                 "dept_name": st.department.name if st.department else None,
                 "sec_name": st.section.name if st.section else None,
-                "phone": st.phone, "email": st.email, "fingerprint_id": st.fingerprint_id, "status": st.status,
+                "stage": st.stage, "gender": st.gender,
+                "phone": st.phone, "email": st.email,
+                "fingerprint_id": st.fingerprint_id, "nfc_uid": st.nfc_uid,
+                "face_descriptor": st.face_descriptor, "status": st.status,
             } for st in src.scalars(select(Student)).unique()]
+            schedules = []
+            for srow in src.scalars(select(Setting).where(Setting.key.like("sched:d:%"))):
+                parts = srow.key.split(":")
+                # Expected format: sched:d:{did}:s:{sid}
+                if len(parts) == 5 and parts[0] == "sched" and parts[1] == "d" and parts[3] == "s":
+                    try:
+                        did_i, sid_i = int(parts[2]), int(parts[4])
+                    except ValueError:
+                        continue
+                    d_name = dept_name_by_id.get(did_i)
+                    if not d_name:
+                        continue
+                    s_name = sec_name_by_id.get(sid_i, "") if sid_i else ""
+                    if sid_i and not s_name:
+                        continue
+                    schedules.append({"dept_name": d_name, "sec_name": s_name, "value": srow.value})
             lectures = [{
                 "subject_code": l.subject.code,
                 "sec_name": l.section.name,
@@ -221,6 +243,7 @@ class SyncService(BaseService):
             # 4. Students
             stu_by_num = {st.student_number.lower(): st for st in dst.scalars(select(Student))}
             used_fps = {st.fingerprint_id for st in stu_by_num.values() if st.fingerprint_id}
+            used_nfcs = {st.nfc_uid for st in stu_by_num.values() if st.nfc_uid}
             for st in students:
                 key = st["student_number"].lower()
                 d_obj = dept_by_name.get((st["dept_name"] or "").lower()) if st["dept_name"] else None
@@ -229,15 +252,32 @@ class SyncService(BaseService):
                     fp = st["fingerprint_id"] if (st["fingerprint_id"] and st["fingerprint_id"] not in used_fps) else None
                     if fp:
                         used_fps.add(fp)
+                    nfc = st["nfc_uid"] if (st["nfc_uid"] and st["nfc_uid"] not in used_nfcs) else None
+                    if nfc:
+                        used_nfcs.add(nfc)
                     obj = Student(
                         student_number=st["student_number"], full_name=st["full_name"],
                         department_id=d_obj.id if d_obj else None, section_id=sec_obj.id if sec_obj else None,
-                        phone=st["phone"], email=st["email"], fingerprint_id=fp, status=st["status"],
+                        stage=st["stage"] or "", gender=st["gender"] or "",
+                        phone=st["phone"], email=st["email"],
+                        fingerprint_id=fp, nfc_uid=nfc,
+                        face_descriptor=st["face_descriptor"], status=st["status"],
                     )
                     dst.add(obj)
                     dst.flush()
                     stu_by_num[key] = obj
                     counts["students"] += 1
+                else:
+                    existing = stu_by_num[key]
+                    if not existing.face_descriptor and st["face_descriptor"]:
+                        existing.face_descriptor = st["face_descriptor"]
+                    if not existing.nfc_uid and st["nfc_uid"] and st["nfc_uid"] not in used_nfcs:
+                        existing.nfc_uid = st["nfc_uid"]
+                        used_nfcs.add(st["nfc_uid"])
+                    if not existing.stage and st["stage"]:
+                        existing.stage = st["stage"]
+                    if not existing.gender and st["gender"]:
+                        existing.gender = st["gender"]
 
             # 5. Lectures
             lec_by_key = {
@@ -286,5 +326,21 @@ class SyncService(BaseService):
                     ))
                     existing_att.add(akey)
                     counts["attendance"] += 1
+
+            # 7. Weekly Schedules
+            for sc in schedules:
+                d_obj = dept_by_name.get(sc["dept_name"].lower())
+                if d_obj is None:
+                    continue
+                if sc["sec_name"]:
+                    s_obj = sec_by_key.get((sc["dept_name"].lower(), sc["sec_name"].lower()))
+                    if s_obj is None:
+                        continue
+                    dst_key = f"sched:d:{d_obj.id}:s:{s_obj.id}"
+                else:
+                    dst_key = f"sched:d:{d_obj.id}:s:0"
+                if dst.get(Setting, dst_key) is None:
+                    dst.add(Setting(key=dst_key, value=sc["value"]))
+                    counts["schedules"] += 1
 
         return counts

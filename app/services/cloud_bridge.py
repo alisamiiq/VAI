@@ -1,0 +1,930 @@
+"""Cloud-Connected Tenant Pull/Push Bridge for VAI Desktop (``VAI.exe``).
+
+Two clean halves live here:
+1. **Server-side (Vercel / Cloud):** ``export_tenant_snapshot`` and
+   ``import_tenant_push`` expose strict tenant- and role-scoped JSON sync over
+   normal HTTPS session cookies (zero database credentials ever leave Vercel!).
+2. **Client-side (Desktop ``VAI.exe``):** ``CloudAppBridge`` authenticates
+   directly against ``https://vaisystem.vercel.app``, caches the user's hashed
+   password + scoped academic data into local SQLite for 100% offline classroom
+   use, and pushes offline attendance/lectures/biometrics back automatically
+   whenever internet is available.
+"""
+from __future__ import annotations
+
+from datetime import date as dt_date, datetime, time as dt_time
+from http.cookies import SimpleCookie
+import json
+import logging
+import os
+import threading
+import urllib.error
+import urllib.request
+
+from sqlalchemy import select
+
+from app.core import security
+from app.core.exceptions import AuthenticationError, PermissionDeniedError, ValidationError
+from app.core.permissions import ADMIN_ROLE, P, Principal
+from app.models import (
+    Attendance,
+    College,
+    Department,
+    Lecture,
+    LectureStatus,
+    Permission,
+    Role,
+    Section,
+    Setting,
+    Student,
+    StudentStatus,
+    Subject,
+    University,
+    User,
+)
+from app.services import scope
+from app.services.container import ServiceContainer
+
+_log = logging.getLogger("vai.cloud_bridge")
+_LEC_RANK = {LectureStatus.SCHEDULED: 0, LectureStatus.ACTIVE: 1, LectureStatus.CLOSED: 2}
+
+
+def _parse_iso_date(raw) -> dt_date | None:
+    if isinstance(raw, dt_date) and not isinstance(raw, datetime):
+        return raw
+    s = str(raw or "").strip()[:10]
+    if not s:
+        return None
+    try:
+        return dt_date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def _parse_iso_time(raw) -> dt_time | None:
+    if isinstance(raw, dt_time):
+        return raw
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    try:
+        return dt_time.fromisoformat(s[:8])
+    except ValueError:
+        return None
+
+
+def _parse_iso_dt(raw) -> datetime | None:
+    if isinstance(raw, datetime):
+        return raw
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def _iso(v) -> str | None:
+    if v is None:
+        return None
+    if isinstance(v, (datetime, dt_date, dt_time)):
+        return v.isoformat()
+    return str(v)
+
+
+def _is_assigned_instructor(s, p: Principal) -> bool:
+    return scope.is_subject_locked_instructor(s, p)
+
+
+# ---------------------------------------------------------------------------
+# Server-Side (Cloud API)
+# ---------------------------------------------------------------------------
+def export_tenant_snapshot(services: ServiceContainer) -> dict:
+    """Export ONLY the authenticated principal's scoped academic snapshot."""
+    p = services.auth.current_principal()
+    with services.db.session() as s:
+        col_info = None
+        if p.college_id is not None:
+            col = s.get(College, p.college_id)
+            if col is not None:
+                uni_name, col_name = scope.tenant_institution_names(s, p, services.ctx.settings)
+                col_info = {
+                    "name": col_name,
+                    "university_name": uni_name,
+                    "is_active": bool(col.is_active),
+                }
+
+        d_pred = scope.department_filter(s, p)
+        dept_rows = list(s.scalars(select(Department).where(d_pred))) if d_pred is not None else list(s.scalars(select(Department)))
+        dept_by_id = {d.id: d for d in dept_rows}
+        departments = [{"name": d.name, "code": d.code} for d in dept_rows]
+
+        allowed_sec_ids = scope.section_ids(s, p)
+        if allowed_sec_ids is None:
+            sec_rows = list(s.scalars(select(Section)).unique())
+        elif allowed_sec_ids:
+            sec_rows = list(s.scalars(select(Section).where(Section.id.in_(allowed_sec_ids))).unique())
+        else:
+            sec_rows = []
+        sec_by_id = {x.id: x for x in sec_rows}
+
+        allowed_sub_ids = scope.subject_ids(s, p)
+        if allowed_sub_ids is None:
+            sub_rows = list(s.scalars(select(Subject)).unique())
+        elif allowed_sub_ids:
+            sub_rows = list(s.scalars(select(Subject).where(Subject.id.in_(allowed_sub_ids))).unique())
+        else:
+            sub_rows = []
+        allowed_sub_codes = {x.code.upper() for x in sub_rows}
+        subjects = [{
+            "code": x.code,
+            "name": x.name,
+            "instructor_name": x.instructor_name,
+            "assigned_to_me": bool(x.instructor_user_id == p.user_id),
+        } for x in sub_rows]
+
+        sections = [{
+            "name": x.name,
+            "dept_name": x.department.name if x.department else "",
+            "stage": x.stage or "",
+            "subject_codes": [sub.code for sub in x.subjects if sub.code.upper() in allowed_sub_codes],
+        } for x in sec_rows if x.department is not None]
+
+        st_pred = scope.student_filter(s, p)
+        st_rows = list(s.scalars(select(Student).where(st_pred)).unique()) if st_pred is not None else list(s.scalars(select(Student)).unique())
+        students = [{
+            "student_number": st.student_number,
+            "full_name": st.full_name,
+            "dept_name": st.department.name if st.department else None,
+            "sec_name": st.section.name if st.section else None,
+            "stage": st.stage or "",
+            "gender": st.gender or "",
+            "phone": st.phone,
+            "email": st.email,
+            "fingerprint_id": st.fingerprint_id,
+            "nfc_uid": st.nfc_uid,
+            "face_descriptor": st.face_descriptor,
+            "status": st.status,
+        } for st in st_rows]
+
+        lec_pred = scope.lecture_filter(s, p)
+        lec_rows = list(s.scalars(select(Lecture).where(lec_pred)).unique()) if lec_pred is not None else list(s.scalars(select(Lecture)).unique())
+        lec_ids = [l.id for l in lec_rows]
+        lectures = [{
+            "subject_code": l.subject.code,
+            "dept_name": l.section.department.name if l.section and l.section.department else "",
+            "sec_name": l.section.name if l.section else "",
+            "instructor_name": l.instructor_name or "",
+            "date": _iso(l.date),
+            "start_time": _iso(l.start_time),
+            "end_time": _iso(l.end_time),
+            "room": l.room or "",
+            "attendance_timing": l.attendance_timing or "",
+            "status": l.status,
+            "opened_at": _iso(l.opened_at),
+            "closed_at": _iso(l.closed_at),
+        } for l in lec_rows if l.subject is not None and l.section is not None]
+
+        attendance = []
+        if lec_ids:
+            att_rows = list(s.scalars(select(Attendance).where(Attendance.lecture_id.in_(lec_ids))).unique())
+            st_id_set = {st.id for st in st_rows}
+            for r in att_rows:
+                if r.student_id not in st_id_set:
+                    continue
+                attendance.append({
+                    "student_number": r.student.student_number,
+                    "subject_code": r.lecture.subject.code,
+                    "dept_name": r.lecture.section.department.name if r.lecture.section and r.lecture.section.department else "",
+                    "sec_name": r.lecture.section.name if r.lecture.section else "",
+                    "lec_date": _iso(r.lecture.date),
+                    "start_time": _iso(r.lecture.start_time),
+                    "date": _iso(r.date),
+                    "recorded_at": _iso(r.recorded_at),
+                    "status": r.status,
+                    "method": r.method,
+                })
+
+        schedules = []
+        for srow in s.scalars(select(Setting).where(Setting.key.like("sched:d:%"))):
+            parts = srow.key.split(":")
+            if len(parts) == 5 and parts[0] == "sched" and parts[1] == "d" and parts[3] == "s":
+                try:
+                    did_i, sid_i = int(parts[2]), int(parts[4])
+                except ValueError:
+                    continue
+                d_obj = dept_by_id.get(did_i)
+                if d_obj is None:
+                    continue
+                if sid_i:
+                    s_obj = sec_by_id.get(sid_i)
+                    if s_obj is None:
+                        continue
+                    sec_name = s_obj.name
+                else:
+                    sec_name = ""
+                schedules.append({"dept_name": d_obj.name, "sec_name": sec_name, "value": srow.value})
+
+        return {
+            "user": {
+                "name": p.name,
+                "username": p.username,
+                "role": p.role,
+                "is_primary": bool(p.is_primary),
+                "is_platform_developer": bool(p.is_platform_developer),
+                "permissions": sorted(p.permissions),
+                "college": col_info,
+            },
+            "departments": departments,
+            "sections": sections,
+            "subjects": subjects,
+            "students": students,
+            "schedules": schedules,
+            "lectures": lectures,
+            "attendance": attendance,
+        }
+
+
+def import_tenant_push(services: ServiceContainer, payload: dict) -> dict:
+    """Safely merge offline lectures, attendance, and student biometrics into cloud DB."""
+    p = services.auth.current_principal()
+    if p.role == "Student":
+        raise PermissionDeniedError("Students cannot push sync payloads.")
+
+    can_lec = p.has_any(P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES, P.RECORD_ATTENDANCE)
+    can_att = p.has_any(P.RECORD_ATTENDANCE, P.MANAGE_LECTURES, P.MANAGE_ASSIGNED_LECTURES)
+    can_stu = p.has_any(P.MANAGE_STUDENTS, P.RECORD_ATTENDANCE)
+    if not (can_lec or can_att or can_stu):
+        raise PermissionDeniedError("Missing sync push permissions.")
+
+    counts = {"lectures": 0, "attendance": 0, "biometrics": 0}
+    raw_lecs = payload.get("lectures") if isinstance(payload.get("lectures"), list) else []
+    raw_att = payload.get("attendance") if isinstance(payload.get("attendance"), list) else []
+    raw_bio = payload.get("biometrics") if isinstance(payload.get("biometrics"), list) else []
+
+    with services.db.session() as s:
+        d_pred = scope.department_filter(s, p)
+        depts = list(s.scalars(select(Department).where(d_pred))) if d_pred is not None else list(s.scalars(select(Department)))
+        dept_ids = {d.id for d in depts}
+
+        allowed_sec_ids = scope.section_ids(s, p)
+        sec_rows = (
+            list(s.scalars(select(Section)).unique())
+            if allowed_sec_ids is None
+            else (list(s.scalars(select(Section).where(Section.id.in_(allowed_sec_ids))).unique()) if allowed_sec_ids else [])
+        )
+        sec_by_key = {
+            (x.department.name.lower(), x.name.lower()): x
+            for x in sec_rows
+            if x.department is not None and x.department_id in dept_ids
+        }
+
+        allowed_sub_ids = scope.subject_ids(s, p)
+        if allowed_sub_ids is None:
+            sub_rows = list(s.scalars(select(Subject)).unique())
+        elif allowed_sub_ids:
+            sub_rows = list(s.scalars(select(Subject).where(Subject.id.in_(allowed_sub_ids))).unique())
+        else:
+            sub_rows = []
+        sub_by_code = {x.code.upper(): x for x in sub_rows}
+
+        st_pred = scope.student_filter(s, p)
+        st_rows = list(s.scalars(select(Student).where(st_pred)).unique()) if st_pred is not None else list(s.scalars(select(Student)).unique())
+        st_by_num = {st.student_number.lower(): st for st in st_rows}
+        used_nfcs = {st.nfc_uid for st in st_rows if st.nfc_uid}
+
+        lec_pred = scope.lecture_filter(s, p)
+        lec_rows = list(s.scalars(select(Lecture).where(lec_pred)).unique()) if lec_pred is not None else list(s.scalars(select(Lecture)).unique())
+        lec_by_key = {
+            (
+                l.subject.code.upper(),
+                l.section.department.name.lower() if l.section and l.section.department else "",
+                l.section.name.lower() if l.section else "",
+                l.date,
+                l.start_time,
+            ): l
+            for l in lec_rows
+            if l.subject is not None and l.section is not None
+        }
+
+        # 1. Biometrics (non-destructive backfill / update for authorized scope)
+        if can_stu:
+            for item in raw_bio:
+                if not isinstance(item, dict):
+                    continue
+                snum = str(item.get("student_number") or "").strip().lower()
+                st = st_by_num.get(snum)
+                if st is None:
+                    continue
+                changed = False
+                fd = item.get("face_descriptor")
+                if fd and not st.face_descriptor:
+                    st.face_descriptor = str(fd)
+                    changed = True
+                nfc = str(item.get("nfc_uid") or "").strip() or None
+                if nfc and not st.nfc_uid and nfc not in used_nfcs:
+                    st.nfc_uid = nfc
+                    used_nfcs.add(nfc)
+                    changed = True
+                if changed:
+                    counts["biometrics"] += 1
+
+        # 2. Lectures (strictly within principal's allowed subjects & sections)
+        if can_lec:
+            locked = _is_assigned_instructor(s, p)
+            for l in raw_lecs:
+                if not isinstance(l, dict):
+                    continue
+                code = str(l.get("subject_code") or "").strip().upper()
+                dname = str(l.get("dept_name") or "").strip().lower()
+                sname = str(l.get("sec_name") or "").strip().lower()
+                ldate = _parse_iso_date(l.get("date"))
+                st_time = _parse_iso_time(l.get("start_time"))
+                en_time = _parse_iso_time(l.get("end_time"))
+                if not code or not ldate or not st_time or not en_time or en_time <= st_time:
+                    continue
+                sub = sub_by_code.get(code)
+                sec = sec_by_key.get((dname, sname))
+                if sub is None or sec is None:
+                    continue
+                if locked and sub.instructor_user_id != p.user_id:
+                    continue
+                key = (code, dname, sname, ldate, st_time)
+                obj = lec_by_key.get(key)
+                status = str(l.get("status") or LectureStatus.SCHEDULED)
+                if status not in _LEC_RANK:
+                    status = LectureStatus.SCHEDULED
+                if obj is None:
+                    obj = Lecture(
+                        subject_id=sub.id,
+                        section_id=sec.id,
+                        instructor_name=str(l.get("instructor_name") or p.name)[:120],
+                        instructor_user_id=sub.instructor_user_id or (p.user_id if locked else None),
+                        date=ldate,
+                        start_time=st_time,
+                        end_time=en_time,
+                        room=str(l.get("room") or "")[:48],
+                        attendance_timing=str(l.get("attendance_timing") or "")[:16],
+                        status=status,
+                        opened_at=_parse_iso_dt(l.get("opened_at")),
+                        closed_at=_parse_iso_dt(l.get("closed_at")),
+                    )
+                    s.add(obj)
+                    s.flush()
+                    lec_by_key[key] = obj
+                    counts["lectures"] += 1
+                elif _LEC_RANK.get(status, 0) > _LEC_RANK.get(obj.status, 0):
+                    obj.status = status
+                    obj.opened_at = obj.opened_at or _parse_iso_dt(l.get("opened_at"))
+                    obj.closed_at = obj.closed_at or _parse_iso_dt(l.get("closed_at"))
+                    counts["lectures"] += 1
+
+        # 3. Attendance records
+        if can_att:
+            existing_att = {
+                (r.student_id, r.lecture_id, r.date): r
+                for r in s.scalars(select(Attendance))
+            }
+            valid_statuses = {"present", "late", "absent", "excused"}
+            for r in raw_att:
+                if not isinstance(r, dict):
+                    continue
+                snum = str(r.get("student_number") or "").strip().lower()
+                st = st_by_num.get(snum)
+                code = str(r.get("subject_code") or "").strip().upper()
+                dname = str(r.get("dept_name") or "").strip().lower()
+                sname = str(r.get("sec_name") or "").strip().lower()
+                ldate = _parse_iso_date(r.get("lec_date"))
+                st_time = _parse_iso_time(r.get("start_time"))
+                adate = _parse_iso_date(r.get("date")) or ldate
+                status = str(r.get("status") or "").strip().lower()
+                if st is None or not ldate or not st_time or not adate or status not in valid_statuses:
+                    continue
+                lec = lec_by_key.get((code, dname, sname, ldate, st_time))
+                if lec is None:
+                    continue
+                akey = (st.id, lec.id, adate)
+                if akey not in existing_att:
+                    att = Attendance(
+                        student_id=st.id,
+                        lecture_id=lec.id,
+                        date=adate,
+                        recorded_at=_parse_iso_dt(r.get("recorded_at")) or datetime.now(),
+                        status=status,
+                        method=str(r.get("method") or "manual")[:24],
+                    )
+                    s.add(att)
+                    existing_att[akey] = att
+                    counts["attendance"] += 1
+
+        services.sync.audit(s, "sync.tenant_push", principal=p, entity_type="sync", details=counts)
+    return {"ok": True, "merged": counts}
+
+
+# ---------------------------------------------------------------------------
+# Desktop Client Bridge (runs inside VAI.exe when VAI_CLOUD_APP_URL is set)
+# ---------------------------------------------------------------------------
+def _extract_cookie(headers, name: str = "vai_session") -> str | None:
+    raw_list = headers.get_all("Set-Cookie") or []
+    for raw in raw_list:
+        c = SimpleCookie()
+        try:
+            c.load(raw)
+        except Exception:
+            continue
+        if name in c and c[name].value:
+            return c[name].value
+    return None
+
+
+class CloudAppBridge:
+    """HTTPS-based cloud auth + offline-cache sync bridge for ``VAI.exe``."""
+
+    def __init__(self, base_url: str | None = None) -> None:
+        self._explicit_url = (base_url or "").strip().rstrip("/")
+        self._sessions: dict[str, tuple[str, str]] = {}  # study_mode -> (cookie_val, username)
+        self._lock = threading.Lock()
+        self._push_lock = threading.Lock()
+        self._last_sync_at: datetime | None = None
+        self._last_status: str = "idle"
+        self._last_error: str | None = None
+
+    @property
+    def base_url(self) -> str:
+        if self._explicit_url:
+            return self._explicit_url
+        return (os.environ.get("VAI_CLOUD_APP_URL") or "").strip().rstrip("/")
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.base_url)
+
+    def has_session(self, study_mode: str = "morning") -> bool:
+        with self._lock:
+            return study_mode in self._sessions
+
+    def status(self, study_mode: str = "morning") -> dict:
+        return {
+            "enabled": self.enabled,
+            "cloud_url": self.base_url,
+            "connected": self.has_session(study_mode),
+            "last_sync_at": self._last_sync_at,
+            "last_status": self._last_status,
+            "last_error": self._last_error,
+        }
+
+    def clear_session(self, study_mode: str = "morning") -> None:
+        with self._lock:
+            self._sessions.pop(study_mode, None)
+
+    def _req(self, method: str, path: str, *, payload: dict | None = None,
+             cookie: str | None = None, study_mode: str = "morning", timeout: float = 12.0) -> tuple[int, dict, object]:
+        url = f"{self.base_url}{path}"
+        headers = {
+            "X-VAI-CSRF": "1",
+            "X-VAI-Study": study_mode,
+            "User-Agent": "VAI-Desktop/1.25",
+        }
+        data = None
+        if payload is not None:
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            headers["Content-Type"] = "application/json; charset=utf-8"
+        if cookie:
+            headers["Cookie"] = f"vai_session={cookie}; vai_study_mode={study_mode}"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                return resp.status, (json.loads(raw) if raw else {}), resp.headers
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            try:
+                parsed = json.loads(raw) if raw else {}
+            except Exception:
+                parsed = {"error": raw[:200]}
+            return exc.code, parsed, exc.headers
+
+    def cloud_login_and_pull(self, services: ServiceContainer, username: str, password: str,
+                             study_mode: str = "morning") -> tuple[str, Principal] | None:
+        """Authenticate against cloud HTTPS API, cache user + scoped data locally.
+
+        Returns ``(local_token, local_principal)`` on online success, ``None``
+        when offline/unreachable, and raises ``AuthenticationError`` on explicit
+        HTTP 401/403 rejection from the cloud server.
+        """
+        if not self.enabled:
+            return None
+        uname = str(username or "").strip().lower()
+        if not uname or not password:
+            raise AuthenticationError("Enter your username and password.")
+        try:
+            status, data, headers = self._req(
+                "POST", "/api/auth/login",
+                payload={"username": uname, "password": password, "study_mode": study_mode},
+                study_mode=study_mode, timeout=8.0,
+            )
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            self._last_status = "offline"
+            self._last_error = str(exc)[:180]
+            return None
+
+        if status in (401, 403):
+            msg = str(data.get("error") or "اسم المستخدم أو كلمة المرور غير صحيحة.")
+            raise AuthenticationError(msg)
+        if status != 200 or not isinstance(data.get("user"), dict):
+            # Temporary server error (5xx etc.): allow offline fallback if cached locally
+            self._last_status = "offline"
+            self._last_error = f"HTTP {status}"
+            return None
+
+        cookie = _extract_cookie(headers, "vai_session")
+        user_info = dict(data["user"])
+
+        snapshot: dict | None = None
+        if cookie:
+            try:
+                ps, pdata, _ = self._req("GET", "/api/sync/tenant-pull", cookie=cookie, study_mode=study_mode, timeout=20.0)
+                if ps == 200 and isinstance(pdata, dict) and "departments" in pdata:
+                    snapshot = pdata
+                    if isinstance(pdata.get("user"), dict):
+                        user_info.update(pdata["user"])
+                elif ps == 404:
+                    # Graceful fallback if Vercel hasn't finished deploying tenant-pull yet
+                    snapshot = self._fallback_pull(cookie, study_mode, user_info)
+            except Exception as exc:
+                _log.warning("Cloud pull skipped after login: %s", exc)
+
+        self._upsert_local_account_and_snapshot(services, uname, password, user_info, snapshot)
+        if cookie:
+            with self._lock:
+                self._sessions[study_mode] = (cookie, uname)
+        self._last_sync_at = datetime.now().replace(microsecond=0)
+        self._last_status = "synced"
+        self._last_error = None
+        return services.auth.issue_token_login(uname, password, client="desktop")
+
+    def _fallback_pull(self, cookie: str, study_mode: str, user_info: dict) -> dict | None:
+        """Minimal pull using pre-existing endpoints if tenant-pull isn't deployed yet."""
+        try:
+            _, depts, _ = self._req("GET", "/api/departments", cookie=cookie, study_mode=study_mode)
+            _, secs, _ = self._req("GET", "/api/sections", cookie=cookie, study_mode=study_mode)
+            _, subjs, _ = self._req("GET", "/api/subjects", cookie=cookie, study_mode=study_mode)
+            _, stus, _ = self._req("GET", "/api/students", cookie=cookie, study_mode=study_mode)
+            return {
+                "user": user_info,
+                "departments": [{"name": d["name"], "code": d.get("code", "")} for d in (depts if isinstance(depts, list) else [])],
+                "sections": [{"name": x["name"], "dept_name": x.get("department", ""), "stage": x.get("stage", ""), "subject_codes": []} for x in (secs if isinstance(secs, list) else [])],
+                "subjects": [{"code": x["code"], "name": x["name"], "instructor_name": x.get("instructor_name", ""), "assigned_to_me": False} for x in (subjs if isinstance(subjs, list) else [])],
+                "students": [{
+                    "student_number": st["student_number"], "full_name": st["full_name"],
+                    "dept_name": st.get("department"), "sec_name": st.get("section"),
+                    "stage": st.get("stage", ""), "gender": st.get("gender", ""),
+                    "phone": st.get("phone"), "email": st.get("email"),
+                    "fingerprint_id": st.get("fingerprint_id"), "nfc_uid": st.get("nfc_uid"),
+                    "face_descriptor": None, "status": st.get("status", StudentStatus.ACTIVE),
+                } for st in (stus if isinstance(stus, list) else [])],
+                "schedules": [], "lectures": [], "attendance": [],
+            }
+        except Exception:
+            return None
+
+    @staticmethod
+    def _upsert_local_account_and_snapshot(
+        services: ServiceContainer, username: str, password: str,
+        user_info: dict, snapshot: dict | None,
+    ) -> None:
+        with services.db.session() as s:
+            # 1. Ensure Role + exact Permission list
+            role_name = str(user_info.get("role") or ADMIN_ROLE).strip() or ADMIN_ROLE
+            role = s.scalar(select(Role).where(Role.name == role_name))
+            perm_codes = [str(c) for c in (user_info.get("permissions") or [])]
+            if role is None:
+                role = Role(name=role_name, description="Synced from cloud", is_system=(role_name in (ADMIN_ROLE, "Student")))
+                s.add(role)
+                s.flush()
+            if perm_codes:
+                perm_rows = list(s.scalars(select(Permission).where(Permission.code.in_(perm_codes))))
+                existing_codes = {pm.code for pm in role.permissions}
+                for pm in perm_rows:
+                    if pm.code not in existing_codes:
+                        role.permissions.append(pm)
+
+            # 2. Ensure Tenant College / University (so non-dev users stay properly scoped!)
+            col_id = None
+            uni_id = None
+            is_dev = bool(user_info.get("is_platform_developer"))
+            col_info = user_info.get("college") if isinstance(user_info.get("college"), dict) else None
+            if not is_dev and col_info and col_info.get("name"):
+                uni_name = str(col_info.get("university_name") or col_info["name"]).strip()
+                uni = s.scalar(select(University).where(University.name == uni_name))
+                if uni is None:
+                    uni = University(name=uni_name, invite_code=f"SYNC-U-{security.new_session_token()[:8]}")
+                    s.add(uni)
+                    s.flush()
+                col = s.scalar(select(College).where(College.name == col_info["name"], College.university_id == uni.id))
+                if col is None:
+                    col = College(
+                        university_id=uni.id,
+                        name=col_info["name"],
+                        invite_code=f"SYNC-C-{security.new_session_token()[:8]}",
+                        is_active=bool(col_info.get("is_active", True)),
+                    )
+                    s.add(col)
+                    s.flush()
+                uni_id = uni.id
+                col_id = col.id
+
+            # 3. Upsert local User with hashed password for seamless offline login
+            user = s.scalar(select(User).where(User.username == username))
+            if user is None:
+                user = User(
+                    name=str(user_info.get("name") or username)[:120],
+                    username=username,
+                    password_hash=security.hash_password(password),
+                    role_id=role.id,
+                    university_id=uni_id,
+                    college_id=col_id,
+                    is_active=True,
+                )
+                s.add(user)
+                s.flush()
+            else:
+                user.name = str(user_info.get("name") or user.name)[:120]
+                user.password_hash = security.hash_password(password)
+                user.role_id = role.id
+                user.university_id = uni_id
+                user.college_id = col_id
+                user.is_active = True
+                user.failed_attempts = 0
+                user.locked_until = None
+                s.flush()
+
+            if col_info and col_info.get("name"):
+                for k, v in (("college_name", col_info["name"]), ("university_name", col_info.get("university_name") or "")):
+                    if v and s.get(Setting, k) is None:
+                        s.add(Setting(key=k, value=str(v)))
+
+            if not snapshot:
+                return
+
+            # 4. Merge Departments
+            dept_by_name = {d.name.lower(): d for d in s.scalars(select(Department))}
+            for d in snapshot.get("departments") or []:
+                dname = str(d.get("name") or "").strip()
+                if not dname:
+                    continue
+                if dname.lower() not in dept_by_name:
+                    obj = Department(name=dname, code=str(d.get("code") or "")[:32], college_id=col_id)
+                    s.add(obj)
+                    s.flush()
+                    dept_by_name[dname.lower()] = obj
+
+            # 5. Merge Subjects
+            sub_by_code = {x.code.upper(): x for x in s.scalars(select(Subject))}
+            for sub in snapshot.get("subjects") or []:
+                code = str(sub.get("code") or "").strip().upper()
+                if not code:
+                    continue
+                obj = sub_by_code.get(code)
+                if obj is None:
+                    obj = Subject(
+                        code=code,
+                        name=str(sub.get("name") or code)[:160],
+                        instructor_name=str(sub.get("instructor_name") or "")[:120],
+                        instructor_user_id=(user.id if sub.get("assigned_to_me") else None),
+                        college_id=col_id,
+                    )
+                    s.add(obj)
+                    s.flush()
+                    sub_by_code[code] = obj
+                elif sub.get("assigned_to_me") and obj.instructor_user_id != user.id:
+                    obj.instructor_user_id = user.id
+
+            # 6. Merge Sections + Subject links
+            sec_by_key = {
+                (x.department.name.lower() if x.department else "", x.name.lower()): x
+                for x in s.scalars(select(Section)).unique()
+            }
+            for sc in snapshot.get("sections") or []:
+                dname = str(sc.get("dept_name") or "").strip().lower()
+                sname = str(sc.get("name") or "").strip()
+                d_obj = dept_by_name.get(dname)
+                if not d_obj or not sname:
+                    continue
+                key = (dname, sname.lower())
+                obj = sec_by_key.get(key)
+                if obj is None:
+                    obj = Section(name=sname, department_id=d_obj.id, stage=str(sc.get("stage") or "")[:32])
+                    s.add(obj)
+                    s.flush()
+                    sec_by_key[key] = obj
+                elif not obj.stage and sc.get("stage"):
+                    obj.stage = str(sc["stage"])[:32]
+                ex_codes = {x.code.upper() for x in obj.subjects}
+                for code in sc.get("subject_codes") or []:
+                    so = sub_by_code.get(str(code).upper())
+                    if so and so.code.upper() not in ex_codes:
+                        obj.subjects.append(so)
+                        ex_codes.add(so.code.upper())
+
+            # 7. Merge Students (+ biometrics)
+            stu_by_num = {st.student_number.lower(): st for st in s.scalars(select(Student))}
+            used_fps = {st.fingerprint_id for st in stu_by_num.values() if st.fingerprint_id}
+            used_nfcs = {st.nfc_uid for st in stu_by_num.values() if st.nfc_uid}
+            for st in snapshot.get("students") or []:
+                snum = str(st.get("student_number") or "").strip()
+                if not snum:
+                    continue
+                key = snum.lower()
+                d_obj = dept_by_name.get(str(st.get("dept_name") or "").lower())
+                sec_obj = sec_by_key.get((str(st.get("dept_name") or "").lower(), str(st.get("sec_name") or "").lower()))
+                if key not in stu_by_num:
+                    fp = st.get("fingerprint_id") if (st.get("fingerprint_id") and st["fingerprint_id"] not in used_fps) else None
+                    if fp:
+                        used_fps.add(fp)
+                    nfc = st.get("nfc_uid") if (st.get("nfc_uid") and st["nfc_uid"] not in used_nfcs) else None
+                    if nfc:
+                        used_nfcs.add(nfc)
+                    obj = Student(
+                        student_number=snum,
+                        full_name=str(st.get("full_name") or snum)[:160],
+                        department_id=d_obj.id if d_obj else None,
+                        section_id=sec_obj.id if sec_obj else None,
+                        stage=str(st.get("stage") or "")[:32],
+                        gender=str(st.get("gender") or "")[:16],
+                        phone=st.get("phone"),
+                        email=st.get("email"),
+                        fingerprint_id=fp,
+                        nfc_uid=nfc,
+                        face_descriptor=st.get("face_descriptor"),
+                        status=str(st.get("status") or StudentStatus.ACTIVE),
+                    )
+                    s.add(obj)
+                    s.flush()
+                    stu_by_num[key] = obj
+                else:
+                    ex = stu_by_num[key]
+                    if not ex.face_descriptor and st.get("face_descriptor"):
+                        ex.face_descriptor = st["face_descriptor"]
+                    if not ex.nfc_uid and st.get("nfc_uid") and st["nfc_uid"] not in used_nfcs:
+                        ex.nfc_uid = st["nfc_uid"]
+                        used_nfcs.add(st["nfc_uid"])
+                    if not ex.stage and st.get("stage"):
+                        ex.stage = str(st["stage"])[:32]
+                    if not ex.gender and st.get("gender"):
+                        ex.gender = str(st["gender"])[:16]
+
+            # 8. Merge Lectures
+            lec_by_key = {
+                (
+                    l.subject.code.upper(),
+                    l.section.department.name.lower() if l.section and l.section.department else "",
+                    l.section.name.lower() if l.section else "",
+                    l.date,
+                    l.start_time,
+                ): l
+                for l in s.scalars(select(Lecture)).unique()
+                if l.subject is not None and l.section is not None
+            }
+            for l in snapshot.get("lectures") or []:
+                code = str(l.get("subject_code") or "").upper()
+                dname = str(l.get("dept_name") or "").lower()
+                sname = str(l.get("sec_name") or "").lower()
+                ldate = _parse_iso_date(l.get("date"))
+                st_time = _parse_iso_time(l.get("start_time"))
+                en_time = _parse_iso_time(l.get("end_time"))
+                sub = sub_by_code.get(code)
+                sec = sec_by_key.get((dname, sname))
+                if not sub or not sec or not ldate or not st_time or not en_time or en_time <= st_time:
+                    continue
+                key = (code, dname, sname, ldate, st_time)
+                obj = lec_by_key.get(key)
+                if obj is None:
+                    obj = Lecture(
+                        subject_id=sub.id, section_id=sec.id,
+                        instructor_name=str(l.get("instructor_name") or "")[:120],
+                        instructor_user_id=sub.instructor_user_id,
+                        date=ldate, start_time=st_time, end_time=en_time,
+                        room=str(l.get("room") or "")[:48],
+                        attendance_timing=str(l.get("attendance_timing") or "")[:16],
+                        status=str(l.get("status") or LectureStatus.SCHEDULED),
+                        opened_at=_parse_iso_dt(l.get("opened_at")),
+                        closed_at=_parse_iso_dt(l.get("closed_at")),
+                    )
+                    s.add(obj)
+                    s.flush()
+                    lec_by_key[key] = obj
+                elif _LEC_RANK.get(l.get("status", ""), 0) > _LEC_RANK.get(obj.status, 0):
+                    obj.status = l["status"]
+                    obj.opened_at = obj.opened_at or _parse_iso_dt(l.get("opened_at"))
+                    obj.closed_at = obj.closed_at or _parse_iso_dt(l.get("closed_at"))
+
+            # 9. Merge Attendance
+            ex_att = {(r.student_id, r.lecture_id, r.date) for r in s.scalars(select(Attendance))}
+            for r in snapshot.get("attendance") or []:
+                st = stu_by_num.get(str(r.get("student_number") or "").lower())
+                ldate = _parse_iso_date(r.get("lec_date"))
+                st_time = _parse_iso_time(r.get("start_time"))
+                adate = _parse_iso_date(r.get("date")) or ldate
+                lec = lec_by_key.get((str(r.get("subject_code") or "").upper(), str(r.get("dept_name") or "").lower(), str(r.get("sec_name") or "").lower(), ldate, st_time))
+                if st and lec and adate and (st.id, lec.id, adate) not in ex_att:
+                    s.add(Attendance(
+                        student_id=st.id, lecture_id=lec.id, date=adate,
+                        recorded_at=_parse_iso_dt(r.get("recorded_at")) or datetime.now(),
+                        status=str(r.get("status") or "present"),
+                        method=str(r.get("method") or "manual")[:24],
+                    ))
+                    ex_att.add((st.id, lec.id, adate))
+
+            # 10. Merge Weekly Schedules
+            for sc in snapshot.get("schedules") or []:
+                d_obj = dept_by_name.get(str(sc.get("dept_name") or "").lower())
+                if not d_obj:
+                    continue
+                if sc.get("sec_name"):
+                    s_obj = sec_by_key.get((str(sc["dept_name"]).lower(), str(sc["sec_name"]).lower()))
+                    if not s_obj:
+                        continue
+                    key = f"sched:d:{d_obj.id}:s:{s_obj.id}"
+                else:
+                    key = f"sched:d:{d_obj.id}:s:0"
+                if s.get(Setting, key) is None:
+                    s.add(Setting(key=key, value=str(sc.get("value") or "{}")))
+
+    def push_now(self, services: ServiceContainer, study_mode: str = "morning") -> dict:
+        if not self.enabled:
+            return {"online": False, "status": "disabled"}
+        with self._lock:
+            sess = self._sessions.get(study_mode)
+        if not sess:
+            return {"online": False, "status": "no_cloud_session"}
+        if not self._push_lock.acquire(blocking=False):
+            return {"online": True, "status": "busy"}
+        cookie, _uname = sess
+        try:
+            with services.db.session() as s:
+                lectures = [{
+                    "subject_code": l.subject.code,
+                    "dept_name": l.section.department.name if l.section and l.section.department else "",
+                    "sec_name": l.section.name if l.section else "",
+                    "instructor_name": l.instructor_name or "",
+                    "date": _iso(l.date),
+                    "start_time": _iso(l.start_time),
+                    "end_time": _iso(l.end_time),
+                    "room": l.room or "",
+                    "attendance_timing": l.attendance_timing or "",
+                    "status": l.status,
+                    "opened_at": _iso(l.opened_at),
+                    "closed_at": _iso(l.closed_at),
+                } for l in s.scalars(select(Lecture)).unique() if l.subject is not None and l.section is not None]
+                attendance = [{
+                    "student_number": r.student.student_number,
+                    "subject_code": r.lecture.subject.code,
+                    "dept_name": r.lecture.section.department.name if r.lecture.section and r.lecture.section.department else "",
+                    "sec_name": r.lecture.section.name if r.lecture.section else "",
+                    "lec_date": _iso(r.lecture.date),
+                    "start_time": _iso(r.lecture.start_time),
+                    "date": _iso(r.date),
+                    "recorded_at": _iso(r.recorded_at),
+                    "status": r.status,
+                    "method": r.method,
+                } for r in s.scalars(select(Attendance)).unique()]
+                biometrics = [{
+                    "student_number": st.student_number,
+                    "face_descriptor": st.face_descriptor,
+                    "nfc_uid": st.nfc_uid,
+                } for st in s.scalars(select(Student)) if st.face_descriptor or st.nfc_uid]
+
+            status, data, _ = self._req(
+                "POST", "/api/sync/tenant-push",
+                payload={"lectures": lectures, "attendance": attendance, "biometrics": biometrics},
+                cookie=cookie, study_mode=study_mode, timeout=18.0,
+            )
+            if status == 200:
+                self._last_sync_at = datetime.now().replace(microsecond=0)
+                self._last_status = "synced"
+                self._last_error = None
+                return {"online": True, "status": "synced", "synced_at": self._last_sync_at, "pushed": data.get("merged", {})}
+            self._last_status = "offline" if status >= 500 or status == 404 else "error"
+            self._last_error = f"HTTP {status}"
+            return {"online": False, "status": self._last_status, "error": self._last_error}
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            self._last_status = "offline"
+            self._last_error = str(exc)[:180]
+            return {"online": False, "status": "offline", "error": self._last_error}
+        finally:
+            self._push_lock.release()
+
+    def push_pending_async(self, services: ServiceContainer, study_mode: str = "morning") -> None:
+        if not self.enabled or not self.has_session(study_mode):
+            return
+        t = threading.Thread(target=self.push_now, args=(services, study_mode), daemon=True, name="vai-cloud-push")
+        t.start()
+
+
+_CLOUD_BRIDGE = CloudAppBridge()
+
+
+def get_cloud_bridge() -> CloudAppBridge:
+    return _CLOUD_BRIDGE

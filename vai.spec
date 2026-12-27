@@ -1,13 +1,15 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for building VAI.exe (Windows desktop executable)."""
+"""PyInstaller spec for building modern offline-first VAI.exe (Windows)."""
 from pathlib import Path
 
-_datas = []
+_datas = [
+    ("app/web/static", "app/web/static"),
+]
 if Path("vai_cloud.json").is_file():
     _datas.append(("vai_cloud.json", "."))
 
 a = Analysis(
-    ["desktop.py"],
+    ["vai_desktop.py"],
     pathex=[],
     binaries=[],
     datas=_datas,
@@ -17,11 +19,20 @@ a = Analysis(
         "sqlalchemy.dialects.sqlite",
         "sqlalchemy.dialects.postgresql",
         "psycopg",
+        "psycopg_binary",
+        "openpyxl",
+        "app.web.server",
+        "app.services.cloud_bridge",
+        "app.services.sync_service",
+        "app.utils.qrcode_svg",
     ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=[
+        "PySide6",
+        "tkinter",
+    ],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
@@ -35,8 +46,9 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     console=False,
+    icon="app/web/static/vai-icon.ico",
 )
 
 coll = COLLECT(
@@ -44,7 +56,7 @@ coll = COLLECT(
     a.binaries,
     a.datas,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     name="VAI",
 )
