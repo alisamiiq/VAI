@@ -20,8 +20,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import urllib.request
 import zipfile
 
 APP_VERSION = "1.25"
@@ -88,18 +90,19 @@ if (Test-Path $desk) {{ Remove-Item $desk -Force }}
 if (Test-Path $smDir) {{ Remove-Item $smDir -Recurse -Force }}
 Remove-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\VAI' -Force
 $appDir = {_ps_quote(str(install_dir))}
-Start-Process cmd.exe -ArgumentList ('/c timeout /t 2 /nobreak >nul & rmdir /s /q "' + $appDir + '"') -WindowStyle Hidden
+Start-Process cmd.exe -ArgumentList ('/c ping -n 3 127.0.0.1 >nul & rmdir /s /q "' + $appDir + '"') -WindowStyle Hidden
 """.strip() + "\n",
-        encoding="utf-8",
+        encoding="utf-8-sig",
     )
 
+    icon_loc = f"{icon_str},0"
     lines = ["$ws = New-Object -ComObject WScript.Shell"]
     if desktop_sc:
         lines.append("$d = Join-Path ([Environment]::GetFolderPath('Desktop')) 'VAI.lnk'")
         lines.append("$s = $ws.CreateShortcut($d)")
         lines.append(f"$s.TargetPath = {_ps_quote(str(exe_path))}")
         lines.append(f"$s.WorkingDirectory = {_ps_quote(str(install_dir))}")
-        lines.append(f"$s.IconLocation = {_ps_quote(icon_str)}")
+        lines.append(f"$s.IconLocation = {_ps_quote(icon_loc)}")
         lines.append("$s.Description = 'VAI — نظام الحضور الذكي'")
         lines.append("$s.Save()")
     if start_sc:
@@ -109,11 +112,11 @@ Start-Process cmd.exe -ArgumentList ('/c timeout /t 2 /nobreak >nul & rmdir /s /
         lines.append("$s2 = $ws.CreateShortcut($l)")
         lines.append(f"$s2.TargetPath = {_ps_quote(str(exe_path))}")
         lines.append(f"$s2.WorkingDirectory = {_ps_quote(str(install_dir))}")
-        lines.append(f"$s2.IconLocation = {_ps_quote(icon_str)}")
+        lines.append(f"$s2.IconLocation = {_ps_quote(icon_loc)}")
         lines.append("$s2.Description = 'VAI — نظام الحضور الذكي'")
         lines.append("$s2.Save()")
 
-    uninst_cmd = f'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{uninst_ps1}"'
+    uninst_cmd = f'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{uninst_ps1}"'
     lines.extend([
         "$reg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\VAI'",
         "New-Item -Path $reg -Force | Out-Null",
@@ -210,8 +213,18 @@ def _run_install_worker(state: InstallerState, desktop_sc: bool, start_sc: bool,
             )
             time.sleep(0.35)
         if install_dir.exists():
-            # Preserve nothing inside App (user DB lives separately in %LOCALAPPDATA%\VAI\vai.db)
-            shutil.rmtree(install_dir, ignore_errors=True)
+            # Preserve nothing inside App (user DB lives separately in %LOCALAPPDATA%\VAI\vai_cloud_cache.db)
+            last_exc = None
+            for _attempt in range(5):
+                try:
+                    shutil.rmtree(install_dir)
+                    last_exc = None
+                    break
+                except OSError as exc:
+                    last_exc = exc
+                    time.sleep(0.35)
+            if last_exc is not None and install_dir.exists():
+                raise RuntimeError("تعذر استبدال ملفات النسخة السابقة لأن أحد الملفات قيد الاستخدام. يرجى إغلاق تطبيق VAI ثم إعادة المحاولة.") from last_exc
         install_dir.mkdir(parents=True, exist_ok=True)
         time.sleep(0.25)
 
@@ -254,9 +267,14 @@ def _launch_installed_app(install_dir: Path) -> bool:
     exe_path = install_dir / "VAI.exe"
     if not exe_path.is_file():
         return False
-    kwargs = {"cwd": str(install_dir)}
+    clean_env = os.environ.copy()
+    for key in list(clean_env.keys()):
+        ku = key.upper()
+        if ku in ("_MEIPASS", "_MEIPASS2", "TCL_LIBRARY", "TK_LIBRARY", "PYTHONHOME", "PYTHONPATH") or ku.startswith("_PYI_"):
+            clean_env.pop(key, None)
+    kwargs: dict = {"cwd": str(install_dir), "env": clean_env}
     if sys.platform == "win32":
-        kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     subprocess.Popen([str(exe_path)], **kwargs)
     return True
 
@@ -604,11 +622,11 @@ _INSTALLER_HTML = f"""<!DOCTYPE html>
           </svg>
         </div>
         <div class="done-title">تم تثبيت نظام VAI بنجاح!</div>
-        <div class="done-desc">يمكنك الآن تسجيل الدخول مباشرة باستخدام اسم المستخدم وكلمة المرور الخاصة بحسابك.<br>يعمل التطبيق داخل القاعة حتى بدون إنترنت ويزامن بياناتك تلقائياً.</div>
+        <div class="done-desc" id="done-desc">يمكنك الآن تسجيل الدخول مباشرة باستخدام اسم المستخدم وكلمة المرور الخاصة بحسابك.<br>يعمل التطبيق داخل القاعة حتى بدون إنترنت ويزامن بياناتك تلقائياً.</div>
       </div>
       <div class="btn-row">
-        <button type="button" class="btn btn-primary" onclick="finishAndLaunch(true)">فتح نظام VAI الآن</button>
-        <button type="button" class="btn btn-ghost" onclick="finishAndLaunch(false)">إغلاق</button>
+        <button type="button" class="btn btn-primary" id="btn-launch" onclick="finishAndLaunch(true)">فتح نظام VAI الآن</button>
+        <button type="button" class="btn btn-ghost" id="btn-close-done" onclick="finishAndLaunch(false)">إغلاق</button>
       </div>
     </div>
 
@@ -679,9 +697,15 @@ function updateStepRows(curStep, doneAll) {{
 }}
 
 let _poll = null;
+let _autoLaunchTimer = null;
+let _finishing = false;
+
 async function startInstall() {{
+  if (_finishing || _poll) return;
   const errBox = document.getElementById('err-box');
   errBox.style.display = 'none';
+  const startBtn = document.querySelector('#scr-welcome .btn-primary');
+  if (startBtn) startBtn.disabled = true;
   const payload = {{
     desktop_shortcut: document.getElementById('opt-desktop').checked,
     start_menu: document.getElementById('opt-start').checked,
@@ -708,9 +732,15 @@ async function startInstall() {{
       setTimeout(() => {{
         showScreen('scr-done');
         burstConfetti();
-      }}, 380);
+        if (st.auto_launch && !_finishing) {{
+          const dd = document.getElementById('done-desc');
+          if (dd) dd.innerHTML = 'جاري فتح نظام VAI تلقائياً خلال لحظات...<br>يعمل التطبيق داخل القاعة حتى بدون إنترنت ويزامن بياناتك تلقائياً.';
+          _autoLaunchTimer = setTimeout(() => finishAndLaunch(true), 1400);
+        }}
+      }}, 350);
     }} else if (st.phase === 'error') {{
       clearInterval(_poll); _poll = null;
+      if (startBtn) startBtn.disabled = false;
       errBox.textContent = st.error || st.message;
       errBox.style.display = 'block';
       showScreen('scr-welcome');
@@ -719,6 +749,13 @@ async function startInstall() {{
 }}
 
 async function finishAndLaunch(launch) {{
+  if (_autoLaunchTimer) {{ clearTimeout(_autoLaunchTimer); _autoLaunchTimer = null; }}
+  if (_finishing) return;
+  _finishing = true;
+  const b1 = document.getElementById('btn-launch');
+  const b2 = document.getElementById('btn-close-done');
+  if (b1) b1.disabled = true;
+  if (b2) b2.disabled = true;
   await fetch('/api/finish', {{
     method: 'POST', headers: {{'Content-Type': 'application/json'}}, body: JSON.stringify({{ launch }})
   }}).catch(() => {{}});
@@ -726,12 +763,19 @@ async function finishAndLaunch(launch) {{
 }}
 
 async function cancelInstaller() {{
+  if (_autoLaunchTimer) {{ clearTimeout(_autoLaunchTimer); _autoLaunchTimer = null; }}
+  if (_finishing) return;
+  _finishing = true;
   await fetch('/api/cancel', {{ method: 'POST' }}).catch(() => {{}});
   try {{ window.close(); }} catch (_) {{}}
 }}
 
 loadStatus();
+fetch('/api/ping').catch(() => {{}});
 setInterval(() => fetch('/api/ping').catch(() => {{}}), 2000);
+document.addEventListener('visibilitychange', () => {{
+  if (document.visibilityState === 'visible') fetch('/api/ping').catch(() => {{}});
+}});
 window.addEventListener('pagehide', () => {{
   try {{ navigator.sendBeacon('/api/bye', '{{}}'); }} catch (_) {{}}
 }});
@@ -763,7 +807,138 @@ def _find_chromium_runtime() -> str | None:
     return None
 
 
+def _prepare_edge_profile(profile_dir: Path, *, clear_sessions: bool = True) -> None:
+    """Seed a Chromium/Edge profile so it opens a single clean app window with zero FRE/restore popups."""
+    default_dir = profile_dir / "Default"
+    default_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        (profile_dir / "First Run").touch(exist_ok=True)
+    except Exception:
+        pass
+    if clear_sessions:
+        for rel in ("Sessions", "Current Session", "Current Tabs", "Last Session", "Last Tabs"):
+            p = default_dir / rel
+            try:
+                if p.is_dir():
+                    shutil.rmtree(p, ignore_errors=True)
+                elif p.is_file():
+                    p.unlink(missing_ok=True)
+            except Exception:
+                pass
+    prefs_path = default_dir / "Preferences"
+    prefs: dict = {}
+    if prefs_path.is_file():
+        try:
+            loaded = json.loads(prefs_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                prefs = loaded
+        except Exception:
+            prefs = {}
+    prefs.setdefault("profile", {}).update({"exit_type": "Normal", "exited_cleanly": True})
+    prefs.setdefault("browser", {}).update({
+        "has_seen_welcome_page": True,
+        "check_default_browser": False,
+        "show_hub_popup_on_hover": False,
+    })
+    prefs.setdefault("session", {}).update({"restore_on_startup": 4})
+    prefs["first_run_tabs"] = []
+    prefs.setdefault("signin", {}).update({"allowed": False, "allowed_on_next_startup": False})
+    prefs.setdefault("sync_promo", {}).update({"show_on_first_run_allowed": False})
+    prefs.setdefault("edge", {}).update({"first_run_experience_completed": True})
+    try:
+        prefs_path.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _find_visible_windows(title_substr: str) -> list[int]:
+    if sys.platform != "win32":
+        return []
+    user32 = ctypes.windll.user32
+    found: list[int] = []
+    EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def _cb(hwnd, _lparam):
+        try:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            if title_substr in buf.value:
+                found.append(hwnd)
+        except Exception:
+            pass
+        return True
+
+    user32.EnumWindows(EnumProc(_cb), 0)
+    return found
+
+
+def _focus_window_by_title(title_substr: str) -> bool:
+    if sys.platform != "win32":
+        return False
+    hwnds = _find_visible_windows(title_substr)
+    if not hwnds:
+        return False
+    user32 = ctypes.windll.user32
+    try:
+        user32.ShowWindow(hwnds[0], 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnds[0])
+        return True
+    except Exception:
+        return False
+
+
+def _close_installer_windows() -> None:
+    if sys.platform != "win32":
+        return
+    hwnds = _find_visible_windows("تثبيت نظام VAI")
+    if not hwnds:
+        return
+    user32 = ctypes.windll.user32
+    for h in hwnds:
+        try:
+            user32.PostMessageW(h, 0x0010, 0, 0)  # WM_CLOSE
+        except Exception:
+            pass
+    deadline = time.monotonic() + 1.5
+    while time.monotonic() < deadline:
+        if not _find_visible_windows("تثبيت نظام VAI"):
+            break
+        time.sleep(0.1)
+
+
+def _acquire_single_instance_mutex(name: str):
+    if sys.platform != "win32":
+        return True, None
+    try:
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.CreateMutexW(None, False, name)
+        already_exists = kernel32.GetLastError() == 183
+        return (not already_exists), handle
+    except Exception:
+        return True, None
+
+
+def _cleanup_old_temp_profiles() -> None:
+    tmp_root = Path(tempfile.gettempdir())
+    for item in tmp_root.glob("vai_setup_ui_*"):
+        try:
+            if item.is_dir():
+                shutil.rmtree(item, ignore_errors=True)
+        except Exception:
+            pass
+
+
 def main() -> int:
+    _is_primary, _mutex_handle = _acquire_single_instance_mutex("Local\\VAI_Setup_SingleInstance")
+    if not _is_primary and os.environ.get("VAI_INSTALLER_NO_BROWSER") != "1":
+        _focus_window_by_title("تثبيت نظام VAI")
+        return 0
+
     state = InstallerState()
     stop_event = threading.Event()
     html_bytes = _INSTALLER_HTML.encode("utf-8")
@@ -808,7 +983,17 @@ def main() -> int:
         def do_POST(self):
             body = self._read_body()
             if self.path == "/api/start":
-                if state.snapshot()["phase"] != "running":
+                should_start = False
+                with state.lock:
+                    if state.phase != "running":
+                        state.phase = "running"
+                        state.step = 1
+                        state.percent = 2
+                        state.error = ""
+                        state.message = "تجهيز التثبيت..."
+                        state.auto_launch = bool(body.get("auto_launch", True))
+                        should_start = True
+                if should_start:
                     t = threading.Thread(
                         target=_run_install_worker,
                         args=(
@@ -823,13 +1008,18 @@ def main() -> int:
                 self._send_json({"ok": True})
                 return
             if self.path == "/api/finish":
-                if body.get("launch") and not os.environ.get("VAI_INSTALLER_TEST_DIR"):
+                do_launch = False
+                with state.lock:
+                    if not state.launched:
+                        state.launched = True
+                        do_launch = bool(body.get("launch")) and not os.environ.get("VAI_INSTALLER_TEST_DIR")
+                if do_launch:
                     try:
                         _launch_installed_app(Path(state.install_dir))
                     except Exception:
                         pass
                 self._send_json({"ok": True})
-                threading.Timer(0.25, stop_event.set).start()
+                threading.Timer(0.35, stop_event.set).start()
                 return
             if self.path == "/api/bye":
                 state.mark_bye()
@@ -837,7 +1027,7 @@ def main() -> int:
                 return
             if self.path == "/api/cancel":
                 self._send_json({"ok": True})
-                threading.Timer(0.15, stop_event.set).start()
+                threading.Timer(0.2, stop_event.set).start()
                 return
             self._send_json({"error": "Not found"}, 404)
 
@@ -851,16 +1041,16 @@ def main() -> int:
     srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
     srv_thread.start()
 
-    # Wait until the local HTTP server is actively accepting connections before spawning Edge/Chrome
-    import urllib.request as _ureq
+    # Wait until the local HTTP server is actively accepting connections (bypassing any Windows proxy)
+    _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     ready_deadline = time.monotonic() + 5.0
     while time.monotonic() < ready_deadline:
         try:
-            with _ureq.urlopen(f"{url}api/status", timeout=0.4) as _r:
+            with _opener.open(f"{url}api/status", timeout=0.5) as _r:
                 if _r.status == 200:
                     break
         except Exception:
-            time.sleep(0.1)
+            time.sleep(0.08)
     # Reset connected flag after self-probe so lifecycle only tracks real browser windows
     with state.lock:
         state.connected = False
@@ -874,7 +1064,7 @@ def main() -> int:
         except Exception:
             pass
 
-    proc = None
+    prof: Path | None = None
     try:
         if os.environ.get("VAI_INSTALLER_NO_BROWSER") == "1":
             while not stop_event.is_set():
@@ -883,35 +1073,42 @@ def main() -> int:
 
         exe = _find_chromium_runtime()
         if exe:
-            prof = Path(os.environ.get("TEMP") or Path.home()) / "vai_setup_ui_profile"
-            prof.mkdir(parents=True, exist_ok=True)
-            proc = subprocess.Popen(
+            _cleanup_old_temp_profiles()
+            prof = Path(tempfile.mkdtemp(prefix="vai_setup_ui_"))
+            _prepare_edge_profile(prof, clear_sessions=True)
+            subprocess.Popen(
                 [
                     exe,
                     f"--app={url}",
                     f"--user-data-dir={prof}",
                     "--window-size=780,680",
-                    "--new-window",
-                    "--disable-background-mode",
-                    "--disable-features=TranslateUI",
+                    "--proxy-bypass-list=127.0.0.1;localhost",
                     "--no-first-run",
                     "--no-default-browser-check",
+                    "--disable-sync",
+                    "--disable-extensions",
+                    "--disable-default-apps",
+                    "--disable-background-mode",
+                    "--disable-background-networking",
+                    "--disable-component-update",
+                    "--disable-session-crashed-bubble",
+                    "--hide-crash-restore-bubble",
+                    "--disable-features=TranslateUI,msEdgeFRE,msEdgeFre,msImplicitSignIn,msAutoImportOnFirstRun,msEdgeSidebarV2,msEdgeShoppingAssistant,msEdgeWorkspaces,EdgeCollections",
                 ],
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
             )
-            # Do NOT exit when msedge.exe returns immediately due to Windows Startup Boost!
             # Stay alive driven by the browser's /api/ping heartbeat and /api/bye beacon.
             while not stop_event.is_set():
                 lc = state.lifecycle()
                 now_m = time.monotonic()
                 if lc["phase"] != "running":
-                    if lc["bye_at"] is not None and (now_m - lc["bye_at"]) >= 2.0:
+                    if lc["bye_at"] is not None and (now_m - lc["bye_at"]) >= 4.0:
                         break
-                    if lc["connected"] and lc["last_ping_at"] is not None and (now_m - lc["last_ping_at"]) >= 15.0:
+                    if lc["connected"] and lc["last_ping_at"] is not None and (now_m - lc["last_ping_at"]) >= 120.0:
                         break
-                    if not lc["connected"] and (now_m - lc["started_at"]) >= 90.0:
+                    if not lc["connected"] and (now_m - lc["started_at"]) >= 180.0:
                         break
-                time.sleep(0.25)
+                time.sleep(0.2)
         else:
             import webbrowser
             webbrowser.open(url)
@@ -919,16 +1116,21 @@ def main() -> int:
                 time.sleep(0.25)
         return 0
     finally:
-        if proc is not None and proc.poll() is None:
-            try:
-                proc.terminate()
-            except Exception:
-                pass
+        # Close Edge gracefully via WM_CLOSE BEFORE stopping the local HTTP server
+        # so the user NEVER sees ERR_CONNECTION_REFUSED / "127.0.0.1 رفض الاتصال".
+        _close_installer_windows()
         try:
             server.shutdown()
             server.server_close()
         except Exception:
             pass
+        if prof is not None and prof.exists():
+            shutil.rmtree(prof, ignore_errors=True)
+        if _mutex_handle and sys.platform == "win32":
+            try:
+                ctypes.windll.kernel32.CloseHandle(_mutex_handle)
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":

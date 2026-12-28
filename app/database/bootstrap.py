@@ -97,6 +97,7 @@ def _ensure_stage_and_timing_columns(db: Database) -> None:
         ("students", "gender", "VARCHAR(16) NOT NULL DEFAULT ''"),
         ("students", "nfc_uid", "VARCHAR(64)"),
         ("students", "face_descriptor", "TEXT"),
+        ("students", "qr_payload", "VARCHAR(128)"),
         ("lectures", "attendance_timing", "VARCHAR(16) NOT NULL DEFAULT ''"),
     ]
     for tbl, col, col_def in stmts:

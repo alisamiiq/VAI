@@ -237,6 +237,12 @@ class AuthService(BaseService):
         if not raw.upper().startswith("VAI:STU:"):
             raise AuthenticationError("Invalid QR code. Please scan your official VAI Student Attendance Card.")
         num, sig_ok = parse_student_qr(raw, secret=secret, allow_legacy_fallback=False)
+        if num and not sig_ok:
+            import hmac as _hmac
+            with self.db.session() as s:
+                st_chk = s.scalar(select(Student).where(func.lower(Student.student_number) == num.lower()))
+                if st_chk is not None and st_chk.qr_payload and _hmac.compare_digest(st_chk.qr_payload.strip(), raw.strip()):
+                    sig_ok = True
         throttle_key = f"__qr__:{(num or 'invalid').lower()}"
         self._apply_throttle(throttle_key)
         if not num or not sig_ok:

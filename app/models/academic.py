@@ -114,6 +114,7 @@ class Student(TimestampMixin, Base):
     fingerprint_id: Mapped[str | None] = mapped_column(String(64), unique=True)
     nfc_uid: Mapped[str | None] = mapped_column(String(64), unique=True)
     face_descriptor: Mapped[str | None] = mapped_column(Text)
+    qr_payload: Mapped[str | None] = mapped_column(String(128))
     status: Mapped[str] = mapped_column(String(16), default=StudentStatus.ACTIVE, nullable=False)
 
     department: Mapped[Department | None] = relationship(lazy="joined")

@@ -154,8 +154,13 @@ def load_config(study_mode: str = "morning") -> AppConfig:
         if ev_raw:
             url = _normalise_db_url(ev_raw)
         elif raw_url:
-            url = primary_url
-            db_schema = "evening"
+            norm_primary = _normalise_db_url(raw_url)
+            if norm_primary.startswith("sqlite:///"):
+                p_db = Path(norm_primary[len("sqlite:///"):])
+                url = f"sqlite:///{(p_db.with_name(p_db.stem + '_evening' + p_db.suffix)).as_posix()}"
+            else:
+                url = primary_url
+                db_schema = "evening"
         else:
             url = f"sqlite:///{(data_dir / 'vai_evening.db').as_posix()}"
     else:

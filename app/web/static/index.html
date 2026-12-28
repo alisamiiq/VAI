@@ -14,7 +14,8 @@
 <title>VAI — نظام إدارة الحضور الجامعي</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Fira+Code:wght@500;600&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Fira+Code:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+<noscript><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Fira+Code:wght@500;600&display=swap" rel="stylesheet" /></noscript>
 <style>
   :root {
     color-scheme: dark;
@@ -2313,6 +2314,10 @@
           <button class="btn btn-ghost btn-sm" id="lang-toggle-btn" onclick="toggleLang()" title="Switch Language">EN</button>
         </div>
         <button class="btn btn-primary btn-sm" id="pwa-install-btn" style="display:none;width:100%" onclick="installPwaApp()">Install App</button>
+        <div id="desktop-sync-pill" style="display:none;align-items:center;justify-content:space-between;gap:6px;padding:6px 10px;border-radius:10px;border:1px solid var(--border);background:var(--glass-input);font-size:11.5px;color:var(--muted)">
+          <span id="desktop-sync-lbl" style="display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+          <button type="button" class="btn btn-ghost btn-sm" id="desktop-sync-btn" style="padding:2px 8px;height:24px;font-size:11px" onclick="triggerDesktopSyncNow()"></button>
+        </div>
         <div class="user-pill">
           <div class="u-pill-head">
             <div class="u-avatar" id="u-avatar">V</div>
@@ -2602,6 +2607,10 @@ function localizeMsg(msg) {
     'Student account is not active.': 'حساب هذا الطالب غير نشط حاليًا.',
     'Student saved.': 'تم حفظ بيانات الطالب بنجاح.',
     'Student removed.': 'تم حذف الطالب.',
+    'Department name is required.': 'اسم القسم مطلوب.',
+    'Section name is required.': 'اسم الشعبة مطلوب.',
+    'A student with this number already exists.': 'يوجد طالب مسجّل بنفس الرقم الجامعي مسبقًا.',
+    'Student number and full name are required.': 'الرقم الجامعي واسم الطالب الكامل مطلوبان.',
     'Subject saved.': 'تم حفظ المادة بنجاح.',
     'Subject deleted.': 'تم حذف المادة.',
     'Section saved.': 'تم حفظ الشعبة بنجاح.',
@@ -2702,7 +2711,15 @@ function closeModal() {
   if (typeof stopFaceEnrollCam === 'function') stopFaceEnrollCam();
   document.getElementById('modal-backdrop').classList.remove('open');
 }
-function modalError(msg) { const e = document.getElementById('modal-err'); if (e) { e.textContent = localizeMsg(msg); e.classList.add('show'); } }
+function modalError(msg) {
+  const e = document.getElementById('modal-err');
+  if (e) {
+    e.textContent = localizeMsg(msg);
+    e.classList.add('show');
+    const box = e.closest('.modal-box') || e.closest('.modal');
+    if (box) box.scrollTop = 0;
+  }
+}
 document.getElementById('modal-backdrop').addEventListener('click', e => { if (e.target.id === 'modal-backdrop') closeModal(); });
 window.addEventListener('keydown', e => {
   if (e.key === 'Escape' && document.getElementById('modal-backdrop')?.classList.contains('open')) {
@@ -3049,17 +3066,46 @@ async function showAuth() {
   let status;
   try {
     status = await api('/auth/status');
+    state.cloudMode = !!status?.cloud_mode;
+    state.cloudUrl = status?.cloud_url || '';
+    state.desktopMode = !!status?.desktop_mode;
+    if (typeof status?.sync_rev === 'number') state.lastSyncRev = status.sync_rev;
     if (status && status.desktop_mode && !window._vaiDesktopPingStarted) {
       window._vaiDesktopPingStarted = true;
-      setInterval(() => fetch('/api/desktop-ping').catch(() => {}), 5000);
-      window.addEventListener('pagehide', () => {
+      const _doDesktopPing = async () => {
         try {
-          fetch('/api/desktop-bye', { method: 'POST', headers: { 'X-VAI-CSRF': '1' }, body: '{}', keepalive: true }).catch(() => {});
-        } catch (_) {
-          try { navigator.sendBeacon('/api/desktop-bye', '{}'); } catch (__) {}
-        }
+          const r = await fetch('/api/desktop-ping', { cache: 'no-store' });
+          if (!r.ok) return;
+          const d = await r.json().catch(() => null);
+          if (!d) return;
+          if (d.sync) updateDesktopSyncPill(d.sync);
+          if (typeof d.sync_rev === 'number') {
+            if (typeof state.lastSyncRev === 'number' && d.sync_rev > state.lastSyncRev) {
+              state.lastSyncRev = d.sync_rev;
+              if (state.user && !document.querySelector('.modal-backdrop.open')) {
+                try {
+                  if (typeof refreshNavDeptTree === 'function' && NAV_SPECS.find(x => x[0] === 'departments')?.[3]?.()) refreshNavDeptTree();
+                  if (['dashboard', 'students', 'departments', 'subjects', 'lectures'].includes(state.page)) {
+                    navigate(state.page, { push: false });
+                  }
+                } catch (_) {}
+              }
+            } else {
+              state.lastSyncRev = d.sync_rev;
+            }
+          }
+        } catch (_) {}
+      };
+      _doDesktopPing();
+      setInterval(_doDesktopPing, 5000);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') _doDesktopPing();
+      });
+      window.addEventListener('pagehide', () => {
+        try { navigator.sendBeacon('/api/desktop-bye', '{}'); } catch (_) {}
       });
     }
+    updateDesktopSyncPill(null);
   } catch (err) {
     screen.classList.remove('student-portal');
     card.classList.remove('student-card', 'is-success');
@@ -3562,7 +3608,53 @@ function enterApp(user) {
     syncWebPushSilent();
   }
   updatePwaInstallButtons();
+  updateDesktopSyncPill(null);
   if (user.is_platform_developer) initAutoSyncLoop();
+}
+
+function updateDesktopSyncPill(syncInfo) {
+  const pill = document.getElementById('desktop-sync-pill');
+  const lbl = document.getElementById('desktop-sync-lbl');
+  const btn = document.getElementById('desktop-sync-btn');
+  if (!pill || !lbl || !btn) return;
+  const ar = state.lang === 'ar';
+  const show = !!(state.desktopMode && state.cloudMode && state.user && state.user.role !== 'Student');
+  pill.style.display = show ? 'flex' : 'none';
+  if (!show) return;
+  btn.textContent = ar ? 'مزامنة' : 'Sync';
+  const st = syncInfo?.last_status || (syncInfo?.session_expired ? 'session_expired' : '');
+  if (syncInfo?.session_expired || st === 'session_expired') {
+    lbl.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:#f59e0b;flex:none"></span><span style="color:#f59e0b">${ar ? 'أعد تسجيل الدخول للمزامنة' : 'Re-login to sync'}</span>`;
+  } else if (st === 'offline') {
+    lbl.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:#94a3b8;flex:none"></span><span>${ar ? 'وضع بدون إنترنت' : 'Offline mode'}</span>`;
+  } else if (st === 'synced' || syncInfo?.connected) {
+    lbl.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:#22c55e;flex:none"></span><span>${ar ? 'متصل بالسحابة' : 'Cloud synced'}</span>`;
+  } else {
+    lbl.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:#3b82f6;flex:none"></span><span>${ar ? 'المزامنة السحابية' : 'Cloud sync'}</span>`;
+  }
+}
+
+async function triggerDesktopSyncNow() {
+  const btn = document.getElementById('desktop-sync-btn');
+  const ar = state.lang === 'ar';
+  if (btn) { btn.disabled = true; btn.textContent = ar ? 'جاري...' : '...'; }
+  try {
+    const res = await api('/sync/now', { method: 'POST', body: {} });
+    updateDesktopSyncPill({ last_status: res?.status, connected: !!res?.online, session_expired: res?.status === 'session_expired' });
+    if (res?.status === 'session_expired') {
+      toast(ar ? 'انتهت جلسة السحابة — يرجى إعادة تسجيل الدخول.' : 'Cloud session expired — please sign in again.', 'warning');
+    } else if (res?.online) {
+      toast(ar ? 'تمت المزامنة مع السحابة بنجاح.' : 'Cloud sync complete.', 'success');
+      if (typeof refreshNavDeptTree === 'function' && NAV_SPECS.find(x => x[0] === 'departments')?.[3]?.()) refreshNavDeptTree();
+      if (['dashboard', 'students', 'departments', 'subjects', 'lectures'].includes(state.page)) navigate(state.page, { push: false });
+    } else {
+      toast(ar ? 'لا يوجد اتصال حالياً — تم حفظ التعديلات محلياً.' : 'Offline — changes saved locally.', 'info');
+    }
+  } catch (err) {
+    toast(err.message || (ar ? 'تعذّرت المزامنة حالياً.' : 'Sync failed.'), 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = ar ? 'مزامنة' : 'Sync'; }
+  }
 }
 
 document.getElementById('logout-btn').onclick = async () => {
@@ -4562,7 +4654,11 @@ async function openStudentTelegramBot(btn) {
         </div>
       </div>
     `);
-    try { window.location.href = tgUrl; } catch (_) {}
+    if (tgUrl.startsWith('tg://')) {
+      try { window.location.href = tgUrl; } catch (_) {}
+    } else if (webUrl) {
+      try { window.open(webUrl, '_blank', 'noopener'); } catch (_) {}
+    }
   } catch (err) {
     toast(err.message || (ar ? 'حدث خطأ أثناء الاتصال بالخادم.' : 'Server error'), 'error');
   } finally {
@@ -4571,7 +4667,8 @@ async function openStudentTelegramBot(btn) {
 }
 
 function copyStudentPortalLink() {
-  const url = `${window.location.origin}/student`;
+  const base = (state.cloudUrl || window.location.origin).replace(/\/+$/, '');
+  const url = `${base}/student`;
   const ar = state.lang === 'ar';
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(url).then(
@@ -4820,9 +4917,6 @@ async function transferSingleModal(studentId, studentName) {
       toast(ar ? 'تم نقل الطالب مع جميع بياناته.' : 'Student transferred.', 'success');
       refreshNavDeptTree();
       if (state.page === 'students') loadStudents(); else loadDepartments();
-      if (data.skipped_rows && data.skipped_rows.length) {
-        showImportReportModal(data);
-      }
     } catch (err) { modalError(err.message); }
   };
 }
@@ -4881,6 +4975,8 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
   const curDept = (s && s.department && s.department !== '—') ? s.department : (presetDept || '');
   if (curDept && !depts.includes(curDept)) depts.push(curDept);
   const noDepts = depts.length === 0;
+  const curStage = (s?.stage || '').trim();
+  const stageOpts = (curStage && !STAGES_AR.includes(curStage) ? [curStage, ...STAGES_AR] : STAGES_AR);
 
   openModal(s ? (ar ? 'تعديل بيانات الطالب' : 'Edit Student') : (ar ? 'إضافة طالب' : 'Add Student'), `<form id="st-form">
     <div class="field"><label class="field-lbl">${ar ? 'الرقم الجامعي *' : 'Student ID *'}</label><input name="student_number" required value="${esc(s?.student_number || '')}"/></div>
@@ -4888,7 +4984,7 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
     <div class="field">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px">
         <label class="field-lbl" style="margin:0">${ar ? 'القسم' : 'Department'}</label>
-        <button type="button" class="btn btn-ghost btn-sm" id="btn-inline-dept" style="padding:3px 10px;font-size:11.5px;color:var(--cyan)">${noDepts ? (ar ? 'اختيار من القائمة' : 'Select existing') : (ar ? '+ قسم جديد' : '+ New Department')}</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-inline-dept" style="display:${noDepts ? 'none' : 'inline-flex'};padding:3px 10px;font-size:11.5px;color:var(--cyan)">${ar ? '+ قسم جديد' : '+ New Department'}</button>
       </div>
       <select id="st-dept-sel" name="department" style="${noDepts ? 'display:none' : ''}"><option value="">${ar ? 'اختر القسم' : 'Select Department'}</option>${depts.map(d => `<option value="${esc(d)}" ${curDept===d?'selected':''}>${esc(d)}</option>`).join('')}</select>
       <div id="st-new-dept-wrap" style="display:${noDepts ? 'block' : 'none'};margin-top:${noDepts ? '0' : '6px'}">
@@ -4899,14 +4995,14 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
       <div class="field">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px">
           <label class="field-lbl" style="margin:0">${ar ? 'الشعبة' : 'Section'}</label>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-inline-sec" style="padding:3px 10px;font-size:11.5px;color:var(--cyan)">${noDepts ? (ar ? 'اختيار من القائمة' : 'Select existing') : (ar ? '+ شعبة جديدة' : '+ New Section')}</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-inline-sec" style="display:${noDepts ? 'none' : 'inline-flex'};padding:3px 10px;font-size:11.5px;color:var(--cyan)">${ar ? '+ شعبة جديدة' : '+ New Section'}</button>
         </div>
         <select id="st-sec-sel" name="section_id" style="${noDepts ? 'display:none' : ''}"></select>
         <div id="st-new-sec-wrap" style="display:${noDepts ? 'block' : 'none'};margin-top:${noDepts ? '0' : '6px'}">
           <input id="st-new-sec" name="new_section" placeholder="${ar ? 'مثال: 1 أو A' : 'e.g. 1 or A'}" autocomplete="off"/>
         </div>
       </div>
-      <div class="field"><label class="field-lbl">${ar ? 'المرحلة الدراسية' : 'Academic Stage'}</label><select id="st-stage-sel" name="stage"><option value="">${ar ? 'حسب الشعبة / غير محدد' : 'From Section / Unset'}</option>${STAGES_AR.map(st => `<option value="${esc(st)}" ${s?.stage===st?'selected':''}>${esc(st)}</option>`).join('')}</select></div>
+      <div class="field"><label class="field-lbl">${ar ? 'المرحلة الدراسية' : 'Academic Stage'}</label><select id="st-stage-sel" name="stage"><option value="">${ar ? 'حسب الشعبة / غير محدد' : 'From Section / Unset'}</option>${stageOpts.map(st => `<option value="${esc(st)}" ${curStage===st?'selected':''}>${esc(st)}</option>`).join('')}</select></div>
     </div>
     <div class="split-2">
       <div class="field"><label class="field-lbl">${ar ? 'الجنس' : 'Gender'}</label>
@@ -4921,7 +5017,7 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
     <div class="field"><label class="field-lbl">${ar ? 'البريد الإلكتروني' : 'Email'}</label><input name="email" value="${esc(s?.email || '')}"/></div>
     <div class="field"><label class="field-lbl">${ar ? 'معرف بطاقة NFC' : 'NFC Card UID'}</label><div style="display:flex;gap:8px"><input id="nfc-in" name="nfc_uid" value="${esc(s?.nfc_uid || '')}" placeholder="04:A1:B2:C3..."/><button type="button" class="btn" onclick="enrollNfcUid()">${ar ? 'مسح NFC' : 'Tap NFC'}</button></div></div>
     <div class="field"><label class="field-lbl">${ar ? 'الحالة' : 'Status'}</label><select name="status">${['active','suspended','graduated','withdrawn'].map(x => `<option value="${x}" ${s?.status===x?'selected':''}>${ar ? (AR_DICT[x] || x) : x}</option>`).join('')}</select></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button><button class="btn btn-primary" type="submit">${ar ? 'حفظ الطالب' : 'Save Student'}</button></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button><button class="btn btn-primary" id="st-submit-btn" type="submit">${ar ? 'حفظ الطالب' : 'Save Student'}</button></div>
   </form>`);
 
   const deptSel = document.getElementById('st-dept-sel');
@@ -4935,6 +5031,8 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
 
   let inlineDeptOn = noDepts;
   let inlineSecOn = noDepts;
+  let prevDeptVal = curDept;
+  let prevSecVal = String(s?.section_id || presetSecId || '');
 
   function setInlineDept(on) {
     inlineDeptOn = !!on;
@@ -4942,11 +5040,17 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
     newDeptWrap.style.display = inlineDeptOn ? 'block' : 'none';
     btnDept.textContent = inlineDeptOn ? (ar ? 'اختيار قسم موجود' : 'Choose existing') : (ar ? '+ قسم جديد' : '+ New Department');
     if (inlineDeptOn) {
+      if (deptSel.value) prevDeptVal = deptSel.value;
+      if (secSel.value) prevSecVal = secSel.value;
       deptSel.value = '';
       setInlineSec(true);
+      btnSec.style.display = 'none';
       setTimeout(() => newDeptIn.focus(), 40);
     } else {
       newDeptIn.value = '';
+      btnSec.style.display = noDepts ? 'none' : 'inline-flex';
+      if (prevDeptVal && depts.includes(prevDeptVal)) deptSel.value = prevDeptVal;
+      setInlineSec(false);
     }
   }
   function setInlineSec(on) {
@@ -4955,6 +5059,7 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
     newSecWrap.style.display = inlineSecOn ? 'block' : 'none';
     btnSec.textContent = inlineSecOn ? (ar ? 'اختيار شعبة موجودة' : 'Choose existing') : (ar ? '+ شعبة جديدة' : '+ New Section');
     if (inlineSecOn) {
+      if (secSel.value) prevSecVal = secSel.value;
       secSel.value = '';
     } else {
       newSecIn.value = '';
@@ -4962,7 +5067,7 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
   }
   btnDept.onclick = () => {
     setInlineDept(!inlineDeptOn);
-    if (!inlineDeptOn) syncSections(null);
+    if (!inlineDeptOn) syncSections(prevSecVal || null);
   };
   btnSec.onclick = () => setInlineSec(!inlineSecOn);
 
@@ -4978,6 +5083,7 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
   }
   deptSel.onchange = () => {
     if (inlineDeptOn) return;
+    prevDeptVal = deptSel.value;
     const chosenDept = deptSel.value;
     const filtered = chosenDept ? secs.filter(x => x.department === chosenDept) : secs;
     if (chosenDept && filtered.length === 0) setInlineSec(true);
@@ -4989,18 +5095,23 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
 
   document.getElementById('st-form').onsubmit = async e => {
     e.preventDefault();
+    const submitBtn = document.getElementById('st-submit-btn');
     const fd = Object.fromEntries(new FormData(e.target));
     fd.new_department = (inlineDeptOn ? (newDeptIn.value || '').trim() : '');
     fd.new_section = (inlineSecOn ? (newSecIn.value || '').trim() : '');
     if (fd.new_department) fd.department = '';
     if (fd.new_section) fd.section_id = '';
+    if (submitBtn) submitBtn.disabled = true;
     try {
       await api(s ? `/students/${s.id}` : '/students', { method: s ? 'PUT' : 'POST', body: fd });
       closeModal();
       toast(ar ? 'تم حفظ بيانات الطالب بنجاح.' : 'Student saved.', 'success');
       refreshNavDeptTree();
       if (state.page === 'students') loadStudents(); else loadDepartments();
-    } catch (err) { modalError(err.message); }
+    } catch (err) {
+      if (submitBtn) submitBtn.disabled = false;
+      modalError(err.message);
+    }
   };
 }
 let _enrollNfcCtrl = null;
@@ -8303,7 +8414,7 @@ function isIosDevice() {
 function updatePwaInstallButtons() {
   const btn = document.getElementById('pwa-install-btn');
   if (!btn) return;
-  const show = !isPwaStandalone() && (!!_deferredPwaPrompt || isIosDevice() || state.user?.role === 'Student');
+  const show = !state.desktopMode && !isPwaStandalone() && (!!_deferredPwaPrompt || isIosDevice() || state.user?.role === 'Student');
   btn.style.display = show ? 'inline-flex' : 'none';
 }
 window.addEventListener('beforeinstallprompt', e => {

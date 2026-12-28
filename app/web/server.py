@@ -410,6 +410,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 return
 
             if method == "GET" and not path.startswith("/api"):
+                if _DESKTOP_STATE["enabled"]:
+                    _touch_desktop_alive()
                 html_bytes = (STATIC_DIR / "index.html").read_bytes()
                 if path == "/student" or path.startswith("/student/") or qs.get("student") == "1":
                     html_bytes = html_bytes.replace(
@@ -453,7 +455,12 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             # ---- Desktop Window Heartbeat ----
             if res == "desktop-ping" and method == "GET":
                 _touch_desktop_alive()
-                self._send_json({"ok": True})
+                bridge = get_cloud_bridge()
+                self._send_json({
+                    "ok": True,
+                    "sync_rev": bridge.get_sync_rev(self._study_mode),
+                    "sync": bridge.status(self._study_mode, services) if bridge.enabled else None,
+                })
                 return
             if res == "desktop-bye" and method == "POST":
                 _mark_desktop_bye()
@@ -474,15 +481,18 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         pass
                     self._send_json({"has_administrator": has_admin, "user": me,
                                      "study_mode": self._study_mode, "cloud_mode": bridge.enabled,
+                                     "cloud_url": bridge.base_url if bridge.enabled else "",
+                                     "sync_rev": bridge.get_sync_rev(self._study_mode),
                                      "desktop_mode": bool(_DESKTOP_STATE["enabled"])})
                     return
                 if method == "POST" and sub == "study-mode":
                     b = self._read_json()
                     mode = normalise_study_mode(b.get("study_mode"))
                     svc = _get_services(mode)
+                    bridge = get_cloud_bridge()
                     self._send_json({
                         "study_mode": mode,
-                        "has_administrator": svc.auth.has_administrator(),
+                        "has_administrator": True if bridge.enabled else svc.auth.has_administrator(),
                     }, clear_cookie=True, set_study_mode=mode)
                     return
                 if method == "POST" and sub == "setup":
@@ -508,20 +518,45 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         if res_pair is not None:
                             token, p = res_pair
                     if token is None or p is None:
+                        uname_in = str(b.get("username", "")).strip().lower()
                         try:
                             token, p = svc.auth.issue_token_login(
                                 b.get("username", ""), b.get("password", ""), client="web"
                             )
+                            if bridge.enabled:
+                                bridge.verify_or_clear_session_user(mode, p.username, svc)
                         except AuthenticationError:
-                            if bridge.enabled and not svc.auth.has_administrator():
-                                raise AuthenticationError(
-                                    "لا يوجد اتصال بالإنترنت لتسجيل الدخول لأول مرة. يرجى الاتصال بالإنترنت ثم المحاولة مجدداً."
-                                ) from None
+                            if bridge.enabled:
+                                from sqlalchemy import func as _func, select as _select
+                                from app.models import User as _User
+                                with svc.db.session() as _s:
+                                    exists_local = _s.scalar(_select(_User.id).where(_func.lower(_User.username) == uname_in)) is not None
+                                if not exists_local:
+                                    raise AuthenticationError(
+                                        "لا يوجد اتصال بالإنترنت لتسجيل الدخول بهذا الحساب لأول مرة. يرجى الاتصال بالإنترنت ثم المحاولة مجدداً."
+                                    ) from None
                             raise
-                    self._send_json({
+                    col_meta = None
+                    if p.college_id is not None:
+                        from app.models import College as _College
+                        from app.services import scope as _scope
+                        with svc.db.session() as _s:
+                            _col = _s.get(_College, p.college_id)
+                            if _col is not None:
+                                _uni_name, _col_name = _scope.tenant_institution_names(_s, p, svc.ctx.settings)
+                                col_meta = {
+                                    "name": _col_name,
+                                    "university_name": _uni_name,
+                                    "is_active": bool(_col.is_active),
+                                    "college_named": bool(svc.ctx.settings.raw_college_value(p.college_id, "college_name")),
+                                }
+                    resp_obj = {
                         "study_mode": mode,
                         "user": _principal_json(p),
-                    }, set_cookie=token, set_study_mode=mode)
+                    }
+                    if col_meta is not None:
+                        resp_obj["college"] = col_meta
+                    self._send_json(resp_obj, set_cookie=token, set_study_mode=mode)
                     return
                 if method == "POST" and sub == "login-qr":
                     b = self._read_json()
@@ -586,7 +621,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             if res == "dashboard" and method == "GET":
                 bridge = get_cloud_bridge()
                 if bridge.enabled and bridge.has_session(self._study_mode, services):
-                    bridge.pull_now(services, self._study_mode, timeout=3.5, min_interval=10.0)
+                    bridge.pull_pending_async(services, self._study_mode, min_interval=15.0)
                 self._send_json(services.dashboard.overview())
                 return
 
@@ -604,7 +639,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 if method == "GET" and len(parts) == 2:
                     bridge = get_cloud_bridge()
                     if bridge.enabled and bridge.has_session(self._study_mode, services):
-                        bridge.pull_now(services, self._study_mode, timeout=3.5, min_interval=10.0)
+                        bridge.pull_pending_async(services, self._study_mode, min_interval=15.0)
                     self._send_json(services.students.list_students(
                         search=qs.get("search", ""),
                         department_id=_parse_int(qs.get("department_id")),
@@ -707,11 +742,13 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         raise ValidationError("Invalid Excel file size.")
                     raw_xlsx = self.rfile.read(length)
                     self._body_remaining = 0
-                    self._send_json(services.students.import_from_excel(
+                    imp_res = services.students.import_from_excel(
                         raw_xlsx,
                         default_department=qs.get("department", ""),
                         default_section_id=_parse_int(qs.get("section_id")),
-                    ))
+                    )
+                    get_cloud_bridge().push_pending_async(services, self._study_mode)
+                    self._send_json(imp_res)
                     return
                 if method == "GET" and len(parts) == 3 and parts[2] == "excel-template":
                     services.auth.current_principal().require(P.MANAGE_STUDENTS)
@@ -748,6 +785,14 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         self._send_json(services.students.profile(sid))
                         return
                     if method == "GET" and len(parts) == 4 and parts[3] == "id-card":
+                        bridge = get_cloud_bridge()
+                        if bridge.enabled and bridge.has_session(self._study_mode, services):
+                            from app.models import Student as _Stu
+                            with services.db.session() as _s:
+                                _st_obj = _s.get(_Stu, sid)
+                                needs_qr = _st_obj is not None and not (_st_obj.qr_payload or "").strip()
+                            if needs_qr:
+                                bridge.push_now(services, self._study_mode, timeout=2.5)
                         self._send_json(services.students.id_card(sid))
                         return
                     if method == "PUT" and len(parts) == 4 and parts[3] == "face":
@@ -778,7 +823,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 if method == "GET" and len(parts) == 2:
                     bridge = get_cloud_bridge()
                     if bridge.enabled and bridge.has_session(self._study_mode, services):
-                        bridge.pull_now(services, self._study_mode, timeout=3.5, min_interval=10.0)
+                        bridge.pull_pending_async(services, self._study_mode, min_interval=15.0)
                     self._send_json(services.sections.list_departments())
                     return
                 if method == "POST" and len(parts) == 2:
@@ -797,7 +842,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 if method == "GET" and len(parts) == 2:
                     bridge = get_cloud_bridge()
                     if bridge.enabled and bridge.has_session(self._study_mode, services):
-                        bridge.pull_now(services, self._study_mode, timeout=3.5, min_interval=10.0)
+                        bridge.pull_pending_async(services, self._study_mode, min_interval=15.0)
                     self._send_json(services.sections.list_sections(
                         search=qs.get("search", ""), department_id=_parse_int(qs.get("department_id")),
                     ))
@@ -848,7 +893,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 if method == "GET" and len(parts) == 2:
                     bridge = get_cloud_bridge()
                     if bridge.enabled and bridge.has_session(self._study_mode, services):
-                        bridge.pull_now(services, self._study_mode, timeout=3.5, min_interval=10.0)
+                        bridge.pull_pending_async(services, self._study_mode, min_interval=15.0)
                     self._send_json(services.subjects.list_subjects(search=qs.get("search", "")))
                     return
                 if method == "POST" and len(parts) == 2:
@@ -878,17 +923,19 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 if method == "GET" and len(parts) == 2:
                     bridge = get_cloud_bridge()
                     if bridge.enabled and bridge.has_session(self._study_mode, services):
-                        bridge.pull_now(services, self._study_mode, timeout=3.5, min_interval=10.0)
+                        bridge.pull_pending_async(services, self._study_mode, min_interval=15.0)
                     self._send_json(services.lectures.list_lectures(
                         search=qs.get("search", ""), status=qs.get("status") or None
                     ))
                     return
                 if method == "POST" and len(parts) == 2:
                     lid = services.lectures.save_lecture(None, self._read_json())
+                    get_cloud_bridge().push_pending_async(services, self._study_mode)
                     self._send_json({"id": lid}, status=201)
                     return
                 if method == "POST" and len(parts) == 3 and parts[2] == "quick-start":
                     lec = services.lectures.quick_start(self._read_json())
+                    get_cloud_bridge().push_pending_async(services, self._study_mode)
                     self._send_json(lec, status=201)
                     return
                 if len(parts) >= 3 and (lid := _parse_int(parts[2])) is not None:
@@ -901,7 +948,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         self._send_json({"ok": True})
                         return
                     if method == "POST" and len(parts) == 4 and parts[3] == "start":
-                        self._send_json(services.lectures.start_session(lid))
+                        res_start = services.lectures.start_session(lid)
+                        get_cloud_bridge().push_pending_async(services, self._study_mode)
+                        self._send_json(res_start)
                         return
                     if method == "POST" and len(parts) == 4 and parts[3] == "close":
                         res_close = services.lectures.close_session(lid)
@@ -963,6 +1012,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     b = self._read_json()
                     lid = _parse_int(str(b.get("lecture_id") or ""))
                     r = services.attendance.record_by_face(lid, b.get("descriptor"))
+                    if r.ok:
+                        get_cloud_bridge().push_pending_async(services, self._study_mode)
                     self._send_json({
                         "outcome": r.outcome.value, "ok": r.ok, "title": r.title, "message": r.message,
                         "student": r.student, "lecture": r.lecture, "status": r.status,
@@ -980,6 +1031,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 if method == "POST" and len(parts) == 3 and parts[2] == "scan":
                     b = self._read_json()
                     r = services.attendance.record_by_fingerprint(int(b["lecture_id"]), str(b["fingerprint_id"]))
+                    if r.ok:
+                        get_cloud_bridge().push_pending_async(services, self._study_mode)
                     self._send_json({
                         "outcome": r.outcome.value, "ok": r.ok, "title": r.title, "message": r.message,
                         "student": r.student, "lecture": r.lecture, "status": r.status,
@@ -990,6 +1043,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     b = self._read_json()
                     lid = _parse_int(str(b.get("lecture_id") or ""))
                     r = services.attendance.record_by_qr(lid, str(b.get("qr_payload", "")))
+                    if r.ok:
+                        get_cloud_bridge().push_pending_async(services, self._study_mode)
                     self._send_json({
                         "outcome": r.outcome.value, "ok": r.ok, "title": r.title, "message": r.message,
                         "student": r.student, "lecture": r.lecture, "status": r.status,
@@ -1002,6 +1057,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     r = services.attendance.record_by_nfc(
                         lid, nfc_uid=str(b.get("nfc_uid", "")), qr_payload=str(b.get("qr_payload", "")),
                     )
+                    if r.ok:
+                        get_cloud_bridge().push_pending_async(services, self._study_mode)
                     self._send_json({
                         "outcome": r.outcome.value, "ok": r.ok, "title": r.title, "message": r.message,
                         "student": r.student, "lecture": r.lecture, "status": r.status,
@@ -1012,6 +1069,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     rid = _parse_int(parts[2])
                     if method == "PUT":
                         services.attendance.update_status(rid, self._read_json().get("status", ""))
+                        get_cloud_bridge().push_pending_async(services, self._study_mode)
                         self._send_json({"ok": True})
                         return
                     if method == "DELETE":

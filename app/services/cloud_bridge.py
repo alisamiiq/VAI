@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core import security
 from app.core.exceptions import AuthenticationError, PermissionDeniedError, ValidationError
@@ -46,6 +46,7 @@ from app.models import (
 )
 from app.services import scope
 from app.services.container import ServiceContainer
+from app.utils.qrcode_svg import student_qr_payload
 
 _log = logging.getLogger("vai.cloud_bridge")
 _LEC_RANK = {LectureStatus.SCHEDULED: 0, LectureStatus.ACTIVE: 1, LectureStatus.CLOSED: 2}
@@ -156,6 +157,7 @@ def export_tenant_snapshot(services: ServiceContainer) -> dict:
 
         st_pred = scope.student_filter(s, p)
         st_rows = list(s.scalars(select(Student).where(st_pred)).unique()) if st_pred is not None else list(s.scalars(select(Student)).unique())
+        qr_secret = services.ctx.config.auth_secret or "VAI-QR-KEY"
         students = [{
             "student_number": st.student_number,
             "full_name": st.full_name,
@@ -168,6 +170,7 @@ def export_tenant_snapshot(services: ServiceContainer) -> dict:
             "fingerprint_id": st.fingerprint_id,
             "nfc_uid": st.nfc_uid,
             "face_descriptor": st.face_descriptor,
+            "qr_payload": student_qr_payload(st.student_number, secret=qr_secret),
             "status": st.status,
         } for st in st_rows]
 
@@ -344,15 +347,43 @@ def import_tenant_push(services: ServiceContainer, payload: dict) -> dict:
                 if not isinstance(st, dict):
                     continue
                 snum = str(st.get("student_number") or "").strip()[:32]
-                if not snum or snum.lower() in st_by_num:
-                    continue
-                # Avoid unique collisions with students outside scope
-                if s.scalar(select(Student.id).where(Student.student_number == snum)) is not None:
+                if not snum:
                     continue
                 dname = str(st.get("dept_name") or "").strip().lower()
                 sname = str(st.get("sec_name") or "").strip().lower()
                 d_obj = dept_by_name.get(dname) if dname else None
                 sec_obj = sec_by_key.get((dname, sname)) if (dname and sname) else None
+                if snum.lower() in st_by_num:
+                    ex = st_by_num[snum.lower()]
+                    if st.get("full_name"):
+                        ex.full_name = str(st["full_name"])[:160]
+                    if d_obj is not None:
+                        ex.department_id = d_obj.id
+                    if sec_obj is not None:
+                        ex.section_id = sec_obj.id
+                        if d_obj is None:
+                            ex.department_id = sec_obj.department_id
+                    if "stage" in st and st.get("stage") is not None:
+                        ex.stage = str(st.get("stage") or "")[:32]
+                    if "gender" in st and st.get("gender") is not None:
+                        ex.gender = str(st.get("gender") or "")[:16]
+                    if "phone" in st and st.get("phone") is not None:
+                        ex.phone = st.get("phone")
+                    if "email" in st and st.get("email") is not None:
+                        ex.email = st.get("email")
+                    st_status = str(st.get("status") or "")
+                    if st_status in StudentStatus.ALL:
+                        ex.status = st_status
+                    if st.get("face_descriptor"):
+                        ex.face_descriptor = str(st["face_descriptor"])
+                    nfc_upd = str(st.get("nfc_uid") or "").strip() or None
+                    if nfc_upd and nfc_upd != ex.nfc_uid and nfc_upd not in used_nfcs:
+                        ex.nfc_uid = nfc_upd
+                        used_nfcs.add(nfc_upd)
+                    continue
+                # Avoid unique collisions with students outside scope
+                if s.scalar(select(Student.id).where(Student.student_number == snum)) is not None:
+                    continue
                 fp = str(st.get("fingerprint_id") or "").strip() or None
                 if fp and fp in used_fps:
                     fp = None
@@ -509,8 +540,13 @@ def import_tenant_push(services: ServiceContainer, payload: dict) -> dict:
                     existing_att[akey] = att
                     counts["attendance"] += 1
 
+        qr_secret = services.ctx.config.auth_secret or "VAI-QR-KEY"
+        qr_payloads = {
+            st.student_number: student_qr_payload(st.student_number, secret=qr_secret)
+            for st in st_by_num.values()
+        }
         services.sync.audit(s, "sync.tenant_push", principal=p, entity_type="sync", details=counts)
-    return {"ok": True, "merged": counts}
+    return {"ok": True, "merged": counts, "qr_payloads": qr_payloads}
 
 
 # ---------------------------------------------------------------------------
@@ -544,6 +580,29 @@ class CloudAppBridge:
         self._last_sync_at: datetime | None = None
         self._last_status: str = "idle"
         self._last_error: str | None = None
+        self._sync_rev: int = 0
+        self._session_expired: dict[str, bool] = {}
+
+    def get_sync_rev(self, study_mode: str = "morning") -> int:
+        with self._lock:
+            return self._sync_rev
+
+    def _bump_sync_rev(self) -> None:
+        with self._lock:
+            self._sync_rev += 1
+
+    def verify_or_clear_session_user(self, study_mode: str, username: str,
+                                     services: ServiceContainer | None = None) -> bool:
+        """Ensure saved cloud session belongs to ``username``; otherwise clear it."""
+        if services is not None:
+            self._load_sessions(services)
+        uname = str(username or "").strip().lower()
+        with self._lock:
+            sess = self._sessions.get(study_mode)
+        if sess is not None and sess[1].lower() != uname:
+            self.clear_session(study_mode, services)
+            return False
+        return sess is not None
 
     @staticmethod
     def _session_file(services: ServiceContainer) -> Path:
@@ -596,13 +655,18 @@ class CloudAppBridge:
             return study_mode in self._sessions
 
     def status(self, study_mode: str = "morning", services: ServiceContainer | None = None) -> dict:
+        with self._lock:
+            rev = self._sync_rev
+            expired = bool(self._session_expired.get(study_mode, False))
         return {
             "enabled": self.enabled,
             "cloud_url": self.base_url,
             "connected": self.has_session(study_mode, services),
             "last_sync_at": self._last_sync_at,
-            "last_status": self._last_status,
+            "last_status": "session_expired" if expired else self._last_status,
             "last_error": self._last_error,
+            "sync_rev": rev,
+            "session_expired": expired,
         }
 
     def clear_session(self, study_mode: str = "morning", services: ServiceContainer | None = None) -> None:
@@ -610,6 +674,7 @@ class CloudAppBridge:
             self._sessions.pop(study_mode, None)
             self._last_pull_mono.pop(study_mode, None)
             self._last_offline_mono.pop(study_mode, None)
+            self._session_expired.pop(study_mode, None)
         self._save_sessions(services)
 
     def _req(self, method: str, path: str, *, payload: dict | None = None,
@@ -674,6 +739,8 @@ class CloudAppBridge:
 
         cookie = _extract_cookie(headers, "vai_session")
         user_info = dict(data["user"])
+        if isinstance(data.get("college"), dict) and not isinstance(user_info.get("college"), dict):
+            user_info["college"] = data["college"]
 
         snapshot: dict | None = None
         if cookie:
@@ -695,7 +762,9 @@ class CloudAppBridge:
                 self._sessions[study_mode] = (cookie, uname)
                 self._last_pull_mono[study_mode] = time.monotonic()
                 self._last_offline_mono.pop(study_mode, None)
+                self._session_expired.pop(study_mode, None)
             self._save_sessions(services)
+        self._bump_sync_rev()
         self._last_sync_at = datetime.now().replace(microsecond=0)
         self._last_status = "synced"
         self._last_error = None
@@ -747,10 +816,11 @@ class CloudAppBridge:
                     if pm.code not in existing_codes:
                         role.permissions.append(pm)
 
-            # 2. Ensure Tenant College / University (so non-dev users stay properly scoped!)
+            # 2. Ensure Tenant College / University (preserve existing IDs & update in place on rename!)
+            existing_user = s.scalar(select(User).where(User.username == username))
             col_id = None
             uni_id = None
-            is_dev = bool(user_info.get("is_platform_developer"))
+            is_dev = bool(user_info.get("is_platform_developer")) or role_name in ("Platform Admin", "Developer")
             col_info = user_info.get("college") if isinstance(user_info.get("college"), dict) else None
             if not is_dev and col_info and col_info.get("name"):
                 uni_name = str(col_info.get("university_name") or col_info["name"]).strip()
@@ -759,7 +829,11 @@ class CloudAppBridge:
                     uni = University(name=uni_name, invite_code=f"SYNC-U-{security.new_session_token()[:8]}")
                     s.add(uni)
                     s.flush()
-                col = s.scalar(select(College).where(College.name == col_info["name"], College.university_id == uni.id))
+                col = None
+                if existing_user is not None and existing_user.college_id is not None:
+                    col = s.get(College, existing_user.college_id)
+                if col is None:
+                    col = s.scalar(select(College).where(College.name == col_info["name"], College.university_id == uni.id))
                 if col is None:
                     col = College(
                         university_id=uni.id,
@@ -770,14 +844,18 @@ class CloudAppBridge:
                     s.add(col)
                     s.flush()
                 else:
-                    if col.name != col_info["name"]:
-                        col.name = col_info["name"]
+                    col.name = col_info["name"]
+                    col.university_id = uni.id
                     col.is_active = bool(col_info.get("is_active", True))
                 uni_id = uni.id
                 col_id = col.id
+            elif not is_dev and existing_user is not None and existing_user.college_id is not None:
+                # Never wipe an existing local college association on transient pull failure
+                col_id = existing_user.college_id
+                uni_id = existing_user.university_id
 
             # 3. Upsert local User with hashed password for seamless offline login
-            user = s.scalar(select(User).where(User.username == username))
+            user = existing_user
             if user is None:
                 if password is None:
                     return
@@ -797,8 +875,14 @@ class CloudAppBridge:
                 if password is not None:
                     user.password_hash = security.hash_password(password)
                 user.role_id = role.id
-                user.university_id = uni_id
-                user.college_id = col_id
+                if is_dev:
+                    user.university_id = None
+                    user.college_id = None
+                else:
+                    if uni_id is not None:
+                        user.university_id = uni_id
+                    if col_id is not None:
+                        user.college_id = col_id
                 user.is_active = True
                 user.failed_attempts = 0
                 user.locked_until = None
@@ -936,6 +1020,7 @@ class CloudAppBridge:
                         fingerprint_id=fp,
                         nfc_uid=nfc,
                         face_descriptor=st.get("face_descriptor"),
+                        qr_payload=(str(st["qr_payload"]).strip() if st.get("qr_payload") else None),
                         status=str(st.get("status") or StudentStatus.ACTIVE),
                     )
                     s.add(obj)
@@ -964,6 +1049,8 @@ class CloudAppBridge:
                         ex.stage = str(st["stage"])[:32]
                     if not ex.gender and st.get("gender"):
                         ex.gender = str(st["gender"])[:16]
+                    if st.get("qr_payload"):
+                        ex.qr_payload = str(st["qr_payload"]).strip()
 
             # 8. Merge Lectures (strictly scoped to caller's college_id)
             lec_by_key = {
@@ -1046,6 +1133,32 @@ class CloudAppBridge:
             services.ctx.settings.invalidate()
         except Exception:
             pass
+        try:
+            services.auth.invalidate_cache()
+        except Exception:
+            pass
+
+    def pull_pending_async(self, services: ServiceContainer, study_mode: str = "morning",
+                           *, min_interval: float = 15.0) -> None:
+        if not self.enabled or not self.has_session(study_mode, services):
+            return
+        with self._lock:
+            last_pull = self._last_pull_mono.get(study_mode, 0.0)
+            last_off = self._last_offline_mono.get(study_mode, 0.0)
+        now_m = time.monotonic()
+        if last_off and (now_m - last_off) < 25.0:
+            return
+        if last_pull and (now_m - last_pull) < min_interval:
+            return
+        if self._pull_lock.locked():
+            return
+        threading.Thread(
+            target=self.pull_now,
+            args=(services, study_mode),
+            kwargs={"timeout": 8.0, "min_interval": min_interval},
+            daemon=True,
+            name="vai-cloud-pull",
+        ).start()
 
     def pull_now(self, services: ServiceContainer, study_mode: str = "morning",
                  *, timeout: float = 8.0, min_interval: float = 0.0) -> dict:
@@ -1071,6 +1184,8 @@ class CloudAppBridge:
             ps, pdata, _ = self._req("GET", "/api/sync/tenant-pull", cookie=cookie, study_mode=study_mode, timeout=timeout)
             if ps == 401:
                 self.clear_session(study_mode, services)
+                with self._lock:
+                    self._session_expired[study_mode] = True
                 self._last_status = "session_expired"
                 self._last_error = "HTTP 401"
                 return {"online": True, "status": "session_expired"}
@@ -1080,6 +1195,8 @@ class CloudAppBridge:
                 with self._lock:
                     self._last_pull_mono[study_mode] = time.monotonic()
                     self._last_offline_mono.pop(study_mode, None)
+                    self._session_expired.pop(study_mode, None)
+                self._bump_sync_rev()
                 self._last_sync_at = datetime.now().replace(microsecond=0)
                 self._last_status = "synced"
                 self._last_error = None
@@ -1113,7 +1230,8 @@ class CloudAppBridge:
                 pass
         threading.Thread(target=_send, daemon=True, name="vai-cloud-settings").start()
 
-    def push_now(self, services: ServiceContainer, study_mode: str = "morning") -> dict:
+    def push_now(self, services: ServiceContainer, study_mode: str = "morning",
+                 *, timeout: float = 22.0) -> dict:
         if not self.enabled:
             return {"online": False, "status": "disabled"}
         self._load_sessions(services)
@@ -1123,15 +1241,46 @@ class CloudAppBridge:
             return {"online": False, "status": "no_cloud_session"}
         if not self._push_lock.acquire(blocking=False):
             return {"online": True, "status": "busy"}
-        cookie, _uname = sess
+        cookie, uname = sess
         try:
             with services.db.session() as s:
-                departments = [{"name": d.name, "code": d.code} for d in s.scalars(select(Department))]
+                sess_user = s.scalar(select(User).where(func.lower(User.username) == uname.lower()))
+                user_col_id = sess_user.college_id if sess_user is not None else None
+                role_name = sess_user.role.name if (sess_user is not None and sess_user.role is not None) else ""
+                is_dev = role_name in ("Platform Admin", "Developer")
+
+                if user_col_id is not None:
+                    dept_rows = list(s.scalars(select(Department).where(Department.college_id == user_col_id)))
+                elif is_dev:
+                    dept_rows = list(s.scalars(select(Department)))
+                else:
+                    dept_rows = []
+                dept_ids = {d.id for d in dept_rows}
+                departments = [{"name": d.name, "code": d.code} for d in dept_rows]
+
+                if user_col_id is not None:
+                    sec_rows = [x for x in s.scalars(select(Section)).unique() if x.department is not None and x.department_id in dept_ids]
+                elif is_dev:
+                    sec_rows = [x for x in s.scalars(select(Section)).unique() if x.department is not None]
+                else:
+                    sec_rows = []
+                sec_ids = {x.id for x in sec_rows}
                 sections = [{
                     "dept_name": x.department.name,
                     "name": x.name,
                     "stage": x.stage or "",
-                } for x in s.scalars(select(Section)).unique() if x.department is not None]
+                } for x in sec_rows]
+
+                if user_col_id is not None:
+                    st_rows = [
+                        st for st in s.scalars(select(Student)).unique()
+                        if (st.department_id in dept_ids) or (st.section_id in sec_ids)
+                    ]
+                elif is_dev:
+                    st_rows = list(s.scalars(select(Student)).unique())
+                else:
+                    st_rows = []
+                st_ids = {st.id for st in st_rows}
                 students_out = [{
                     "student_number": st.student_number,
                     "full_name": st.full_name,
@@ -1145,7 +1294,18 @@ class CloudAppBridge:
                     "nfc_uid": st.nfc_uid,
                     "face_descriptor": st.face_descriptor,
                     "status": st.status,
-                } for st in s.scalars(select(Student)).unique()]
+                } for st in st_rows]
+
+                if user_col_id is not None:
+                    lec_rows = [
+                        l for l in s.scalars(select(Lecture)).unique()
+                        if l.subject is not None and l.section is not None and l.section_id in sec_ids
+                    ]
+                elif is_dev:
+                    lec_rows = [l for l in s.scalars(select(Lecture)).unique() if l.subject is not None and l.section is not None]
+                else:
+                    lec_rows = []
+                lec_ids = {l.id for l in lec_rows}
                 lectures = [{
                     "subject_code": l.subject.code,
                     "dept_name": l.section.department.name if l.section and l.section.department else "",
@@ -1159,7 +1319,12 @@ class CloudAppBridge:
                     "status": l.status,
                     "opened_at": _iso(l.opened_at),
                     "closed_at": _iso(l.closed_at),
-                } for l in s.scalars(select(Lecture)).unique() if l.subject is not None and l.section is not None]
+                } for l in lec_rows]
+
+                att_rows = (
+                    list(s.scalars(select(Attendance).where(Attendance.lecture_id.in_(lec_ids))).unique())
+                    if lec_ids else []
+                )
                 attendance = [{
                     "student_number": r.student.student_number,
                     "subject_code": r.lecture.subject.code,
@@ -1171,12 +1336,13 @@ class CloudAppBridge:
                     "recorded_at": _iso(r.recorded_at),
                     "status": r.status,
                     "method": r.method,
-                } for r in s.scalars(select(Attendance)).unique()]
+                } for r in att_rows if r.student_id in st_ids]
+
                 biometrics = [{
                     "student_number": st.student_number,
                     "face_descriptor": st.face_descriptor,
                     "nfc_uid": st.nfc_uid,
-                } for st in s.scalars(select(Student)) if st.face_descriptor or st.nfc_uid]
+                } for st in st_rows if st.face_descriptor or st.nfc_uid]
 
             status, data, _ = self._req(
                 "POST", "/api/sync/tenant-push",
@@ -1188,9 +1354,30 @@ class CloudAppBridge:
                     "attendance": attendance,
                     "biometrics": biometrics,
                 },
-                cookie=cookie, study_mode=study_mode, timeout=22.0,
+                cookie=cookie, study_mode=study_mode, timeout=timeout,
             )
+            if status == 401:
+                self.clear_session(study_mode, services)
+                with self._lock:
+                    self._session_expired[study_mode] = True
+                self._last_status = "session_expired"
+                self._last_error = "HTTP 401"
+                return {"online": True, "status": "session_expired"}
             if status == 200:
+                qr_map = data.get("qr_payloads") if isinstance(data, dict) else None
+                if isinstance(qr_map, dict) and qr_map:
+                    changed_qr = False
+                    with services.db.session() as s:
+                        lower_map = {str(k).strip().lower(): str(v).strip() for k, v in qr_map.items() if k and v}
+                        for st in s.scalars(select(Student)):
+                            signed = lower_map.get(st.student_number.strip().lower())
+                            if signed and st.qr_payload != signed:
+                                st.qr_payload = signed
+                                changed_qr = True
+                    if changed_qr:
+                        self._bump_sync_rev()
+                with self._lock:
+                    self._session_expired.pop(study_mode, None)
                 self._last_sync_at = datetime.now().replace(microsecond=0)
                 self._last_status = "synced"
                 self._last_error = None

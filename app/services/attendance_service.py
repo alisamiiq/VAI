@@ -95,6 +95,12 @@ class AttendanceService(BaseService):
         p = self.authorize(P.RECORD_ATTENDANCE)
         secret = self.ctx.config.auth_secret or "VAI-QR-KEY"
         student_num, sig_ok = parse_student_qr(qr_payload, secret=secret)
+        if student_num and not sig_ok:
+            import hmac as _hmac
+            with self.db.session() as s:
+                st_chk = s.scalar(select(Student).where(func.lower(Student.student_number) == student_num.lower()))
+                if st_chk is not None and st_chk.qr_payload and _hmac.compare_digest(st_chk.qr_payload.strip(), qr_payload.strip()):
+                    sig_ok = True
         if not student_num or not sig_ok:
             return ScanResult(ScanOutcome.NOT_FOUND, OUTCOME_TITLES[ScanOutcome.NOT_FOUND],
                               "Invalid or tampered Student QR Code.")
@@ -132,6 +138,12 @@ class AttendanceService(BaseService):
         if payload and payload.upper().startswith("VAI:STU:"):
             secret = self.ctx.config.auth_secret or "VAI-QR-KEY"
             num, sig_ok = parse_student_qr(payload, secret=secret)
+            if num and not sig_ok:
+                import hmac as _hmac
+                with self.db.session() as s:
+                    st_chk = s.scalar(select(Student).where(func.lower(Student.student_number) == num.lower()))
+                    if st_chk is not None and st_chk.qr_payload and _hmac.compare_digest(st_chk.qr_payload.strip(), payload.strip()):
+                        sig_ok = True
             if not num or not sig_ok:
                 return ScanResult(ScanOutcome.NOT_FOUND, OUTCOME_TITLES[ScanOutcome.NOT_FOUND],
                                   "Invalid or tampered NFC NDEF signature.")

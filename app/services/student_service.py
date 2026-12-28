@@ -449,7 +449,7 @@ class StudentService(BaseService):
             if pred is not None and not s.scalar(select(Student.id).where(Student.id == st.id, pred)):
                 raise PermissionDeniedError(P.VIEW_STUDENTS)
             secret = self.ctx.config.auth_secret or "VAI-QR-KEY"
-            payload = student_qr_payload(st.student_number, secret=secret)
+            payload = (st.qr_payload or "").strip() or student_qr_payload(st.student_number, secret=secret)
             uni_name, col_name = scope.tenant_institution_names(s, p, self.ctx.settings)
             return {
                 "student": student_dict(st),
@@ -476,7 +476,7 @@ class StudentService(BaseService):
             secret = self.ctx.config.auth_secret or "VAI-QR-KEY"
             cards = []
             for st in students:
-                payload = student_qr_payload(st.student_number, secret=secret)
+                payload = (st.qr_payload or "").strip() or student_qr_payload(st.student_number, secret=secret)
                 cards.append({"student": student_dict(st), "qr_payload": payload, "qr_svg": qr_svg(payload)})
             uni_name, col_name = scope.tenant_institution_names(s, p, self.ctx.settings)
             return {
