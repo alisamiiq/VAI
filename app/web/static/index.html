@@ -3626,9 +3626,9 @@ function updateDesktopSyncPill(syncInfo) {
   if (syncInfo?.session_expired || st === 'session_expired') {
     lbl.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:#f59e0b;flex:none"></span><span style="color:#f59e0b">${ar ? 'أعد تسجيل الدخول للمزامنة' : 'Re-login to sync'}</span>`;
   } else if (st === 'offline') {
-    lbl.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:#94a3b8;flex:none"></span><span>${ar ? 'وضع بدون إنترنت' : 'Offline mode'}</span>`;
-  } else if (st === 'synced' || syncInfo?.connected) {
-    lbl.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:#22c55e;flex:none"></span><span>${ar ? 'متصل بالسحابة' : 'Cloud synced'}</span>`;
+    lbl.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:#94a3b8;flex:none"></span><span>${ar ? 'وضع بدون إنترنت (محلي)' : 'Offline mode (local)'}</span>`;
+  } else if (syncInfo?.online_live || st === 'live' || st === 'synced' || syncInfo?.connected) {
+    lbl.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:#22c55e;flex:none"></span><span>${ar ? 'متصل مباشر بالسحابة' : 'Live cloud'}</span>`;
   } else {
     lbl.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:#3b82f6;flex:none"></span><span>${ar ? 'المزامنة السحابية' : 'Cloud sync'}</span>`;
   }

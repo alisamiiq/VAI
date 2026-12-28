@@ -13,6 +13,7 @@ Two clean halves live here:
 from __future__ import annotations
 
 from datetime import date as dt_date, datetime, time as dt_time
+import http.client
 from http.cookies import SimpleCookie
 import json
 import logging
@@ -21,6 +22,7 @@ from pathlib import Path
 import threading
 import time
 import urllib.error
+from urllib.parse import urlsplit
 import urllib.request
 
 from sqlalchemy import delete as sa_delete, func, select
@@ -55,6 +57,7 @@ from app.utils.qrcode_svg import student_qr_payload
 
 DIRTY_STUDENTS_KEY = "cloud:dirty_students"
 DELETED_STUDENTS_KEY = "cloud:deleted_students"
+OFFLINE_DIRTY_KEY = "cloud:offline_dirty"
 
 
 def _read_setting_set(s, key: str) -> set[str]:
@@ -638,11 +641,143 @@ class CloudAppBridge:
         self._sessions_loaded = False
         self._last_pull_mono: dict[str, float] = {}
         self._last_offline_mono: dict[str, float] = {}
+        self._offline_until: dict[str, float] = {}
+        self._tlocal = threading.local()
         self._last_sync_at: datetime | None = None
         self._last_status: str = "idle"
         self._last_error: str | None = None
         self._sync_rev: int = 0
         self._session_expired: dict[str, bool] = {}
+
+    def reset_offline_cooldown(self, study_mode: str | None = None) -> None:
+        with self._lock:
+            if study_mode is None:
+                self._offline_until.clear()
+                self._last_offline_mono.clear()
+            else:
+                self._offline_until.pop(study_mode, None)
+                self._last_offline_mono.pop(study_mode, None)
+
+    def _is_in_offline_cooldown(self, study_mode: str) -> bool:
+        with self._lock:
+            until = self._offline_until.get(study_mode, 0.0)
+        return bool(until and time.monotonic() < until)
+
+    def _mark_offline(self, study_mode: str, err: str = "", cooldown: float = 15.0) -> None:
+        now_m = time.monotonic()
+        with self._lock:
+            self._offline_until[study_mode] = now_m + cooldown
+            self._last_offline_mono[study_mode] = now_m
+        self._last_status = "offline"
+        if err:
+            self._last_error = err[:180]
+
+    def _close_thread_conn(self) -> None:
+        conn = getattr(self._tlocal, "conn", None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            self._tlocal.conn = None
+            self._tlocal.conn_base = None
+
+    def _http_exchange(
+        self,
+        method: str,
+        path_and_query: str,
+        *,
+        body: bytes = b"",
+        headers: dict[str, str] | None = None,
+        timeout: float = 15.0,
+    ) -> tuple[int, bytes, http.client.HTTPMessage]:
+        """Thread-local HTTP/HTTPS Keep-Alive request with 1 automatic stale-socket retry."""
+        base = self.base_url
+        parts = urlsplit(base)
+        scheme = (parts.scheme or "https").lower()
+        host = parts.hostname or ""
+        port = parts.port or (443 if scheme == "https" else 80)
+        base_path = (parts.path or "").rstrip("/")
+        full_target = f"{base_path}{path_and_query}" if path_and_query.startswith("/") else f"{base_path}/{path_and_query}"
+        req_headers = {
+            "Accept-Encoding": "identity",
+            "User-Agent": "VAI-Desktop/1.25",
+            "Connection": "keep-alive",
+        }
+        if headers:
+            req_headers.update(headers)
+        if body:
+            req_headers["Content-Length"] = str(len(body))
+        elif method.upper() in ("POST", "PUT", "PATCH"):
+            req_headers.setdefault("Content-Length", "0")
+
+        for attempt in range(2):
+            conn = getattr(self._tlocal, "conn", None)
+            conn_base = getattr(self._tlocal, "conn_base", None)
+            if conn is None or conn_base != base:
+                self._close_thread_conn()
+                if scheme == "https":
+                    conn = http.client.HTTPSConnection(host, port, timeout=timeout)
+                else:
+                    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+                self._tlocal.conn = conn
+                self._tlocal.conn_base = base
+            else:
+                try:
+                    conn.timeout = timeout
+                    if getattr(conn, "sock", None) is not None:
+                        conn.sock.settimeout(timeout)
+                except Exception:
+                    pass
+            try:
+                conn.request(method.upper(), full_target, body=(body if body else None), headers=req_headers)
+                resp = conn.getresponse()
+                resp_body = resp.read()
+                resp_headers = resp.headers
+                status = int(resp.status)
+                if resp_headers.get("Connection", "").lower() == "close":
+                    self._close_thread_conn()
+                return status, resp_body, resp_headers
+            except (http.client.RemoteDisconnected, http.client.BadStatusLine,
+                    BrokenPipeError, ConnectionResetError):
+                self._close_thread_conn()
+                if attempt == 0:
+                    continue
+                raise
+            except (OSError, TimeoutError, http.client.HTTPException):
+                self._close_thread_conn()
+                raise
+        raise ConnectionError("Cloud connection failed")
+
+    @staticmethod
+    def mark_offline_dirty(services: ServiceContainer, dirty: bool = True) -> None:
+        try:
+            with services.db.session() as s:
+                val = "true" if dirty else "false"
+                row = s.get(Setting, OFFLINE_DIRTY_KEY)
+                if row is None:
+                    s.add(Setting(key=OFFLINE_DIRTY_KEY, value=val))
+                else:
+                    row.value = val
+        except Exception:
+            pass
+
+    @staticmethod
+    def has_offline_dirty(services: ServiceContainer | None) -> bool:
+        if services is None:
+            return False
+        try:
+            with services.db.session() as s:
+                row = s.get(Setting, OFFLINE_DIRTY_KEY)
+                if row is not None and row.value == "true":
+                    return True
+                if _read_setting_set(s, DIRTY_STUDENTS_KEY):
+                    return True
+                if _read_setting_set(s, DELETED_STUDENTS_KEY):
+                    return True
+        except Exception:
+            pass
+        return False
 
     def get_sync_rev(self, study_mode: str = "morning") -> int:
         with self._lock:
@@ -751,12 +886,16 @@ class CloudAppBridge:
         with self._lock:
             rev = self._sync_rev
             expired = bool(self._session_expired.get(study_mode, False))
+            last_st = self._last_status
+            in_off = bool(self._offline_until.get(study_mode, 0.0) and time.monotonic() < self._offline_until.get(study_mode, 0.0))
         return {
             "enabled": self.enabled,
             "cloud_url": self.base_url,
             "connected": self.has_session(study_mode, services),
+            "online_live": (last_st == "live" and not in_off and not expired),
+            "offline_dirty": self.has_offline_dirty(services) if services is not None else False,
             "last_sync_at": self._last_sync_at,
-            "last_status": "session_expired" if expired else self._last_status,
+            "last_status": "session_expired" if expired else ("offline" if in_off else last_st),
             "last_error": self._last_error,
             "sync_rev": rev,
             "session_expired": expired,
@@ -767,8 +906,163 @@ class CloudAppBridge:
             self._sessions.pop(study_mode, None)
             self._last_pull_mono.pop(study_mode, None)
             self._last_offline_mono.pop(study_mode, None)
+            self._offline_until.pop(study_mode, None)
             self._session_expired.pop(study_mode, None)
         self._save_sessions(services)
+
+    def probe_auth_status(self, services: ServiceContainer, study_mode: str = "morning") -> tuple[str, dict | None]:
+        """Check live cloud auth status.
+
+        Returns ``("online", data)``, ``("online_no_session", data)``, or ``("offline", None)``.
+        """
+        if not self.enabled:
+            return "offline", None
+        self._load_sessions(services)
+        if self._is_in_offline_cooldown(study_mode):
+            return "offline", None
+        with self._lock:
+            sess = self._sessions.get(study_mode)
+        headers = {"X-VAI-CSRF": "1", "X-VAI-Study": study_mode}
+        if sess:
+            headers["Cookie"] = f"vai_session={sess[0]}; vai_study_mode={study_mode}"
+        try:
+            st, body, _ = self._http_exchange(
+                "GET", "/api/auth/status", headers=headers,
+                timeout=(5.0 if sess else 2.5),
+            )
+            if st == 200:
+                data = json.loads(body.decode("utf-8", errors="replace")) if body else {}
+                self.reset_offline_cooldown(study_mode)
+                self._last_error = None
+                if sess:
+                    if isinstance(data, dict) and data.get("user") is not None:
+                        self._last_status = "live"
+                        return "online", data
+                    # Cloud session expired / logged out
+                    self.clear_session(study_mode, services)
+                    with self._lock:
+                        self._session_expired[study_mode] = True
+                    return "online_no_session", data
+                self._last_status = "ready"
+                return "online_no_session", data
+            if st in (502, 503, 504):
+                self._mark_offline(study_mode, f"HTTP {st}")
+                return "offline", None
+            return "offline", None
+        except (OSError, TimeoutError, http.client.HTTPException, ValueError) as exc:
+            self._mark_offline(study_mode, str(exc))
+            return "offline", None
+
+    def proxy_request(
+        self,
+        services: ServiceContainer,
+        method: str,
+        path_and_query: str,
+        *,
+        body: bytes = b"",
+        content_type: str = "",
+        portal_header: str = "",
+        study_mode: str = "morning",
+        timeout: float = 15.0,
+    ) -> dict | None:
+        """Proxy an API call live to Cloud; return ``None`` to fall back to offline SQLite."""
+        if not self.enabled:
+            return None
+        self._load_sessions(services)
+        if self._is_in_offline_cooldown(study_mode):
+            return None
+        with self._lock:
+            sess = self._sessions.get(study_mode)
+        if not sess:
+            return None
+
+        # Pre-flush any queued offline writes before forwarding live requests
+        if self.has_offline_dirty(services):
+            flush_res = self.push_now(services, study_mode, timeout=8.0, wait=True)
+            if not flush_res.get("online") and flush_res.get("status") not in ("busy", "no_cloud_session"):
+                self._mark_offline(study_mode, str(flush_res.get("error") or "offline"))
+                return None
+
+        cookie, uname = sess
+        headers = {
+            "X-VAI-CSRF": "1",
+            "X-VAI-Study": study_mode,
+            "Cookie": f"vai_session={cookie}; vai_study_mode={study_mode}",
+        }
+        if content_type:
+            headers["Content-Type"] = content_type
+        if portal_header:
+            headers["X-VAI-Portal"] = portal_header
+
+        try:
+            status, resp_body, resp_headers = self._http_exchange(
+                method, path_and_query, body=body, headers=headers, timeout=timeout,
+            )
+        except (OSError, TimeoutError, http.client.HTTPException) as exc:
+            self._mark_offline(study_mode, str(exc))
+            return None
+
+        if status in (502, 503, 504):
+            self._mark_offline(study_mode, f"HTTP {status}")
+            return None
+
+        resp_ct = resp_headers.get("Content-Type", "application/json; charset=utf-8")
+        resp_cd = resp_headers.get("Content-Disposition", "")
+        if status == 401:
+            self.clear_session(study_mode, services)
+            with self._lock:
+                self._session_expired[study_mode] = True
+            self._last_status = "session_expired"
+            self._last_error = "HTTP 401"
+            return {
+                "status": 401,
+                "body": resp_body,
+                "content_type": resp_ct,
+                "content_disposition": "",
+                "clear_cookie": True,
+            }
+
+        new_cookie = _extract_cookie(resp_headers, "vai_session")
+        if new_cookie and new_cookie != cookie:
+            with self._lock:
+                self._sessions[study_mode] = (new_cookie, uname)
+            self._save_sessions(services)
+
+        self.reset_offline_cooldown(study_mode)
+        with self._lock:
+            self._session_expired.pop(study_mode, None)
+        self._last_sync_at = datetime.now().replace(microsecond=0)
+        self._last_status = "live"
+        self._last_error = None
+        return {
+            "status": status,
+            "body": resp_body,
+            "content_type": resp_ct,
+            "content_disposition": resp_cd,
+            "clear_cookie": False,
+        }
+
+    def notify_cloud_logout(self, services: ServiceContainer, study_mode: str = "morning") -> None:
+        if not self.enabled:
+            return
+        self._load_sessions(services)
+        with self._lock:
+            sess = self._sessions.get(study_mode)
+        if not sess:
+            return
+        try:
+            self._http_exchange(
+                "POST", "/api/auth/logout", body=b"{}",
+                headers={
+                    "Content-Type": "application/json",
+                    "X-VAI-CSRF": "1",
+                    "X-VAI-Study": study_mode,
+                    "Cookie": f"vai_session={sess[0]}; vai_study_mode={study_mode}",
+                },
+                timeout=3.0,
+            )
+        except Exception:
+            pass
 
     def _req(self, method: str, path: str, *, payload: dict | None = None,
              cookie: str | None = None, study_mode: str = "morning", timeout: float = 12.0) -> tuple[int, dict, object]:
@@ -835,32 +1129,23 @@ class CloudAppBridge:
         if isinstance(data.get("college"), dict) and not isinstance(user_info.get("college"), dict):
             user_info["college"] = data["college"]
 
-        snapshot: dict | None = None
-        if cookie:
-            try:
-                ps, pdata, _ = self._req("GET", "/api/sync/tenant-pull", cookie=cookie, study_mode=study_mode, timeout=20.0)
-                if ps == 200 and isinstance(pdata, dict) and "departments" in pdata:
-                    snapshot = pdata
-                    if isinstance(pdata.get("user"), dict):
-                        user_info.update(pdata["user"])
-                elif ps == 404:
-                    # Graceful fallback if Vercel hasn't finished deploying tenant-pull yet
-                    snapshot = self._fallback_pull(cookie, study_mode, user_info)
-            except Exception as exc:
-                _log.warning("Cloud pull skipped after login: %s", exc)
-
-        self._upsert_local_account_and_snapshot(services, uname, password, user_info, snapshot)
+        # Cache account/role/college immediately (<10ms) for offline login & instant Live Cloud open!
+        self._upsert_local_account_and_snapshot(services, uname, password, user_info, None)
         if cookie:
             with self._lock:
                 self._sessions[study_mode] = (cookie, uname)
-                self._last_pull_mono[study_mode] = time.monotonic()
+                self._last_pull_mono.pop(study_mode, None)
                 self._last_offline_mono.pop(study_mode, None)
+                self._offline_until.pop(study_mode, None)
                 self._session_expired.pop(study_mode, None)
             self._save_sessions(services)
         self._bump_sync_rev()
         self._last_sync_at = datetime.now().replace(microsecond=0)
-        self._last_status = "synced"
+        self._last_status = "live"
         self._last_error = None
+        # Warm the offline classroom SQLite snapshot asynchronously in the background
+        if cookie:
+            self.pull_pending_async(services, study_mode, min_interval=0.0)
         return services.auth.issue_token_login(uname, password, client="desktop")
 
     def _fallback_pull(self, cookie: str, study_mode: str, user_info: dict) -> dict | None:
@@ -1220,22 +1505,42 @@ class CloudAppBridge:
                     obj.opened_at = obj.opened_at or _parse_iso_dt(l.get("opened_at"))
                     obj.closed_at = obj.closed_at or _parse_iso_dt(l.get("closed_at"))
 
-            # 9. Merge Attendance
-            ex_att = {(r.student_id, r.lecture_id, r.date) for r in s.scalars(select(Attendance))}
-            for r in snapshot.get("attendance") or []:
+            # 9. Merge Attendance (update statuses + prune cloud-deleted records when not offline-dirty)
+            off_dirty_row = s.get(Setting, OFFLINE_DIRTY_KEY)
+            is_off_dirty = bool((off_dirty_row is not None and off_dirty_row.value == "true") or dirty_set or deleted_set)
+            remote_att_list = snapshot.get("attendance") if isinstance(snapshot.get("attendance"), list) else None
+            ex_att_map = {(r.student_id, r.lecture_id, r.date): r for r in s.scalars(select(Attendance))}
+            remote_att_keys: set[tuple[int, int, dt_date]] = set()
+            for r in (remote_att_list or []):
                 st = stu_by_num.get(str(r.get("student_number") or "").lower())
                 ldate = _parse_iso_date(r.get("lec_date"))
                 st_time = _parse_iso_time(r.get("start_time"))
                 adate = _parse_iso_date(r.get("date")) or ldate
                 lec = lec_by_key.get((str(r.get("subject_code") or "").upper(), str(r.get("dept_name") or "").lower(), str(r.get("sec_name") or "").lower(), ldate, st_time))
-                if st and lec and adate and (st.id, lec.id, adate) not in ex_att:
-                    s.add(Attendance(
+                if not (st and lec and adate):
+                    continue
+                akey = (st.id, lec.id, adate)
+                remote_att_keys.add(akey)
+                new_status = str(r.get("status") or "present")
+                new_method = str(r.get("method") or "manual")[:24]
+                if akey not in ex_att_map:
+                    att_obj = Attendance(
                         student_id=st.id, lecture_id=lec.id, date=adate,
                         recorded_at=_parse_iso_dt(r.get("recorded_at")) or datetime.now(),
-                        status=str(r.get("status") or "present"),
-                        method=str(r.get("method") or "manual")[:24],
-                    ))
-                    ex_att.add((st.id, lec.id, adate))
+                        status=new_status,
+                        method=new_method,
+                    )
+                    s.add(att_obj)
+                    ex_att_map[akey] = att_obj
+                elif not is_off_dirty:
+                    existing_a = ex_att_map[akey]
+                    existing_a.status = new_status
+                    existing_a.method = new_method
+            if remote_att_list is not None and not is_off_dirty:
+                synced_lec_ids = {l.id for l in lec_by_key.values()}
+                for akey, existing_a in list(ex_att_map.items()):
+                    if akey[1] in synced_lec_ids and akey not in remote_att_keys:
+                        s.delete(existing_a)
 
             # 10. Merge Weekly Schedules
             for sc in snapshot.get("schedules") or []:
@@ -1354,7 +1659,7 @@ class CloudAppBridge:
         threading.Thread(target=_send, daemon=True, name="vai-cloud-settings").start()
 
     def push_now(self, services: ServiceContainer, study_mode: str = "morning",
-                 *, timeout: float = 22.0) -> dict:
+                 *, timeout: float = 22.0, wait: bool = False) -> dict:
         if not self.enabled:
             return {"online": False, "status": "disabled"}
         self._load_sessions(services)
@@ -1362,7 +1667,10 @@ class CloudAppBridge:
             sess = self._sessions.get(study_mode)
         if not sess:
             return {"online": False, "status": "no_cloud_session"}
-        if not self._push_lock.acquire(blocking=False):
+        if wait:
+            if not self._push_lock.acquire(timeout=timeout):
+                return {"online": True, "status": "busy"}
+        elif not self._push_lock.acquire(blocking=False):
             return {"online": True, "status": "busy"}
         cookie, uname = sess
         try:
@@ -1507,6 +1815,11 @@ class CloudAppBridge:
                         cur_del = _read_setting_set(s, DELETED_STUDENTS_KEY)
                         cur_del.difference_update(pushed_deleted)
                         _write_setting_set(s, DELETED_STUDENTS_KEY, cur_del)
+                    off_row = s.get(Setting, OFFLINE_DIRTY_KEY)
+                    if off_row is None:
+                        s.add(Setting(key=OFFLINE_DIRTY_KEY, value="false"))
+                    else:
+                        off_row.value = "false"
                     changed_qr = False
                     if isinstance(qr_map, dict) and qr_map:
                         lower_map = {str(k).strip().lower(): str(v).strip() for k, v in qr_map.items() if k and v}
@@ -1534,7 +1847,7 @@ class CloudAppBridge:
             self._push_lock.release()
 
     def sync_bidirectional(self, services: ServiceContainer, study_mode: str = "morning") -> dict:
-        push_res = self.push_now(services, study_mode)
+        push_res = self.push_now(services, study_mode, wait=True)
         pull_res = self.pull_now(services, study_mode, timeout=12.0, min_interval=0.0)
         return {
             "online": bool(push_res.get("online") or pull_res.get("online")),
@@ -1551,7 +1864,7 @@ class CloudAppBridge:
         t.start()
 
     def push_pending_async(self, services: ServiceContainer, study_mode: str = "morning") -> None:
-        if not self.enabled or not self.has_session(study_mode, services):
+        if not self.enabled or not self.has_session(study_mode, services) or self._is_in_offline_cooldown(study_mode):
             return
         t = threading.Thread(target=self.push_now, args=(services, study_mode), daemon=True, name="vai-cloud-push")
         t.start()

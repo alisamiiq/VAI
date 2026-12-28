@@ -271,17 +271,28 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
         def _is_https(self) -> bool:
             return self.headers.get("X-Forwarded-Proto", "").lower() == "https"
 
-        def _read_json(self, max_bytes: int = MAX_JSON_BYTES) -> dict:
+        def _read_raw_body(self, max_bytes: int = 16 * 1024 * 1024) -> bytes:
+            cached = getattr(self, "_buffered_body", None)
+            if cached is not None:
+                return cached
             try:
                 length = int(self.headers.get("Content-Length", "0") or "0")
             except ValueError:
                 raise ValidationError("Invalid Content-Length header.") from None
             if length <= 0:
-                return {}
+                self._buffered_body = b""
+                return b""
             if length > max_bytes:
                 raise ValidationError("Request payload exceeds maximum allowed size.")
             raw = self.rfile.read(length)
             self._body_remaining = 0
+            self._buffered_body = raw
+            return raw
+
+        def _read_json(self, max_bytes: int = MAX_JSON_BYTES) -> dict:
+            raw = self._read_raw_body(max_bytes=max_bytes)
+            if not raw:
+                return {}
             try:
                 payload = json.loads(raw.decode("utf-8"))
             except Exception:
@@ -351,6 +362,29 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             self.end_headers()
             self.wfile.write(data)
 
+        def _send_proxied(self, proxied: dict) -> None:
+            must_close = self._drain_unread_body()
+            body = proxied.get("body") or b""
+            safe_ct = "".join(c for c in str(proxied.get("content_type") or "application/json; charset=utf-8") if c not in "\r\n")
+            self.send_response(int(proxied.get("status") or 200))
+            self._send_security_headers()
+            self.send_header("Content-Type", safe_ct)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            cd = str(proxied.get("content_disposition") or "")
+            if cd:
+                safe_cd = "".join(c for c in cd if c not in "\r\n")
+                self.send_header("Content-Disposition", safe_cd)
+            if must_close:
+                self.send_header("Connection", "close")
+            if proxied.get("clear_cookie"):
+                sec_flag = "; Secure" if self._is_https() else ""
+                cname = STUDENT_COOKIE_NAME if getattr(self, "_is_student_portal", False) else COOKIE_NAME
+                self.send_header("Set-Cookie", f"{cname}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{sec_flag}")
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+
         def do_GET(self) -> None:
             self._dispatch("GET")
 
@@ -364,6 +398,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             self._dispatch("DELETE")
 
         def _dispatch(self, method: str) -> None:
+            self._buffered_body = None
             try:
                 self._body_remaining = max(0, int(self.headers.get("Content-Length", "0") or "0"))
             except ValueError:
@@ -433,7 +468,35 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 is_desk_bye = method == "POST" and path == "/api/desktop-bye"
                 if not is_tg_wh and not is_desk_bye:
                     self._verify_csrf(method)
+                # Live Cloud Proxy (when VAI.exe is online with an active cloud session)
+                bridge = get_cloud_bridge()
+                is_local_only = (
+                    path in (
+                        "/api/desktop-ping", "/api/desktop-bye",
+                        "/api/auth/status", "/api/auth/login", "/api/auth/logout", "/api/auth/study-mode",
+                        "/api/sync/status", "/api/sync/now", "/api/sync/tenant-pull", "/api/sync/tenant-push",
+                    )
+                    or is_tg_wh
+                )
+                if bridge.enabled and not is_local_only and bridge.has_session(self._study_mode, self._svc):
+                    raw_body = b""
+                    if method in ("POST", "PUT", "PATCH", "DELETE"):
+                        raw_body = self._read_raw_body(max_bytes=16 * 1024 * 1024)
+                    proxied = bridge.proxy_request(
+                        self._svc, method, self.path,
+                        body=raw_body,
+                        content_type=self.headers.get("Content-Type", ""),
+                        portal_header=self.headers.get(PORTAL_HEADER, ""),
+                        study_mode=self._study_mode,
+                    )
+                    if proxied is not None:
+                        self._send_proxied(proxied)
+                        if method in ("POST", "PUT", "DELETE") and 200 <= int(proxied.get("status") or 0) < 300:
+                            bridge.pull_pending_async(self._svc, self._study_mode, min_interval=20.0)
+                        return
                 self._route_api(method, path, qs)
+                if bridge.enabled and not is_local_only and method in ("POST", "PUT", "DELETE"):
+                    bridge.mark_offline_dirty(self._svc, True)
             except VAIError as exc:
                 self._send_json({"error": exc.message, "field": exc.field}, status=_status_for(exc))
             except Exception:
@@ -472,6 +535,30 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 sub = parts[2] if len(parts) > 2 else ""
                 if method == "GET" and sub == "status":
                     bridge = get_cloud_bridge()
+                    if bridge.enabled:
+                        state_tag, cloud_data = bridge.probe_auth_status(services, self._study_mode)
+                        if state_tag == "online" and isinstance(cloud_data, dict):
+                            resp = dict(cloud_data)
+                            resp.update({
+                                "study_mode": self._study_mode,
+                                "cloud_mode": True,
+                                "cloud_url": bridge.base_url,
+                                "online_live": True,
+                                "sync_rev": bridge.get_sync_rev(self._study_mode),
+                                "desktop_mode": bool(_DESKTOP_STATE["enabled"]),
+                            })
+                            self._send_json(resp)
+                            return
+                        if state_tag == "online_no_session":
+                            self._send_json({
+                                "has_administrator": True, "user": None,
+                                "study_mode": self._study_mode, "cloud_mode": True,
+                                "cloud_url": bridge.base_url,
+                                "online_live": True,
+                                "sync_rev": bridge.get_sync_rev(self._study_mode),
+                                "desktop_mode": bool(_DESKTOP_STATE["enabled"]),
+                            }, clear_cookie=True)
+                            return
                     has_admin = True if bridge.enabled else services.auth.has_administrator()
                     me = None
                     try:
@@ -482,6 +569,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     self._send_json({"has_administrator": has_admin, "user": me,
                                      "study_mode": self._study_mode, "cloud_mode": bridge.enabled,
                                      "cloud_url": bridge.base_url if bridge.enabled else "",
+                                     "online_live": False,
                                      "sync_rev": bridge.get_sync_rev(self._study_mode),
                                      "desktop_mode": bool(_DESKTOP_STATE["enabled"])})
                     return
@@ -600,7 +688,10 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         cookie_name=STUDENT_COOKIE_NAME)
                     return
                 if method == "POST" and sub == "logout":
-                    get_cloud_bridge().clear_session(self._study_mode, services)
+                    bridge = get_cloud_bridge()
+                    if bridge.enabled:
+                        bridge.notify_cloud_logout(services, self._study_mode)
+                        bridge.clear_session(self._study_mode, services)
                     services.auth.logout()
                     self._send_json({"ok": True}, clear_cookie=True)
                     return
@@ -750,11 +841,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     self._send_json({"fingerprint_id": services.biometric.enroll()})
                     return
                 if method == "POST" and len(parts) == 3 and parts[2] == "import-excel":
-                    length = int(self.headers.get("Content-Length", "0") or "0")
-                    if length <= 0 or length > 15 * 1024 * 1024:
+                    raw_xlsx = self._read_raw_body(max_bytes=15 * 1024 * 1024)
+                    if not raw_xlsx:
                         raise ValidationError("Invalid Excel file size.")
-                    raw_xlsx = self.rfile.read(length)
-                    self._body_remaining = 0
                     imp_res = services.students.import_from_excel(
                         raw_xlsx,
                         default_department=qs.get("department", ""),
@@ -1329,6 +1418,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     bridge = get_cloud_bridge()
                     b = self._read_json()
                     if bridge.enabled and not (b.get("remote_url") or "").strip():
+                        bridge.reset_offline_cooldown(self._study_mode)
                         self._send_json(bridge.sync_bidirectional(services, self._study_mode))
                         return
                     self._send_json(services.sync.sync_now(remote_url=(b.get("remote_url") or "").strip() or None))
