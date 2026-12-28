@@ -169,10 +169,11 @@ def main() -> int:
 
     def _bg_sync_loop() -> None:
         bridge = get_cloud_bridge()
-        while not stop_event.wait(45.0):
+        while not stop_event.wait(30.0):
             try:
-                if bridge.enabled and bridge.has_session("morning"):
-                    bridge.push_pending_async(registry.get("morning"), "morning")
+                svc = registry.get("morning")
+                if bridge.enabled and bridge.has_session("morning", svc):
+                    bridge.sync_bidirectional_async(svc, "morning")
             except Exception:
                 pass
 

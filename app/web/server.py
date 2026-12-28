@@ -565,6 +565,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         cookie_name=STUDENT_COOKIE_NAME)
                     return
                 if method == "POST" and sub == "logout":
+                    get_cloud_bridge().clear_session(self._study_mode, services)
                     services.auth.logout()
                     self._send_json({"ok": True}, clear_cookie=True)
                     return
@@ -583,6 +584,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
 
             # ---- Dashboard ----
             if res == "dashboard" and method == "GET":
+                bridge = get_cloud_bridge()
+                if bridge.enabled and bridge.has_session(self._study_mode, services):
+                    bridge.pull_now(services, self._study_mode, timeout=3.5, min_interval=10.0)
                 self._send_json(services.dashboard.overview())
                 return
 
@@ -598,6 +602,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             # ---- Students ----
             if res == "students":
                 if method == "GET" and len(parts) == 2:
+                    bridge = get_cloud_bridge()
+                    if bridge.enabled and bridge.has_session(self._study_mode, services):
+                        bridge.pull_now(services, self._study_mode, timeout=3.5, min_interval=10.0)
                     self._send_json(services.students.list_students(
                         search=qs.get("search", ""),
                         department_id=_parse_int(qs.get("department_id")),
@@ -769,6 +776,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             # ---- Departments ----
             if res == "departments":
                 if method == "GET" and len(parts) == 2:
+                    bridge = get_cloud_bridge()
+                    if bridge.enabled and bridge.has_session(self._study_mode, services):
+                        bridge.pull_now(services, self._study_mode, timeout=3.5, min_interval=10.0)
                     self._send_json(services.sections.list_departments())
                     return
                 if method == "POST" and len(parts) == 2:
@@ -785,6 +795,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             # ---- Sections ----
             if res == "sections":
                 if method == "GET" and len(parts) == 2:
+                    bridge = get_cloud_bridge()
+                    if bridge.enabled and bridge.has_session(self._study_mode, services):
+                        bridge.pull_now(services, self._study_mode, timeout=3.5, min_interval=10.0)
                     self._send_json(services.sections.list_sections(
                         search=qs.get("search", ""), department_id=_parse_int(qs.get("department_id")),
                     ))
@@ -833,6 +846,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             # ---- Subjects ----
             if res == "subjects":
                 if method == "GET" and len(parts) == 2:
+                    bridge = get_cloud_bridge()
+                    if bridge.enabled and bridge.has_session(self._study_mode, services):
+                        bridge.pull_now(services, self._study_mode, timeout=3.5, min_interval=10.0)
                     self._send_json(services.subjects.list_subjects(search=qs.get("search", "")))
                     return
                 if method == "POST" and len(parts) == 2:
@@ -860,6 +876,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             # ---- Lectures ----
             if res == "lectures":
                 if method == "GET" and len(parts) == 2:
+                    bridge = get_cloud_bridge()
+                    if bridge.enabled and bridge.has_session(self._study_mode, services):
+                        bridge.pull_now(services, self._study_mode, timeout=3.5, min_interval=10.0)
                     self._send_json(services.lectures.list_lectures(
                         search=qs.get("search", ""), status=qs.get("status") or None
                     ))
@@ -1145,7 +1164,10 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     self._send_json(services.settings.get_all())
                     return
                 if method == "PUT":
-                    self._send_json(services.settings.update(self._read_json()))
+                    b = self._read_json()
+                    res_set = services.settings.update(b)
+                    get_cloud_bridge().push_settings_async(services, b, self._study_mode)
+                    self._send_json(res_set)
                     return
                 if method == "POST" and len(parts) == 3 and parts[2] == "cleanup":
                     b = self._read_json()
@@ -1186,7 +1208,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     bridge = get_cloud_bridge()
                     if bridge.enabled:
                         st = services.sync.status()
-                        bs = bridge.status(self._study_mode)
+                        bs = bridge.status(self._study_mode, services)
                         st.update({
                             "configured": True,
                             "preconfigured": True,
@@ -1203,7 +1225,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     bridge = get_cloud_bridge()
                     b = self._read_json()
                     if bridge.enabled and not (b.get("remote_url") or "").strip():
-                        self._send_json(bridge.push_now(services, self._study_mode))
+                        self._send_json(bridge.sync_bidirectional(services, self._study_mode))
                         return
                     self._send_json(services.sync.sync_now(remote_url=(b.get("remote_url") or "").strip() or None))
                     return

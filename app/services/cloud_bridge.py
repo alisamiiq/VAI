@@ -17,7 +17,9 @@ from http.cookies import SimpleCookie
 import json
 import logging
 import os
+from pathlib import Path
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -113,6 +115,7 @@ def export_tenant_snapshot(services: ServiceContainer) -> dict:
                     "name": col_name,
                     "university_name": uni_name,
                     "is_active": bool(col.is_active),
+                    "college_named": bool(services.ctx.settings.raw_college_value(p.college_id, "college_name")),
                 }
 
         d_pred = scope.department_filter(s, p)
@@ -534,9 +537,47 @@ class CloudAppBridge:
         self._sessions: dict[str, tuple[str, str]] = {}  # study_mode -> (cookie_val, username)
         self._lock = threading.Lock()
         self._push_lock = threading.Lock()
+        self._pull_lock = threading.Lock()
+        self._sessions_loaded = False
+        self._last_pull_mono: dict[str, float] = {}
+        self._last_offline_mono: dict[str, float] = {}
         self._last_sync_at: datetime | None = None
         self._last_status: str = "idle"
         self._last_error: str | None = None
+
+    @staticmethod
+    def _session_file(services: ServiceContainer) -> Path:
+        return services.ctx.config.data_dir / ".vai_cloud_sessions.json"
+
+    def _load_sessions(self, services: ServiceContainer | None) -> None:
+        if services is None:
+            return
+        with self._lock:
+            if self._sessions_loaded:
+                return
+            self._sessions_loaded = True
+            sf = self._session_file(services)
+            if sf.is_file():
+                try:
+                    raw = json.loads(sf.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict):
+                        for mode, entry in raw.items():
+                            if isinstance(entry, list) and len(entry) == 2 and entry[0] and entry[1]:
+                                self._sessions[str(mode)] = (str(entry[0]), str(entry[1]))
+                except Exception:
+                    pass
+
+    def _save_sessions(self, services: ServiceContainer | None) -> None:
+        if services is None:
+            return
+        try:
+            sf = self._session_file(services)
+            sf.parent.mkdir(parents=True, exist_ok=True)
+            with self._lock:
+                data = {m: [c, u] for m, (c, u) in self._sessions.items()}
+            sf.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
 
     @property
     def base_url(self) -> str:
@@ -548,23 +589,28 @@ class CloudAppBridge:
     def enabled(self) -> bool:
         return bool(self.base_url)
 
-    def has_session(self, study_mode: str = "morning") -> bool:
+    def has_session(self, study_mode: str = "morning", services: ServiceContainer | None = None) -> bool:
+        if services is not None:
+            self._load_sessions(services)
         with self._lock:
             return study_mode in self._sessions
 
-    def status(self, study_mode: str = "morning") -> dict:
+    def status(self, study_mode: str = "morning", services: ServiceContainer | None = None) -> dict:
         return {
             "enabled": self.enabled,
             "cloud_url": self.base_url,
-            "connected": self.has_session(study_mode),
+            "connected": self.has_session(study_mode, services),
             "last_sync_at": self._last_sync_at,
             "last_status": self._last_status,
             "last_error": self._last_error,
         }
 
-    def clear_session(self, study_mode: str = "morning") -> None:
+    def clear_session(self, study_mode: str = "morning", services: ServiceContainer | None = None) -> None:
         with self._lock:
             self._sessions.pop(study_mode, None)
+            self._last_pull_mono.pop(study_mode, None)
+            self._last_offline_mono.pop(study_mode, None)
+        self._save_sessions(services)
 
     def _req(self, method: str, path: str, *, payload: dict | None = None,
              cookie: str | None = None, study_mode: str = "morning", timeout: float = 12.0) -> tuple[int, dict, object]:
@@ -647,6 +693,9 @@ class CloudAppBridge:
         if cookie:
             with self._lock:
                 self._sessions[study_mode] = (cookie, uname)
+                self._last_pull_mono[study_mode] = time.monotonic()
+                self._last_offline_mono.pop(study_mode, None)
+            self._save_sessions(services)
         self._last_sync_at = datetime.now().replace(microsecond=0)
         self._last_status = "synced"
         self._last_error = None
@@ -679,7 +728,7 @@ class CloudAppBridge:
 
     @staticmethod
     def _upsert_local_account_and_snapshot(
-        services: ServiceContainer, username: str, password: str,
+        services: ServiceContainer, username: str, password: str | None,
         user_info: dict, snapshot: dict | None,
     ) -> None:
         with services.db.session() as s:
@@ -720,12 +769,18 @@ class CloudAppBridge:
                     )
                     s.add(col)
                     s.flush()
+                else:
+                    if col.name != col_info["name"]:
+                        col.name = col_info["name"]
+                    col.is_active = bool(col_info.get("is_active", True))
                 uni_id = uni.id
                 col_id = col.id
 
             # 3. Upsert local User with hashed password for seamless offline login
             user = s.scalar(select(User).where(User.username == username))
             if user is None:
+                if password is None:
+                    return
                 user = User(
                     name=str(user_info.get("name") or username)[:120],
                     username=username,
@@ -739,7 +794,8 @@ class CloudAppBridge:
                 s.flush()
             else:
                 user.name = str(user_info.get("name") or user.name)[:120]
-                user.password_hash = security.hash_password(password)
+                if password is not None:
+                    user.password_hash = security.hash_password(password)
                 user.role_id = role.id
                 user.university_id = uni_id
                 user.college_id = col_id
@@ -748,10 +804,20 @@ class CloudAppBridge:
                 user.locked_until = None
                 s.flush()
 
-            if col_info and col_info.get("name"):
-                for k, v in (("college_name", col_info["name"]), ("university_name", col_info.get("university_name") or "")):
-                    if v and s.get(Setting, k) is None:
-                        s.add(Setting(key=k, value=str(v)))
+            # Persist JSON-encoded college-scoped settings so SettingsService & DashboardService
+            # recognize the college name immediately and NEVER re-show "أكمل إعداد حساب كليتك"!
+            if col_id is not None and col_info:
+                def _upsert_json_setting(k: str, val: str) -> None:
+                    enc = json.dumps(val, ensure_ascii=False)
+                    row = s.get(Setting, k)
+                    if row is None:
+                        s.add(Setting(key=k, value=enc))
+                    else:
+                        row.value = enc
+                if col_info.get("college_named", True) and col_info.get("name"):
+                    _upsert_json_setting(f"col:{col_id}:college_name", str(col_info["name"]))
+                if col_info.get("university_name"):
+                    _upsert_json_setting(f"col:{col_id}:university_name", str(col_info["university_name"]))
 
             if not snapshot:
                 return
@@ -976,9 +1042,81 @@ class CloudAppBridge:
                 if s.get(Setting, key) is None:
                     s.add(Setting(key=key, value=str(sc.get("value") or "{}")))
 
+        try:
+            services.ctx.settings.invalidate()
+        except Exception:
+            pass
+
+    def pull_now(self, services: ServiceContainer, study_mode: str = "morning",
+                 *, timeout: float = 8.0, min_interval: float = 0.0) -> dict:
+        if not self.enabled:
+            return {"online": False, "status": "disabled"}
+        self._load_sessions(services)
+        with self._lock:
+            sess = self._sessions.get(study_mode)
+            last_pull = self._last_pull_mono.get(study_mode, 0.0)
+            last_off = self._last_offline_mono.get(study_mode, 0.0)
+        if not sess:
+            return {"online": False, "status": "no_cloud_session"}
+        now_m = time.monotonic()
+        if min_interval > 0:
+            if last_off and (now_m - last_off) < 25.0:
+                return {"online": False, "status": "offline_backoff"}
+            if last_pull and (now_m - last_pull) < min_interval:
+                return {"online": True, "status": "recent"}
+        if not self._pull_lock.acquire(blocking=False):
+            return {"online": True, "status": "busy"}
+        cookie, uname = sess
+        try:
+            ps, pdata, _ = self._req("GET", "/api/sync/tenant-pull", cookie=cookie, study_mode=study_mode, timeout=timeout)
+            if ps == 401:
+                self.clear_session(study_mode, services)
+                self._last_status = "session_expired"
+                self._last_error = "HTTP 401"
+                return {"online": True, "status": "session_expired"}
+            if ps == 200 and isinstance(pdata, dict) and "departments" in pdata:
+                user_info = pdata.get("user") if isinstance(pdata.get("user"), dict) else {"username": uname}
+                self._upsert_local_account_and_snapshot(services, uname, None, user_info, pdata)
+                with self._lock:
+                    self._last_pull_mono[study_mode] = time.monotonic()
+                    self._last_offline_mono.pop(study_mode, None)
+                self._last_sync_at = datetime.now().replace(microsecond=0)
+                self._last_status = "synced"
+                self._last_error = None
+                return {"online": True, "status": "synced", "students": len(pdata.get("students") or [])}
+            self._last_status = "offline" if ps >= 500 or ps == 404 else "error"
+            self._last_error = f"HTTP {ps}"
+            return {"online": False, "status": self._last_status, "error": self._last_error}
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            with self._lock:
+                self._last_offline_mono[study_mode] = time.monotonic()
+            self._last_status = "offline"
+            self._last_error = str(exc)[:180]
+            return {"online": False, "status": "offline", "error": self._last_error}
+        finally:
+            self._pull_lock.release()
+
+    def push_settings_async(self, services: ServiceContainer, payload: dict, study_mode: str = "morning") -> None:
+        if not self.enabled or not self.has_session(study_mode, services):
+            return
+        safe_keys = {k: v for k, v in payload.items() if k in ("college_name", "university_name")}
+        if not safe_keys:
+            return
+        def _send() -> None:
+            with self._lock:
+                sess = self._sessions.get(study_mode)
+            if not sess:
+                return
+            try:
+                self._req("PUT", "/api/settings", payload=safe_keys, cookie=sess[0], study_mode=study_mode, timeout=10.0)
+            except Exception:
+                pass
+        threading.Thread(target=_send, daemon=True, name="vai-cloud-settings").start()
+
     def push_now(self, services: ServiceContainer, study_mode: str = "morning") -> dict:
         if not self.enabled:
             return {"online": False, "status": "disabled"}
+        self._load_sessions(services)
         with self._lock:
             sess = self._sessions.get(study_mode)
         if not sess:
@@ -1067,8 +1205,25 @@ class CloudAppBridge:
         finally:
             self._push_lock.release()
 
+    def sync_bidirectional(self, services: ServiceContainer, study_mode: str = "morning") -> dict:
+        push_res = self.push_now(services, study_mode)
+        pull_res = self.pull_now(services, study_mode, timeout=12.0, min_interval=0.0)
+        return {
+            "online": bool(push_res.get("online") or pull_res.get("online")),
+            "status": pull_res.get("status") if pull_res.get("online") else push_res.get("status"),
+            "synced_at": self._last_sync_at,
+            "pushed": push_res.get("pushed", {}),
+            "pulled": {"students": pull_res.get("students", 0)},
+        }
+
+    def sync_bidirectional_async(self, services: ServiceContainer, study_mode: str = "morning") -> None:
+        if not self.enabled or not self.has_session(study_mode, services):
+            return
+        t = threading.Thread(target=self.sync_bidirectional, args=(services, study_mode), daemon=True, name="vai-cloud-bi")
+        t.start()
+
     def push_pending_async(self, services: ServiceContainer, study_mode: str = "morning") -> None:
-        if not self.enabled or not self.has_session(study_mode):
+        if not self.enabled or not self.has_session(study_mode, services):
             return
         t = threading.Thread(target=self.push_now, args=(services, study_mode), daemon=True, name="vai-cloud-push")
         t.start()
