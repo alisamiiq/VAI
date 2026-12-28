@@ -67,6 +67,55 @@ def _ps_quote(s: str) -> str:
     return "'" + str(s).replace("'", "''") + "'"
 
 
+def _notify_shell_desktop_refresh(desktop_dirs: list[Path]) -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        shell32 = ctypes.windll.shell32
+        # SHCNE_ASSOCCHANGED | SHCNF_IDLIST
+        shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
+        for d in desktop_dirs:
+            # SHCNE_UPDATEDIR | SHCNF_PATHW
+            shell32.SHChangeNotify(0x00001000, 0x0005, str(d), None)
+    except Exception:
+        pass
+
+
+def _resolve_desktop_dirs() -> list[Path]:
+    dirs: list[Path] = []
+    seen: set[str] = set()
+
+    def _add(raw: str | Path | None) -> None:
+        if not raw:
+            return
+        try:
+            p = Path(raw)
+            if not p.is_dir():
+                return
+            key = str(p.resolve()).lower()
+            if key not in seen:
+                seen.add(key)
+                dirs.append(p)
+        except Exception:
+            pass
+
+    if sys.platform == "win32":
+        # 1. Shell Desktop folder (handles OneDrive Desktop redirection cleanly!)
+        try:
+            buf = ctypes.create_unicode_buffer(260)
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 0x0010, None, 0, buf) == 0:
+                _add(buf.value)
+        except Exception:
+            pass
+    # 2. OneDrive Desktop (if present) and local %USERPROFILE%\Desktop
+    od = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer") or os.environ.get("OneDriveCommercial")
+    if od:
+        _add(Path(od) / "Desktop")
+    up = os.environ.get("USERPROFILE") or str(Path.home())
+    _add(Path(up) / "Desktop")
+    return dirs
+
+
 def _create_shortcuts_and_uninstall(install_dir: Path, desktop_sc: bool, start_sc: bool) -> None:
     if os.environ.get("VAI_INSTALLER_TEST_DIR"):
         return  # Keep automated tests 100% isolated from real Desktop/Registry
@@ -74,19 +123,25 @@ def _create_shortcuts_and_uninstall(install_dir: Path, desktop_sc: bool, start_s
         return
 
     exe_path = install_dir / "VAI.exe"
-    icon_in_app = install_dir / "_internal" / "app" / "web" / "static" / "vai-icon.ico"
-    icon_str = str(icon_in_app if icon_in_app.is_file() else exe_path)
+    icon_loc = f"{exe_path},0"
+    desktop_dirs = _resolve_desktop_dirs() if desktop_sc else []
 
-    # Write clean uninstaller script (preserves user's %LOCALAPPDATA%\VAI\vai.db!)
+    # Write clean uninstaller script (preserves user's %LOCALAPPDATA%\VAI\vai_cloud_cache.db!)
     uninst_ps1 = install_dir / "uninstall.ps1"
     uninst_ps1.write_text(
         f"""
 $ErrorActionPreference = 'SilentlyContinue'
 Stop-Process -Name 'VAI' -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 400
-$desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'VAI.lnk'
+$desks = @(
+  [Environment]::GetFolderPath('Desktop'),
+  (Join-Path $env:USERPROFILE 'Desktop')
+) | Where-Object {{ $_ -and (Test-Path $_) }} | Select-Object -Unique
+foreach ($dk in $desks) {{
+  $lnk = Join-Path $dk 'VAI.lnk'
+  if (Test-Path $lnk) {{ Remove-Item $lnk -Force }}
+}}
 $smDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'VAI'
-if (Test-Path $desk) {{ Remove-Item $desk -Force }}
 if (Test-Path $smDir) {{ Remove-Item $smDir -Recurse -Force }}
 Remove-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\VAI' -Force
 $appDir = {_ps_quote(str(install_dir))}
@@ -95,16 +150,25 @@ Start-Process cmd.exe -ArgumentList ('/c ping -n 3 127.0.0.1 >nul & rmdir /s /q 
         encoding="utf-8-sig",
     )
 
-    icon_loc = f"{icon_str},0"
     lines = ["$ws = New-Object -ComObject WScript.Shell"]
     if desktop_sc:
-        lines.append("$d = Join-Path ([Environment]::GetFolderPath('Desktop')) 'VAI.lnk'")
-        lines.append("$s = $ws.CreateShortcut($d)")
-        lines.append(f"$s.TargetPath = {_ps_quote(str(exe_path))}")
-        lines.append(f"$s.WorkingDirectory = {_ps_quote(str(install_dir))}")
-        lines.append(f"$s.IconLocation = {_ps_quote(icon_loc)}")
-        lines.append("$s.Description = 'VAI — نظام الحضور الذكي'")
-        lines.append("$s.Save()")
+        if desktop_dirs:
+            for d_path in desktop_dirs:
+                lines.append(f"$d = Join-Path {_ps_quote(str(d_path))} 'VAI.lnk'")
+                lines.append("$s = $ws.CreateShortcut($d)")
+                lines.append(f"$s.TargetPath = {_ps_quote(str(exe_path))}")
+                lines.append(f"$s.WorkingDirectory = {_ps_quote(str(install_dir))}")
+                lines.append(f"$s.IconLocation = {_ps_quote(icon_loc)}")
+                lines.append("$s.Description = 'VAI — نظام الحضور الذكي'")
+                lines.append("$s.Save()")
+        else:
+            lines.append("$d = Join-Path ([Environment]::GetFolderPath('Desktop')) 'VAI.lnk'")
+            lines.append("$s = $ws.CreateShortcut($d)")
+            lines.append(f"$s.TargetPath = {_ps_quote(str(exe_path))}")
+            lines.append(f"$s.WorkingDirectory = {_ps_quote(str(install_dir))}")
+            lines.append(f"$s.IconLocation = {_ps_quote(icon_loc)}")
+            lines.append("$s.Description = 'VAI — نظام الحضور الذكي'")
+            lines.append("$s.Save()")
     if start_sc:
         lines.append("$sm = Join-Path ([Environment]::GetFolderPath('Programs')) 'VAI'")
         lines.append("New-Item -ItemType Directory -Force -Path $sm | Out-Null")
@@ -124,20 +188,62 @@ Start-Process cmd.exe -ArgumentList ('/c ping -n 3 127.0.0.1 >nul & rmdir /s /q 
         f"Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value {_ps_quote(APP_VERSION)}",
         f"Set-ItemProperty -Path $reg -Name 'Publisher' -Value {_ps_quote(CREDIT_TEXT)}",
         f"Set-ItemProperty -Path $reg -Name 'InstallLocation' -Value {_ps_quote(str(install_dir))}",
-        f"Set-ItemProperty -Path $reg -Name 'DisplayIcon' -Value {_ps_quote(icon_str)}",
+        f"Set-ItemProperty -Path $reg -Name 'DisplayIcon' -Value {_ps_quote(icon_loc)}",
         f"Set-ItemProperty -Path $reg -Name 'UninstallString' -Value {_ps_quote(uninst_cmd)}",
         "Set-ItemProperty -Path $reg -Name 'NoModify' -Type DWord -Value 1",
         "Set-ItemProperty -Path $reg -Name 'NoRepair' -Type DWord -Value 1",
     ])
 
-    script = "\n".join(lines)
-    subprocess.run(
-        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
-        check=False,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    # Run via temporary UTF-8 BOM .ps1 file so Arabic descriptions & paths are NEVER corrupted
+    tmp_ps1 = Path(tempfile.gettempdir()) / f"vai_setup_shortcuts_{os.getpid()}.ps1"
+    try:
+        tmp_ps1.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(tmp_ps1)],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    finally:
+        try:
+            tmp_ps1.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    # Fallback using WSH/VBScript if PowerShell policy blocked creation of VAI.lnk
+    if desktop_sc and desktop_dirs and not (desktop_dirs[0] / "VAI.lnk").is_file():
+        def _vbs_q(val: str) -> str:
+            return '"' + str(val).replace('"', '""') + '"'
+        vbs_lines = ['Set ws = CreateObject("WScript.Shell")']
+        for d_path in desktop_dirs:
+            lnk_p = d_path / "VAI.lnk"
+            vbs_lines.extend([
+                f"Set sc = ws.CreateShortcut({_vbs_q(str(lnk_p))})",
+                f"sc.TargetPath = {_vbs_q(str(exe_path))}",
+                f"sc.WorkingDirectory = {_vbs_q(str(install_dir))}",
+                f"sc.IconLocation = {_vbs_q(icon_loc)}",
+                'sc.Description = "VAI - Smart Attendance System"',
+                "sc.Save",
+            ])
+        tmp_vbs = Path(tempfile.gettempdir()) / f"vai_setup_shortcuts_{os.getpid()}.vbs"
+        try:
+            tmp_vbs.write_text("\r\n".join(vbs_lines) + "\r\n", encoding="utf-16")
+            subprocess.run(
+                ["cscript.exe", "//nologo", str(tmp_vbs)],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        finally:
+            try:
+                tmp_vbs.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    if desktop_dirs:
+        _notify_shell_desktop_refresh(desktop_dirs)
 
 
 class InstallerState:

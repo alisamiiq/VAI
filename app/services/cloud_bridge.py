@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 
-from sqlalchemy import func, select
+from sqlalchemy import delete as sa_delete, func, select
 
 from app.core import security
 from app.core.exceptions import AuthenticationError, PermissionDeniedError, ValidationError
@@ -34,19 +34,68 @@ from app.models import (
     Department,
     Lecture,
     LectureStatus,
+    Notification,
+    NotificationRead,
     Permission,
+    PushSubscription,
     Role,
     Section,
     Setting,
     Student,
     StudentStatus,
     Subject,
+    TelegramLink,
     University,
     User,
+    UserSession,
 )
 from app.services import scope
 from app.services.container import ServiceContainer
 from app.utils.qrcode_svg import student_qr_payload
+
+DIRTY_STUDENTS_KEY = "cloud:dirty_students"
+DELETED_STUDENTS_KEY = "cloud:deleted_students"
+
+
+def _read_setting_set(s, key: str) -> set[str]:
+    row = s.get(Setting, key)
+    if row is None or not row.value:
+        return set()
+    try:
+        data = json.loads(row.value)
+        if isinstance(data, list):
+            return {str(x).strip().lower() for x in data if str(x).strip()}
+    except Exception:
+        pass
+    return set()
+
+
+def _write_setting_set(s, key: str, values: set[str]) -> None:
+    enc = json.dumps(sorted(values), ensure_ascii=False)
+    row = s.get(Setting, key)
+    if row is None:
+        s.add(Setting(key=key, value=enc))
+    else:
+        row.value = enc
+
+
+def _purge_student_and_data(s, st: Student, stu_role_id: int | None) -> None:
+    """Delete a student plus ALL dependent records (attendance, pushes, notifications, portal user)."""
+    s.execute(sa_delete(Attendance).where(Attendance.student_id == st.id))
+    s.execute(sa_delete(PushSubscription).where(PushSubscription.student_id == st.id))
+    s.execute(sa_delete(Notification).where(Notification.target_student_id == st.id))
+    if stu_role_id is not None and st.student_number:
+        stu_user = s.scalar(select(User).where(
+            func.lower(User.username) == st.student_number.strip().lower(),
+            User.role_id == stu_role_id,
+        ))
+        if stu_user is not None:
+            s.execute(sa_delete(UserSession).where(UserSession.user_id == stu_user.id))
+            s.execute(sa_delete(TelegramLink).where(TelegramLink.user_id == stu_user.id))
+            s.execute(sa_delete(NotificationRead).where(NotificationRead.user_id == stu_user.id))
+            s.execute(sa_delete(PushSubscription).where(PushSubscription.user_id == stu_user.id))
+            s.delete(stu_user)
+    s.delete(st)
 
 _log = logging.getLogger("vai.cloud_bridge")
 _LEC_RANK = {LectureStatus.SCHEDULED: 0, LectureStatus.ACTIVE: 1, LectureStatus.CLOSED: 2}
@@ -273,13 +322,15 @@ def import_tenant_push(services: ServiceContainer, payload: dict) -> dict:
     if not (can_sec or can_lec or can_att or can_stu):
         raise PermissionDeniedError("Missing sync push permissions.")
 
-    counts = {"departments": 0, "sections": 0, "students": 0, "lectures": 0, "attendance": 0, "biometrics": 0}
+    counts = {"departments": 0, "sections": 0, "students": 0, "deleted_students": 0, "lectures": 0, "attendance": 0, "biometrics": 0}
     raw_depts = payload.get("departments") if isinstance(payload.get("departments"), list) else []
     raw_secs = payload.get("sections") if isinstance(payload.get("sections"), list) else []
     raw_stus = payload.get("students") if isinstance(payload.get("students"), list) else []
+    raw_del_stus = payload.get("deleted_student_numbers") if isinstance(payload.get("deleted_student_numbers"), list) else []
     raw_lecs = payload.get("lectures") if isinstance(payload.get("lectures"), list) else []
     raw_att = payload.get("attendance") if isinstance(payload.get("attendance"), list) else []
     raw_bio = payload.get("biometrics") if isinstance(payload.get("biometrics"), list) else []
+    del_set = {str(x).strip().lower() for x in raw_del_stus if str(x).strip()}
 
     with services.db.session() as s:
         d_pred = scope.department_filter(s, p)
@@ -340,6 +391,16 @@ def import_tenant_push(services: ServiceContainer, payload: dict) -> dict:
         st_pred = scope.student_filter(s, p)
         st_rows = list(s.scalars(select(Student).where(st_pred)).unique()) if st_pred is not None else list(s.scalars(select(Student)).unique())
         st_by_num = {st.student_number.lower(): st for st in st_rows}
+        # 0. Apply tombstones (deleted students) strictly within caller's scope FIRST
+        if p.has(P.MANAGE_STUDENTS) and del_set:
+            stu_role_id = s.scalar(select(Role.id).where(Role.name == "Student"))
+            for dkey in list(del_set):
+                target = st_by_num.pop(dkey, None)
+                if target is not None:
+                    _purge_student_and_data(s, target, stu_role_id)
+                    counts["deleted_students"] += 1
+            s.flush()
+            st_rows = list(st_by_num.values())
         used_fps = {st.fingerprint_id for st in st_rows if st.fingerprint_id}
         used_nfcs = {st.nfc_uid for st in st_rows if st.nfc_uid}
         if p.has(P.MANAGE_STUDENTS):
@@ -347,7 +408,7 @@ def import_tenant_push(services: ServiceContainer, payload: dict) -> dict:
                 if not isinstance(st, dict):
                     continue
                 snum = str(st.get("student_number") or "").strip()[:32]
-                if not snum:
+                if not snum or snum.lower() in del_set:
                     continue
                 dname = str(st.get("dept_name") or "").strip().lower()
                 sname = str(st.get("sec_name") or "").strip().lower()
@@ -590,6 +651,38 @@ class CloudAppBridge:
     def _bump_sync_rev(self) -> None:
         with self._lock:
             self._sync_rev += 1
+
+    @staticmethod
+    def mark_dirty_students(services: ServiceContainer, student_numbers) -> None:
+        nums = {str(x).strip().lower() for x in (student_numbers or []) if str(x).strip()}
+        if not nums:
+            return
+        try:
+            with services.db.session() as s:
+                dirty = _read_setting_set(s, DIRTY_STUDENTS_KEY)
+                deleted = _read_setting_set(s, DELETED_STUDENTS_KEY)
+                dirty.update(nums)
+                deleted.difference_update(nums)
+                _write_setting_set(s, DIRTY_STUDENTS_KEY, dirty)
+                _write_setting_set(s, DELETED_STUDENTS_KEY, deleted)
+        except Exception:
+            pass
+
+    @staticmethod
+    def mark_deleted_students(services: ServiceContainer, student_numbers) -> None:
+        nums = {str(x).strip().lower() for x in (student_numbers or []) if str(x).strip()}
+        if not nums:
+            return
+        try:
+            with services.db.session() as s:
+                dirty = _read_setting_set(s, DIRTY_STUDENTS_KEY)
+                deleted = _read_setting_set(s, DELETED_STUDENTS_KEY)
+                deleted.update(nums)
+                dirty.difference_update(nums)
+                _write_setting_set(s, DIRTY_STUDENTS_KEY, dirty)
+                _write_setting_set(s, DELETED_STUDENTS_KEY, deleted)
+        except Exception:
+            pass
 
     def verify_or_clear_session_user(self, study_mode: str, username: str,
                                      services: ServiceContainer | None = None) -> bool:
@@ -990,15 +1083,23 @@ class CloudAppBridge:
                         obj.subjects.append(so)
                         ex_codes.add(so.code.upper())
 
-            # 7. Merge Students (+ biometrics)
+            # 7. Merge Students (+ biometrics), honoring local dirty edits & tombstones
+            dirty_set = _read_setting_set(s, DIRTY_STUDENTS_KEY)
+            deleted_set = _read_setting_set(s, DELETED_STUDENTS_KEY)
             stu_by_num = {st.student_number.lower(): st for st in s.scalars(select(Student))}
             used_fps = {st.fingerprint_id for st in stu_by_num.values() if st.fingerprint_id}
             used_nfcs = {st.nfc_uid for st in stu_by_num.values() if st.nfc_uid}
-            for st in snapshot.get("students") or []:
+            remote_students_list = snapshot.get("students") if isinstance(snapshot.get("students"), list) else None
+            remote_stu_nums: set[str] = set()
+            for st in (remote_students_list or []):
                 snum = str(st.get("student_number") or "").strip()
                 if not snum:
                     continue
                 key = snum.lower()
+                remote_stu_nums.add(key)
+                if key in deleted_set:
+                    # Deleted locally offline — wait for push_now() to delete it on Cloud!
+                    continue
                 d_obj = dept_by_name.get(str(st.get("dept_name") or "").lower())
                 sec_obj = sec_by_key.get((str(st.get("dept_name") or "").lower(), str(st.get("sec_name") or "").lower()))
                 if key not in stu_by_num:
@@ -1028,6 +1129,11 @@ class CloudAppBridge:
                     stu_by_num[key] = obj
                 else:
                     ex = stu_by_num[key]
+                    if st.get("qr_payload"):
+                        ex.qr_payload = str(st["qr_payload"]).strip()
+                    if key in dirty_set:
+                        # Preserve pending local edits until push_now() succeeds
+                        continue
                     if d_obj is not None:
                         ex.department_id = d_obj.id
                     if sec_obj is not None:
@@ -1049,8 +1155,25 @@ class CloudAppBridge:
                         ex.stage = str(st["stage"])[:32]
                     if not ex.gender and st.get("gender"):
                         ex.gender = str(st["gender"])[:16]
-                    if st.get("qr_payload"):
-                        ex.qr_payload = str(st["qr_payload"]).strip()
+
+            # 7b. Prune local tenant students that were deleted on Cloud!
+            if remote_students_list is not None:
+                stu_role_id = s.scalar(select(Role.id).where(Role.name == "Student"))
+                tenant_dept_ids = {d.id for d in dept_by_name.values()}
+                tenant_sec_ids = {sc.id for sc in sec_by_key.values()}
+                for key, ex in list(stu_by_num.items()):
+                    if key in remote_stu_nums or key in dirty_set:
+                        continue
+                    in_tenant = (
+                        is_dev
+                        or col_id is None
+                        or ex.department_id in tenant_dept_ids
+                        or ex.section_id in tenant_sec_ids
+                    )
+                    if in_tenant:
+                        _purge_student_and_data(s, ex, stu_role_id)
+                        stu_by_num.pop(key, None)
+                s.flush()
 
             # 8. Merge Lectures (strictly scoped to caller's college_id)
             lec_by_key = {
@@ -1281,6 +1404,15 @@ class CloudAppBridge:
                 else:
                     st_rows = []
                 st_ids = {st.id for st in st_rows}
+                dirty_set = _read_setting_set(s, DIRTY_STUDENTS_KEY)
+                deleted_set = _read_setting_set(s, DELETED_STUDENTS_KEY)
+                pushed_dirty = [
+                    st.student_number.strip().lower()
+                    for st in st_rows
+                    if (st.student_number.strip().lower() in dirty_set) or not (st.qr_payload or "").strip()
+                ]
+                pushed_deleted = sorted(deleted_set)
+                # ONLY push dirty or never-yet-synced students so cloud-deleted students NEVER resurrect!
                 students_out = [{
                     "student_number": st.student_number,
                     "full_name": st.full_name,
@@ -1294,7 +1426,7 @@ class CloudAppBridge:
                     "nfc_uid": st.nfc_uid,
                     "face_descriptor": st.face_descriptor,
                     "status": st.status,
-                } for st in st_rows]
+                } for st in st_rows if (st.student_number.strip().lower() in dirty_set) or not (st.qr_payload or "").strip()]
 
                 if user_col_id is not None:
                     lec_rows = [
@@ -1336,13 +1468,13 @@ class CloudAppBridge:
                     "recorded_at": _iso(r.recorded_at),
                     "status": r.status,
                     "method": r.method,
-                } for r in att_rows if r.student_id in st_ids]
+                } for r in att_rows if r.student_id in st_ids and r.student.student_number.strip().lower() not in deleted_set]
 
                 biometrics = [{
                     "student_number": st.student_number,
                     "face_descriptor": st.face_descriptor,
                     "nfc_uid": st.nfc_uid,
-                } for st in st_rows if st.face_descriptor or st.nfc_uid]
+                } for st in st_rows if (st.face_descriptor or st.nfc_uid) and st.student_number.strip().lower() not in deleted_set]
 
             status, data, _ = self._req(
                 "POST", "/api/sync/tenant-push",
@@ -1350,6 +1482,7 @@ class CloudAppBridge:
                     "departments": departments,
                     "sections": sections,
                     "students": students_out,
+                    "deleted_student_numbers": pushed_deleted,
                     "lectures": lectures,
                     "attendance": attendance,
                     "biometrics": biometrics,
@@ -1365,17 +1498,25 @@ class CloudAppBridge:
                 return {"online": True, "status": "session_expired"}
             if status == 200:
                 qr_map = data.get("qr_payloads") if isinstance(data, dict) else None
-                if isinstance(qr_map, dict) and qr_map:
+                with services.db.session() as s:
+                    if pushed_dirty:
+                        cur_dirty = _read_setting_set(s, DIRTY_STUDENTS_KEY)
+                        cur_dirty.difference_update(pushed_dirty)
+                        _write_setting_set(s, DIRTY_STUDENTS_KEY, cur_dirty)
+                    if pushed_deleted:
+                        cur_del = _read_setting_set(s, DELETED_STUDENTS_KEY)
+                        cur_del.difference_update(pushed_deleted)
+                        _write_setting_set(s, DELETED_STUDENTS_KEY, cur_del)
                     changed_qr = False
-                    with services.db.session() as s:
+                    if isinstance(qr_map, dict) and qr_map:
                         lower_map = {str(k).strip().lower(): str(v).strip() for k, v in qr_map.items() if k and v}
                         for st in s.scalars(select(Student)):
                             signed = lower_map.get(st.student_number.strip().lower())
                             if signed and st.qr_payload != signed:
                                 st.qr_payload = signed
                                 changed_qr = True
-                    if changed_qr:
-                        self._bump_sync_rev()
+                if changed_qr:
+                    self._bump_sync_rev()
                 with self._lock:
                     self._session_expired.pop(study_mode, None)
                 self._last_sync_at = datetime.now().replace(microsecond=0)

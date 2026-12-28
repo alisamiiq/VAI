@@ -722,7 +722,14 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     return
                 if method == "POST" and len(parts) == 2:
                     sid = services.students.save_student(None, self._read_json())
-                    get_cloud_bridge().push_pending_async(services, self._study_mode)
+                    bridge = get_cloud_bridge()
+                    if bridge.enabled:
+                        from app.models import Student as _Stu
+                        with services.db.session() as _s:
+                            _st = _s.get(_Stu, sid)
+                            if _st is not None and _st.student_number:
+                                bridge.mark_dirty_students(services, [_st.student_number])
+                        bridge.push_pending_async(services, self._study_mode)
                     self._send_json({"id": sid}, status=201)
                     return
                 if method == "POST" and len(parts) == 3 and parts[2] == "bulk-delete":
@@ -730,7 +737,13 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     ids = b.get("student_ids") if isinstance(b, dict) else None
                     if not isinstance(ids, list):
                         raise ValidationError("student_ids must be a list.")
-                    self._send_json(services.students.delete_students_bulk(ids))
+                    res_bulk = services.students.delete_students_bulk(ids)
+                    bridge = get_cloud_bridge()
+                    if bridge.enabled and res_bulk.get("student_numbers"):
+                        bridge.mark_deleted_students(services, res_bulk["student_numbers"])
+                        if bridge.has_session(self._study_mode, services):
+                            bridge.push_now(services, self._study_mode, timeout=4.0)
+                    self._send_json({"deleted": res_bulk["deleted"]})
                     return
                 if method == "POST" and len(parts) == 3 and parts[2] == "enroll":
                     services.auth.current_principal().require(P.MANAGE_STUDENTS)
@@ -802,7 +815,14 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                             descriptor=b.get("descriptor"),
                             descriptors=b.get("descriptors"),
                         )
-                        get_cloud_bridge().push_pending_async(services, self._study_mode)
+                        bridge = get_cloud_bridge()
+                        if bridge.enabled:
+                            from app.models import Student as _Stu
+                            with services.db.session() as _s:
+                                _st = _s.get(_Stu, sid)
+                                if _st is not None and _st.student_number:
+                                    bridge.mark_dirty_students(services, [_st.student_number])
+                            bridge.push_pending_async(services, self._study_mode)
                         self._send_json(res_face)
                         return
                     if method == "DELETE" and len(parts) == 4 and parts[3] == "face":
@@ -810,11 +830,23 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         return
                     if method == "PUT" and len(parts) == 3:
                         services.students.save_student(sid, self._read_json())
-                        get_cloud_bridge().push_pending_async(services, self._study_mode)
+                        bridge = get_cloud_bridge()
+                        if bridge.enabled:
+                            from app.models import Student as _Stu
+                            with services.db.session() as _s:
+                                _st = _s.get(_Stu, sid)
+                                if _st is not None and _st.student_number:
+                                    bridge.mark_dirty_students(services, [_st.student_number])
+                            bridge.push_pending_async(services, self._study_mode)
                         self._send_json({"ok": True})
                         return
                     if method == "DELETE" and len(parts) == 3:
-                        services.students.delete_student(sid)
+                        del_num = services.students.delete_student(sid)
+                        bridge = get_cloud_bridge()
+                        if bridge.enabled and del_num:
+                            bridge.mark_deleted_students(services, [del_num])
+                            if bridge.has_session(self._study_mode, services):
+                                bridge.push_now(services, self._study_mode, timeout=4.0)
                         self._send_json({"ok": True})
                         return
 
@@ -833,7 +865,21 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     self._send_json(dept_res, status=201)
                     return
                 if method == "DELETE" and len(parts) == 3 and (did := _parse_int(parts[2])) is not None:
+                    bridge = get_cloud_bridge()
+                    del_nums: list[str] = []
+                    if bridge.enabled and qs.get("force") == "1":
+                        from app.models import Section as _Sec, Student as _Stu
+                        from sqlalchemy import or_ as _or, select as _sel
+                        with services.db.session() as _s:
+                            sec_ids_q = _sel(_Sec.id).where(_Sec.department_id == did)
+                            del_nums = list(_s.scalars(_sel(_Stu.student_number).where(
+                                _or(_Stu.department_id == did, _Stu.section_id.in_(sec_ids_q))
+                            )))
                     services.sections.delete_department(did, force=(qs.get("force") == "1"))
+                    if bridge.enabled and del_nums:
+                        bridge.mark_deleted_students(services, del_nums)
+                        if bridge.has_session(self._study_mode, services):
+                            bridge.push_now(services, self._study_mode, timeout=4.0)
                     self._send_json({"ok": True})
                     return
 
