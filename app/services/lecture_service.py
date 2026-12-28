@@ -114,6 +114,10 @@ class LectureService(BaseService):
             overlap = select(Lecture.id).where(
                 Lecture.section_id == section.id, Lecture.date == day,
                 and_(Lecture.start_time < end, Lecture.end_time > start))
+            if instant:
+                overlap = overlap.where(Lecture.status == LectureStatus.ACTIVE)
+            else:
+                overlap = overlap.where(Lecture.status != LectureStatus.CLOSED)
             if lecture_id:
                 overlap = overlap.where(Lecture.id != lecture_id)
             if s.scalar(overlap) is not None:
