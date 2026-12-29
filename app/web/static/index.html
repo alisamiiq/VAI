@@ -4691,6 +4691,7 @@ async function loadStudents() {
     el.innerHTML = `<div class="glass empty-state">${icon('shield', 38)}<div class="section-title">${ar ? 'غير مصرح' : 'Access Restricted'}</div><div class="muted">${ar ? 'هذا القسم متاح لصاحب الحساب الرئيسي فقط.' : 'This section is available to the college account owner only.'}</div></div>`;
     return;
   }
+  prewarmFaceApi(300);
   const [depts, secs, students] = await Promise.all([
     api('/departments').catch(() => []),
     api('/sections').catch(() => []),
@@ -6162,14 +6163,104 @@ function setScanMode(mode) {
 }
 
 /* ---------- Student Face ID Enrollment & Turbo Face Attendance Scanner ---------- */
-let _feStream = null;
+let _feStream = null, _feGen = 0, _feFacing = 'user', _fePreviewRaf = null, _feCapturing = false;
+function _getFeMirrorPref() {
+  try { return localStorage.getItem('vai_fe_mirror') || 'auto'; } catch (_) { return 'auto'; }
+}
+function _applyFeMirror(vid, stream) {
+  if (!vid) return false;
+  const pref = _getFeMirrorPref();
+  const mirrored = pref === 'on' ? true : (pref === 'off' ? false : _shouldMirrorTrack(stream, _feFacing));
+  vid.classList.toggle('cam-mirrored', mirrored);
+  const btn = document.getElementById('fe-mirror-btn');
+  if (btn) btn.setAttribute('aria-pressed', mirrored ? 'true' : 'false');
+  return mirrored;
+}
+function toggleFeMirror() {
+  const vid = document.getElementById('fe-video');
+  const cur = vid ? vid.classList.contains('cam-mirrored') : (_getFeMirrorPref() !== 'off');
+  const next = !cur;
+  try { localStorage.setItem('vai_fe_mirror', next ? 'on' : 'off'); } catch (_) {}
+  if (vid) vid.classList.toggle('cam-mirrored', next);
+  const btn = document.getElementById('fe-mirror-btn');
+  if (btn) btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+}
+function switchFeFacing() {
+  _feFacing = _feFacing === 'user' ? 'environment' : 'user';
+  try { localStorage.setItem('vai_fe_mirror', 'auto'); } catch (_) {}
+  const sel = document.getElementById('fe-cam-sel');
+  if (sel) sel.value = '';
+  _startFaceEnrollCam();
+}
 function stopFaceEnrollCam() {
+  _feGen += 1;
+  _feCapturing = false;
+  if (_fePreviewRaf) { cancelAnimationFrame(_fePreviewRaf); _fePreviewRaf = null; }
   if (_feStream) { _feStream.getTracks().forEach(t => t.stop()); _feStream = null; }
+  const ov = document.getElementById('fe-overlay');
+  if (ov) { const c = ov.getContext('2d'); c?.clearRect(0, 0, ov.width, ov.height); }
+}
+function _setFeArrow(dir) {
+  const L = document.getElementById('fe-arrow-l');
+  const R = document.getElementById('fe-arrow-r');
+  if (L) L.style.opacity = dir === 'left' ? '1' : '0';
+  if (R) R.style.opacity = dir === 'right' ? '1' : '0';
+}
+function _startFeLivePreview() {
+  if (_fePreviewRaf) { cancelAnimationFrame(_fePreviewRaf); _fePreviewRaf = null; }
+  const vid = document.getElementById('fe-video');
+  const ov = document.getElementById('fe-overlay');
+  if (!vid || !ov) return;
+  const ctx = ov.getContext('2d');
+  const ar = state.lang === 'ar';
+  let last = 0, busy = false;
+  const loop = (ts) => {
+    if (!_feStream || !document.getElementById('fe-video')) return;
+    if (!_feCapturing && window._faceModelsReady && !busy && vid.readyState >= 2 && vid.videoWidth > 0 && ts - last >= 180) {
+      last = ts;
+      busy = true;
+      const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.48 });
+      window.faceapi.detectSingleFace(vid, opts)
+        .then(det => {
+          if (!_feStream || _feCapturing || !ctx) return;
+          if (ov.width !== vid.videoWidth || ov.height !== vid.videoHeight) {
+            ov.width = vid.videoWidth; ov.height = vid.videoHeight;
+          }
+          ctx.clearRect(0, 0, ov.width, ov.height);
+          const oval = document.getElementById('fe-oval');
+          if (!det) {
+            if (oval) oval.style.borderColor = 'rgba(255,255,255,0.42)';
+            return;
+          }
+          const b = det.box;
+          const minW = Math.min(100, vid.videoWidth * 0.20);
+          const good = b.width >= minW;
+          const mirrored = vid.classList.contains('cam-mirrored');
+          const dx = mirrored ? (ov.width - b.x - b.width) : b.x;
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = good ? '#34d399' : '#fbbf24';
+          ctx.strokeRect(dx, b.y, b.width, b.height);
+          if (oval) oval.style.borderColor = good ? 'rgba(52,211,153,0.92)' : 'rgba(251,191,36,0.85)';
+          const st = document.getElementById('fe-status');
+          if (st && !st.dataset.locked) {
+            st.textContent = good
+              ? (ar ? '✓ الوجه واضح وجاهز — اضغط التقاط فوري أو 3 زوايا' : '✓ Face aligned — tap Capture')
+              : (ar ? 'اقترب قليلاً من الكاميرا...' : 'Move slightly closer...');
+          }
+        })
+        .catch(() => {})
+        .finally(() => { busy = false; });
+    }
+    _fePreviewRaf = requestAnimationFrame(loop);
+  };
+  _fePreviewRaf = requestAnimationFrame(loop);
 }
 async function _startFaceEnrollCam() {
   const ar = state.lang === 'ar';
   stopFaceEnrollCam();
+  const myGen = _feGen;
   const vid = document.getElementById('fe-video');
+  const wrap = document.getElementById('fe-cam-wrap');
   const st = document.getElementById('fe-status');
   const sel = document.getElementById('fe-cam-sel');
   if (!vid || !navigator.mediaDevices?.getUserMedia) {
@@ -6180,69 +6271,96 @@ async function _startFaceEnrollCam() {
     const devId = sel?.value;
     const constraints = devId
       ? { video: { deviceId: { exact: devId }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }
-      : { video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false };
+      : { video: { facingMode: { ideal: _feFacing }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false };
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia(constraints); }
     catch (_) { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
-    if (!document.getElementById('fe-video')) { stream.getTracks().forEach(t => t.stop()); return; }
+    if (myGen !== _feGen || !document.getElementById('fe-video')) { stream.getTracks().forEach(t => t.stop()); return; }
     _feStream = stream;
-    vid.classList.toggle('cam-mirrored', _shouldMirrorTrack(stream, 'user'));
+    _applyFeMirror(vid, stream);
     vid.srcObject = _feStream;
     await vid.play();
+    if (myGen !== _feGen || !_feStream) return;
+    if (wrap && vid.videoWidth > 0 && vid.videoHeight > 0) {
+      wrap.style.aspectRatio = `${vid.videoWidth} / ${vid.videoHeight}`;
+    }
     _fillCameraSelect('fe-cam-sel');
-    if (st) st.textContent = ar ? 'انظر مباشرةً للكاميرا بإضاءة واضحة ثم اضغط التقاط.' : 'Look directly at the camera, then capture.';
+    if (st) st.textContent = window._faceModelsReady
+      ? (ar ? 'ضع الوجه داخل الإطار ثم اضغط التقاط.' : 'Center the face in the oval, then capture.')
+      : (ar ? 'جارٍ تهيئة محرك بصمة الوجه...' : 'Loading Face ID engine...');
+    _startFeLivePreview();
   } catch (err) {
     if (st) st.textContent = (ar ? 'تعذّر فتح الكاميرا: ' : 'Camera error: ') + err.message;
   }
 }
 async function openFaceEnrollModal(studentId, studentName, hasFace) {
   const ar = state.lang === 'ar';
+  _feFacing = 'user';
   openModal(ar ? `بصمة الوجه — ${studentName}` : `Face ID — ${studentName}`, `
-    <div style="display:flex;flex-direction:column;gap:12px">
-      <div style="position:relative;border-radius:14px;overflow:hidden;background:#0b1120;border:1px solid var(--border-strong);aspect-ratio:4/3;max-height:320px;display:flex;align-items:center;justify-content:center">
-        <video id="fe-video" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover"></video>
-        <div id="fe-guide" style="position:absolute;left:12px;right:12px;bottom:12px;padding:10px 14px;border-radius:12px;background:rgba(11,17,32,0.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(56,189,248,0.45);color:#fff;font-size:15.5px;font-weight:800;text-align:center;line-height:1.45;pointer-events:none">
-          ${ar ? 'جهّز وجهك أمام الكاميرا ثم اضغط بدء التسجيل' : 'Position your face clearly, then start'}
+    <div style="display:flex;flex-direction:column;gap:11px">
+      <div id="fe-cam-wrap" style="position:relative;border-radius:14px;overflow:hidden;background:#0b1120;border:1px solid var(--border-strong);aspect-ratio:4/3;max-height:min(46vh,340px);width:100%;margin:0 auto;display:flex;align-items:center;justify-content:center">
+        <video id="fe-video" autoplay playsinline muted style="width:100%;height:100%;object-fit:contain;background:#0b1120"></video>
+        <canvas id="fe-overlay" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:2"></canvas>
+        <div id="fe-oval" style="position:absolute;width:48%;max-width:195px;aspect-ratio:3/4;border:2.5px dashed rgba(255,255,255,0.48);border-radius:50%;pointer-events:none;z-index:3;transition:border-color 0.2s ease"></div>
+        <div id="fe-arrow-l" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);z-index:4;width:40px;height:40px;border-radius:99px;background:rgba(56,189,248,0.92);color:#0b1120;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:900;opacity:0;transition:opacity 0.18s;pointer-events:none">←</div>
+        <div id="fe-arrow-r" style="position:absolute;right:12px;top:50%;transform:translateY(-50%);z-index:4;width:40px;height:40px;border-radius:99px;background:rgba(56,189,248,0.92);color:#0b1120;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:900;opacity:0;transition:opacity 0.18s;pointer-events:none">→</div>
+        <div id="fe-guide" style="position:absolute;left:10px;right:10px;bottom:10px;z-index:4;padding:8px 12px;border-radius:10px;background:rgba(11,17,32,0.82);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border:1px solid rgba(56,189,248,0.42);color:#fff;font-size:13.5px;font-weight:800;text-align:center;line-height:1.4;pointer-events:none">
+          ${ar ? 'ضع الوجه داخل البيضاوي واضغط التقاط' : 'Center face in the oval and capture'}
         </div>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
-        <div id="fe-step-0" class="glass" style="padding:8px 6px;text-align:center;font-size:12.5px;font-weight:700;border-radius:10px">${ar ? '1. للأمام' : '1. Front'}</div>
-        <div id="fe-step-1" class="glass" style="padding:8px 6px;text-align:center;font-size:12.5px;font-weight:700;border-radius:10px">${ar ? '2. لليمين' : '2. Right'}</div>
-        <div id="fe-step-2" class="glass" style="padding:8px 6px;text-align:center;font-size:12.5px;font-weight:700;border-radius:10px">${ar ? '3. لليسار' : '3. Left'}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
+        <div id="fe-step-0" class="glass" style="padding:6px 4px;text-align:center;font-size:12px;font-weight:700;border-radius:9px">${ar ? '1. للأمام' : '1. Front'}</div>
+        <div id="fe-step-1" class="glass" style="padding:6px 4px;text-align:center;font-size:12px;font-weight:700;border-radius:9px">${ar ? '2. لليمين →' : '2. Right →'}</div>
+        <div id="fe-step-2" class="glass" style="padding:6px 4px;text-align:center;font-size:12px;font-weight:700;border-radius:9px">${ar ? '← 3. لليسار' : '← 3. Left'}</div>
       </div>
       <div id="fe-status" class="muted" style="font-size:12.5px;text-align:center">${ar ? 'جارٍ تشغيل الكاميرا وتحميل المحرك...' : 'Starting camera & engine...'}</div>
-      <select id="fe-cam-sel" onchange="_startFaceEnrollCam()"><option value="">${ar ? 'الكاميرا الافتراضية' : 'Default Camera'}</option></select>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn btn-primary" id="fe-cap-btn" style="flex:1;min-width:190px" onclick="captureAndSaveFace(${studentId})">${icon('face', 16)} <span>${ar ? 'بدء تسجيل بصمة الوجه (3 زوايا)' : 'Start Face Enrollment (3 Angles)'}</span></button>
-        <label class="btn" style="cursor:pointer">${icon('camera', 15)} <span>${ar ? 'تسجيل من صورة' : 'From Photo'}</span><input type="file" accept="image/*" style="display:none" onchange="enrollFaceFromPhoto(this,${studentId})"/></label>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <select id="fe-cam-sel" style="flex:1;min-width:150px" onchange="_startFaceEnrollCam()"><option value="">${ar ? 'الكاميرا الافتراضية' : 'Default Camera'}</option></select>
+        <button type="button" class="btn btn-ghost btn-sm" id="fe-mirror-btn" onclick="toggleFeMirror()" title="${ar ? 'عكس اتجاه الكاميرا (مرآة)' : 'Flip mirror'}">⇄ ${ar ? 'مرآة' : 'Mirror'}</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="switchFeFacing()" title="${ar ? 'تبديل أمامية / خلفية' : 'Switch front / rear'}">↻ ${ar ? 'تبديل' : 'Flip'}</button>
       </div>
-      <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary" id="fe-quick-btn" style="flex:1;min-width:160px" onclick="captureAndSaveFace(${studentId}, true)">${icon('bolt', 16)} <span>${ar ? 'التقاط فوري (سريع)' : 'Quick Capture'}</span></button>
+        <button type="button" class="btn btn-emerald" id="fe-cap-btn" style="flex:1;min-width:160px" onclick="captureAndSaveFace(${studentId}, false)">${icon('face', 16)} <span>${ar ? 'تسجيل دقيق (3 زوايا)' : '3-Angle Enroll'}</span></button>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <label class="btn btn-ghost btn-sm" style="cursor:pointer">${icon('camera', 15)} <span>${ar ? 'تسجيل من صورة' : 'From Photo'}</span><input type="file" accept="image/*" style="display:none" onchange="enrollFaceFromPhoto(this,${studentId})"/></label>
         ${hasFace ? `<button type="button" class="btn btn-danger btn-sm" onclick="clearStudentFace(${studentId})">${ar ? 'حذف البصمة' : 'Remove Face'}</button>` : ''}
       </div>
     </div>
   `);
-  const enrollApiP = ensureFaceApi(msg => { const el = document.getElementById('fe-status'); if (el) el.textContent = msg; });
+  const enrollApiP = ensureFaceApi(msg => { const el = document.getElementById('fe-status'); if (el && !el.dataset.locked) el.textContent = msg; });
   await _startFaceEnrollCam();
-  enrollApiP.catch(err => modalError(err.message));
+  enrollApiP.then(() => {
+    const el = document.getElementById('fe-status');
+    if (el && !el.dataset.locked && _feStream) el.textContent = ar ? 'محرك بصمة الوجه جاهز — اضغط التقاط.' : 'Face ID engine ready — tap Capture.';
+  }).catch(err => modalError(err.message));
 }
-async function captureAndSaveFace(studentId) {
+async function captureAndSaveFace(studentId, quickSingle = false) {
   const ar = state.lang === 'ar';
   const btn = document.getElementById('fe-cap-btn');
+  const qbtn = document.getElementById('fe-quick-btn');
   const st = document.getElementById('fe-status');
   const guide = document.getElementById('fe-guide');
   const vid = document.getElementById('fe-video');
   if (!vid || !_feStream) { modalError(ar ? 'الكاميرا غير مفعّلة.' : 'Camera is not active.'); return; }
   if (btn) btn.disabled = true;
+  if (qbtn) qbtn.disabled = true;
+  _feCapturing = true;
+  if (st) st.dataset.locked = '1';
+  _setFeArrow(null);
+  const ov = document.getElementById('fe-overlay');
+  if (ov) { const c = ov.getContext('2d'); c?.clearRect(0, 0, ov.width, ov.height); }
   const stepsMeta = ar
     ? [
-        { short: '1. للأمام', dir: 'انظر مباشرةً للأمام' },
-        { short: '2. لليمين', dir: 'أدر وجهك قليلاً لليمين' },
-        { short: '3. لليسار', dir: 'أدر وجهك قليلاً لليسار' },
+        { short: '1. للأمام', dir: 'انظر مباشرةً للأمام', arrow: null },
+        { short: '2. لليمين →', dir: 'أدر وجهك قليلاً نحو السهم', arrow: 'right' },
+        { short: '← 3. لليسار', dir: 'أدر وجهك قليلاً نحو السهم', arrow: 'left' },
       ]
     : [
-        { short: '1. Front', dir: 'Look straight ahead' },
-        { short: '2. Right', dir: 'Turn slightly right' },
-        { short: '3. Left', dir: 'Turn slightly left' },
+        { short: '1. Front', dir: 'Look straight ahead', arrow: null },
+        { short: '2. Right →', dir: 'Turn slightly toward arrow', arrow: 'right' },
+        { short: '← 3. Left', dir: 'Turn slightly toward arrow', arrow: 'left' },
       ];
   const resetStepStyles = () => {
     for (let j = 0; j < 3; j++) {
@@ -6255,14 +6373,42 @@ async function captureAndSaveFace(studentId) {
     }
   };
   resetStepStyles();
+  const findFace = async (minFaceW, maxAttempts = 18) => {
+    const fastOpts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.48 });
+    const sharpOpts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 });
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (!_feStream) return null;
+      const opts = attempt % 2 === 0 ? fastOpts : sharpOpts;
+      const det = await window.faceapi.detectSingleFace(vid, opts).withFaceLandmarks(true).withFaceDescriptor();
+      if (det && det.descriptor && det.detection.box.width >= minFaceW) return det;
+      await new Promise(r => setTimeout(r, 90));
+    }
+    return null;
+  };
   try {
     await ensureFaceApi(msg => {
       if (st) st.textContent = msg;
       if (guide) guide.textContent = msg;
     });
     if (!_feStream) return;
-    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.55 });
-    const minFaceW = Math.min(110, (vid.videoWidth || 640) * 0.22);
+    const minFaceW = Math.min(96, (vid.videoWidth || 640) * 0.20);
+    if (quickSingle) {
+      const pill = document.getElementById('fe-step-0');
+      if (pill) { pill.style.borderColor = 'var(--cyan)'; pill.style.background = 'rgba(56,189,248,0.18)'; pill.style.color = '#38bdf8'; }
+      if (guide) guide.textContent = ar ? 'جارٍ التقاط البصمة الآن...' : 'Capturing Face ID...';
+      if (st) st.textContent = ar ? 'ثبّت الوجه لحظة واحدة...' : 'Hold still for a moment...';
+      const hit = await findFace(minFaceW, 20);
+      if (!_feStream) return;
+      if (!hit) throw new Error(ar ? 'لم يتم اكتشاف وجه واضح. اقترب من الكاميرا مع إضاءة جيدة.' : 'No clear face detected. Move closer with good lighting.');
+      const vec = Array.from(hit.descriptor, v => Math.round(v * 100000) / 100000);
+      playScanTone('success');
+      if (pill) { pill.textContent = `✓ ${stepsMeta[0].short}`; pill.style.borderColor = 'var(--emerald)'; pill.style.background = 'rgba(52,211,153,0.20)'; pill.style.color = '#34d399'; }
+      await api(`/students/${studentId}/face`, { method: 'PUT', body: { descriptor: vec } });
+      toast(ar ? 'تم حفظ بصمة الوجه بسرعة!' : 'Face ID saved!', 'success');
+      closeModal();
+      if (state.page === 'students') loadStudents(); else loadDepartments();
+      return;
+    }
     const samples = [];
     for (let i = 0; i < 3; i++) {
       const pill = document.getElementById(`fe-step-${i}`);
@@ -6271,24 +6417,16 @@ async function captureAndSaveFace(studentId) {
         pill.style.background = 'rgba(56,189,248,0.18)';
         pill.style.color = '#38bdf8';
       }
-      // Clear 2-second guided countdown before each angle capture
-      for (const sec of [2, 1]) {
-        const msg = ar ? `الخطوة ${i + 1}/3: ${stepsMeta[i].dir} — ${sec}` : `Step ${i + 1}/3: ${stepsMeta[i].dir} — ${sec}`;
-        if (guide) guide.textContent = msg;
-        if (st) st.textContent = msg;
-        await new Promise(r => setTimeout(r, 1000));
+      _setFeArrow(stepsMeta[i].arrow);
+      const waitMsg = ar ? `الخطوة ${i + 1}/3: ${stepsMeta[i].dir}` : `Step ${i + 1}/3: ${stepsMeta[i].dir}`;
+      if (guide) guide.textContent = waitMsg;
+      if (st) st.textContent = waitMsg;
+      // Snappy short pause only when switching to a side angle
+      if (i > 0) {
+        await new Promise(r => setTimeout(r, 900));
         if (!_feStream) return;
       }
-      const holdMsg = ar ? `ثبّت وجهك الآن (${stepsMeta[i].dir})...` : `Hold still (${stepsMeta[i].dir})...`;
-      if (guide) guide.textContent = holdMsg;
-      if (st) st.textContent = holdMsg;
-      let hit = null;
-      for (let attempt = 0; attempt < 15; attempt++) {
-        if (!_feStream) return;
-        const det = await window.faceapi.detectSingleFace(vid, opts).withFaceLandmarks(true).withFaceDescriptor();
-        if (det && det.descriptor && det.detection.box.width >= minFaceW) { hit = det; break; }
-        await new Promise(r => setTimeout(r, 180));
-      }
+      const hit = await findFace(minFaceW, 24);
       if (!_feStream) return;
       if (!hit || !hit.descriptor) {
         throw new Error(ar ? 'لم يتم اكتشاف وجه واضح وكافٍ. اقترب من الكاميرا مع إضاءة جيدة.' : 'No clear face detected. Move closer with good lighting.');
@@ -6300,9 +6438,10 @@ async function captureAndSaveFace(studentId) {
         pill.style.background = 'rgba(52,211,153,0.20)';
         pill.style.color = '#34d399';
       }
-      if (guide) guide.textContent = ar ? `✓ تم حفظ اللقطة ${i + 1}/3 بنجاح` : `✓ Saved shot ${i + 1}/3`;
+      if (guide) guide.textContent = ar ? `✓ تم حفظ اللقطة ${i + 1}/3` : `✓ Saved shot ${i + 1}/3`;
       playScanTone('success');
     }
+    _setFeArrow(null);
     const centroid = new Array(128).fill(0);
     for (const s of samples) { for (let k = 0; k < 128; k++) centroid[k] += s[k]; }
     const centroidVec = centroid.map(v => Math.round((v / samples.length) * 100000) / 100000);
@@ -6311,11 +6450,15 @@ async function captureAndSaveFace(studentId) {
     closeModal();
     if (state.page === 'students') loadStudents(); else loadDepartments();
   } catch (err) {
+    _setFeArrow(null);
     modalError(err.message);
     if (st) st.textContent = err.message;
     if (guide) guide.textContent = err.message;
   } finally {
+    _feCapturing = false;
+    if (st) delete st.dataset.locked;
     if (btn) btn.disabled = false;
+    if (qbtn) qbtn.disabled = false;
   }
 }
 async function enrollFaceFromPhoto(input, studentId) {
