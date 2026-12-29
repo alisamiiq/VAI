@@ -3564,19 +3564,33 @@ async function toggleAuthFaceCam() {
     await new Promise(r => setTimeout(r, 120));
     if (!_authFaceStream) return;
     if (hint) hint.textContent = ar ? 'انظر مباشرةً للكاميرا بإضاءة واضحة...' : 'Look directly at the camera...';
-    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.56 });
+    const scaleOpts = [
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.36 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.32 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.36 }),
+    ];
+    let scaleIdx = 0;
+    const frameCanvas = document.createElement('canvas');
+    const frameCtx = frameCanvas.getContext('2d', { willReadFrequently: false });
     const samples = [];
     let last = 0, busy = false;
     const tick = now => {
       if (!_authFaceStream) return;
-      if (!busy && now - last > 110 && vid.readyState >= 2 && vid.videoWidth) {
+      if (!busy && now - last > 55 && vid.readyState >= 2 && vid.videoWidth) {
         last = now;
         busy = true;
-        window.faceapi.detectSingleFace(vid, opts).withFaceLandmarks(true).withFaceDescriptor()
+        if (frameCanvas.width !== vid.videoWidth || frameCanvas.height !== vid.videoHeight) {
+          frameCanvas.width = vid.videoWidth; frameCanvas.height = vid.videoHeight;
+        }
+        frameCtx.drawImage(vid, 0, 0, frameCanvas.width, frameCanvas.height);
+        window.faceapi.detectSingleFace(frameCanvas, scaleOpts[scaleIdx]).withFaceLandmarks(true).withFaceDescriptor()
           .then(hit => {
             if (!_authFaceStream) return;
-            if (!hit || !hit.descriptor) return;
-            const minFaceW = Math.min(100, vid.videoWidth * 0.20);
+            if (!hit || !hit.descriptor) {
+              scaleIdx = (scaleIdx + 1) % scaleOpts.length;
+              return;
+            }
+            const minFaceW = Math.min(56, vid.videoWidth * 0.12);
             if (hit.detection.box.width < minFaceW) {
               if (hint) hint.textContent = ar ? 'اقترب قليلاً من الكاميرا...' : 'Move slightly closer to the camera...';
               return;
@@ -6213,14 +6227,24 @@ function _startFeLivePreview() {
   if (!vid || !ov) return;
   const ctx = ov.getContext('2d');
   const ar = state.lang === 'ar';
-  let last = 0, busy = false;
+  let last = 0, busy = false, scaleIdx = 0;
+  const fCanvas = document.createElement('canvas');
+  const fCtx = fCanvas.getContext('2d', { willReadFrequently: false });
+  const prevOpts = [
+    new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.36 }),
+    new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.36 }),
+    new window.faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.32 }),
+  ];
   const loop = (ts) => {
     if (!_feStream || !document.getElementById('fe-video')) return;
-    if (!_feCapturing && window._faceModelsReady && !busy && vid.readyState >= 2 && vid.videoWidth > 0 && ts - last >= 180) {
+    if (!_feCapturing && window._faceModelsReady && !busy && vid.readyState >= 2 && vid.videoWidth > 0 && ts - last >= 110) {
       last = ts;
       busy = true;
-      const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.48 });
-      window.faceapi.detectSingleFace(vid, opts)
+      if (fCanvas.width !== vid.videoWidth || fCanvas.height !== vid.videoHeight) {
+        fCanvas.width = vid.videoWidth; fCanvas.height = vid.videoHeight;
+      }
+      fCtx.drawImage(vid, 0, 0, fCanvas.width, fCanvas.height);
+      window.faceapi.detectSingleFace(fCanvas, prevOpts[scaleIdx])
         .then(det => {
           if (!_feStream || _feCapturing || !ctx) return;
           if (ov.width !== vid.videoWidth || ov.height !== vid.videoHeight) {
@@ -6229,11 +6253,12 @@ function _startFeLivePreview() {
           ctx.clearRect(0, 0, ov.width, ov.height);
           const oval = document.getElementById('fe-oval');
           if (!det) {
+            scaleIdx = (scaleIdx + 1) % prevOpts.length;
             if (oval) oval.style.borderColor = 'rgba(255,255,255,0.42)';
             return;
           }
           const b = det.box;
-          const minW = Math.min(100, vid.videoWidth * 0.20);
+          const minW = Math.min(64, vid.videoWidth * 0.14);
           const good = b.width >= minW;
           const mirrored = vid.classList.contains('cam-mirrored');
           const dx = mirrored ? (ov.width - b.x - b.width) : b.x;
@@ -6373,15 +6398,25 @@ async function captureAndSaveFace(studentId, quickSingle = false) {
     }
   };
   resetStepStyles();
-  const findFace = async (minFaceW, maxAttempts = 18) => {
-    const fastOpts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.48 });
-    const sharpOpts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 });
+  const findFace = async (minFaceW, maxAttempts = 24) => {
+    const capOpts = [
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.36 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.32 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.38 }),
+    ];
+    const cCanvas = document.createElement('canvas');
+    const cCtx = cCanvas.getContext('2d', { willReadFrequently: false });
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (!_feStream) return null;
-      const opts = attempt % 2 === 0 ? fastOpts : sharpOpts;
-      const det = await window.faceapi.detectSingleFace(vid, opts).withFaceLandmarks(true).withFaceDescriptor();
-      if (det && det.descriptor && det.detection.box.width >= minFaceW) return det;
-      await new Promise(r => setTimeout(r, 90));
+      if (vid.readyState >= 2 && vid.videoWidth > 0) {
+        if (cCanvas.width !== vid.videoWidth || cCanvas.height !== vid.videoHeight) {
+          cCanvas.width = vid.videoWidth; cCanvas.height = vid.videoHeight;
+        }
+        cCtx.drawImage(vid, 0, 0, cCanvas.width, cCanvas.height);
+        const det = await window.faceapi.detectSingleFace(cCanvas, capOpts[attempt % capOpts.length]).withFaceLandmarks(true).withFaceDescriptor();
+        if (det && det.descriptor && det.detection.box.width >= minFaceW) return det;
+      }
+      await new Promise(r => setTimeout(r, 65));
     }
     return null;
   };
@@ -6529,8 +6564,8 @@ async function toggleFaceScanner() {
     apiPromise.catch(() => {}); facesPromise.catch(() => {});
     const devId = sel?.value;
     const constraints = devId
-      ? { video: { deviceId: { exact: devId }, width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 30 } }, audio: false }
-      : { video: { facingMode: { ideal: 'user' }, width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 30 } }, audio: false };
+      ? { video: { deviceId: { exact: devId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false }
+      : { video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false };
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia(constraints); }
     catch (_) { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
@@ -6541,9 +6576,11 @@ async function toggleFaceScanner() {
     try {
       const vt = stream.getVideoTracks()[0];
       const caps = vt?.getCapabilities?.();
-      if (caps?.focusMode?.includes('continuous')) {
-        vt.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
-      }
+      const adv = {};
+      if (caps?.focusMode?.includes('continuous')) adv.focusMode = 'continuous';
+      if (caps?.exposureMode?.includes('continuous')) adv.exposureMode = 'continuous';
+      if (caps?.whiteBalanceMode?.includes('continuous')) adv.whiteBalanceMode = 'continuous';
+      if (Object.keys(adv).length) vt.applyConstraints({ advanced: [adv] }).catch(() => {});
     } catch (_) {}
     _faceStream = stream;
     _applyFaceScannerMirror(video, _faceStream);
@@ -6582,12 +6619,15 @@ async function toggleFaceScanner() {
       st.style.color = '#34d399';
     }
 
+    // Multi-scale classroom detection: 416 (balanced crowd), 608 (distant/small faces), 224 (ultra-close fast)
     const scaleOpts = [
-      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.38 }),
-      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.35 }),
-      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.35 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.28 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 608, scoreThreshold: 0.24 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.30 }),
     ];
-    let scaleIdx = 0, emptyTicks = 0, errStreak = 0, useSingleFallback = false;
+    let scaleIdx = 0, missStreak = 0, frameCount = 0, errStreak = 0;
+    const scanCanvas = document.createElement('canvas');
+    const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: false });
     const ctx = overlay ? overlay.getContext('2d') : null;
     const checkedIds = new Set(
       (window._scanSnap?.feed || [])
@@ -6596,29 +6636,34 @@ async function toggleFaceScanner() {
     );
     const descBufMap = new Map();
     let lastTick = 0, detectBusy = false;
-    const INSTANT_THRESHOLD = 0.48;
+    const INSTANT_THRESHOLD = 0.50;
     const CONFIRM_THRESHOLD = 0.58;
-    const MIN_MARGIN = 0.035;
+    const MIN_MARGIN = 0.032;
     const FACE_DEDUP_MS = 2500;
 
     const runDetect = async (opts) => {
-      if (!useSingleFallback) {
-        try {
-          return await window.faceapi.detectAllFaces(video, opts).withFaceLandmarks(true).withFaceDescriptors();
-        } catch (_) {
-          useSingleFallback = true;
-        }
+      if (scanCanvas.width !== video.videoWidth || scanCanvas.height !== video.videoHeight) {
+        scanCanvas.width = video.videoWidth;
+        scanCanvas.height = video.videoHeight;
       }
-      const one = await window.faceapi.detectSingleFace(video, opts).withFaceLandmarks(true).withFaceDescriptor();
-      return one ? [one] : [];
+      scanCtx.drawImage(video, 0, 0, scanCanvas.width, scanCanvas.height);
+      try {
+        return await window.faceapi.detectAllFaces(scanCanvas, opts).withFaceLandmarks(true).withFaceDescriptors();
+      } catch (_) {
+        const one = await window.faceapi.detectSingleFace(scanCanvas, opts).withFaceLandmarks(true).withFaceDescriptor();
+        return one ? [one] : [];
+      }
     };
 
     const faceLoop = (ts) => {
       if (!_faceStream) return;
-      if (!detectBusy && video.readyState >= 2 && video.videoWidth > 0 && ts - lastTick >= 80) {
+      if (!detectBusy && video.readyState >= 2 && video.videoWidth > 0 && ts - lastTick >= 35) {
         lastTick = ts;
         detectBusy = true;
-        const activeOpts = scaleOpts[scaleIdx];
+        frameCount += 1;
+        // Periodically sweep at high-res 608 even when close faces exist so distant faces are caught too
+        const activeIdx = (missStreak === 0 && frameCount % 4 === 0) ? 1 : scaleIdx;
+        const activeOpts = scaleOpts[activeIdx];
         runDetect(activeOpts)
           .then(dets => {
             errStreak = 0;
@@ -6636,19 +6681,20 @@ async function toggleFaceScanner() {
               hudEl.textContent = ar ? `وجوه في الكادر: ${dets.length}` : `Faces: ${dets.length}`;
             }
             if (!dets.length) {
-              emptyTicks += 1;
-              if (emptyTicks >= 3) {
-                emptyTicks = 0;
-                scaleIdx = (scaleIdx + 1) % scaleOpts.length;
-              }
-              descBufMap.clear();
+              missStreak += 1;
+              // Rotate scale immediately on every missed frame so no face waits stuck on the wrong scale
+              scaleIdx = (scaleIdx + 1) % scaleOpts.length;
+              if (missStreak >= 3) descBufMap.clear();
               if (st && (!window._scanSnap?.lecture_status || window._scanSnap.lecture_status === 'active')) {
                 st.textContent = ar ? 'بصمة الوجه مفعّلة — وجّه الوجه أمام الكاميرا' : 'Face ID active — look at the camera';
                 st.style.color = '#34d399';
               }
               return;
             }
-            emptyTicks = 0;
+            missStreak = 0;
+            // Lock onto whichever scale succeeded so same-distance crowd scanning stays blazing fast
+            if (dets.length >= 2 && activeIdx === 1) scaleIdx = 1;
+            else if (activeIdx !== 1 || scaleIdx === 1) scaleIdx = activeIdx;
             const seenInFrame = new Set();
             let statusHint = null;
             for (const d of dets) {
