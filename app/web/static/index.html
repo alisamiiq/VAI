@@ -4981,17 +4981,34 @@ async function batchTransferModal(fromSecId, deptName, secName) {
 async function editStudent(id = null, presetSecId = null, presetDept = '') {
   const ar = state.lang === 'ar';
   const s = id ? (window._studentsCache || []).find(x => x.id === id) : null;
-  const [deptRows, secs] = await Promise.all([
+  const normName = v => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const [deptRows, rawSecs] = await Promise.all([
     api('/departments').catch(() => []),
-    api('/sections').catch(() => window._sectionsCache || []),
+    api('/sections').catch(() => []),
   ]);
+  let secs = (Array.isArray(rawSecs) && rawSecs.length)
+    ? rawSecs
+    : (Array.isArray(window._sectionsCache) && window._sectionsCache.length
+        ? window._sectionsCache
+        : (Array.isArray(window._deptSectionsCache) ? window._deptSectionsCache : []));
+  if (!secs.length && deptRows.some(d => (d.sections || 0) > 0)) {
+    const perDept = await Promise.all(
+      deptRows.filter(d => (d.sections || 0) > 0).map(d => api(`/sections?department_id=${d.id}`).catch(() => []))
+    );
+    secs = perDept.flat();
+  }
   window._sectionsCache = secs;
+  const deptByNorm = new Map();
+  for (const d of deptRows) {
+    if (d?.name) deptByNorm.set(normName(d.name), d);
+  }
   const deptSet = new Set([
     ...deptRows.map(d => d.name).filter(Boolean),
     ...secs.map(x => x.department).filter(Boolean),
   ]);
-  const depts = [...deptSet].sort();
-  const curDept = (s && s.department && s.department !== '—') ? s.department : (presetDept || '');
+  const depts = [...deptSet].sort((a, b) => a.localeCompare(b, 'ar'));
+  const rawPresetDept = (s && s.department && s.department !== '—') ? s.department : (presetDept || '');
+  const curDept = (rawPresetDept && deptByNorm.get(normName(rawPresetDept))?.name) || rawPresetDept || (!s && depts.length === 1 ? depts[0] : '');
   if (curDept && !depts.includes(curDept)) depts.push(curDept);
   const noDepts = depts.length === 0;
   const curStage = (s?.stage || '').trim();
@@ -5053,11 +5070,21 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
   let prevDeptVal = curDept;
   let prevSecVal = String(s?.section_id || presetSecId || '');
 
+  function getFilteredSections(chosenDept) {
+    if (!chosenDept) return [...secs];
+    const targetNorm = normName(chosenDept);
+    const targetDeptObj = deptByNorm.get(targetNorm);
+    const targetId = targetDeptObj ? Number(targetDeptObj.id) : null;
+    return secs
+      .filter(x => (targetId && Number(x.department_id) === targetId) || normName(x.department) === targetNorm)
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar', { numeric: true }));
+  }
+
   function setInlineDept(on) {
     inlineDeptOn = !!on;
     deptSel.style.display = inlineDeptOn ? 'none' : '';
     newDeptWrap.style.display = inlineDeptOn ? 'block' : 'none';
-    btnDept.textContent = inlineDeptOn ? (ar ? 'اختيار قسم موجود' : 'Choose existing') : (ar ? '+ قسم جديد' : '+ New Department');
+    btnDept.textContent = inlineDeptOn ? (ar ? '← اختيار قسم موجود' : '← Choose existing') : (ar ? '+ قسم جديد' : '+ New Department');
     if (inlineDeptOn) {
       if (deptSel.value) prevDeptVal = deptSel.value;
       if (secSel.value) prevSecVal = secSel.value;
@@ -5076,7 +5103,7 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
     inlineSecOn = !!on;
     secSel.style.display = inlineSecOn ? 'none' : '';
     newSecWrap.style.display = inlineSecOn ? 'block' : 'none';
-    btnSec.textContent = inlineSecOn ? (ar ? 'اختيار شعبة موجودة' : 'Choose existing') : (ar ? '+ شعبة جديدة' : '+ New Section');
+    btnSec.textContent = inlineSecOn ? (ar ? '← اختيار من الشعب الموجودة' : '← Choose existing section') : (ar ? '+ شعبة جديدة' : '+ New Section');
     if (inlineSecOn) {
       if (secSel.value) prevSecVal = secSel.value;
       secSel.value = '';
@@ -5088,26 +5115,48 @@ async function editStudent(id = null, presetSecId = null, presetDept = '') {
     setInlineDept(!inlineDeptOn);
     if (!inlineDeptOn) syncSections(prevSecVal || null);
   };
-  btnSec.onclick = () => setInlineSec(!inlineSecOn);
+  btnSec.onclick = () => {
+    const next = !inlineSecOn;
+    setInlineSec(next);
+    if (!next) syncSections(prevSecVal || null);
+  };
 
   function syncSections(selectedSecId = null) {
     const chosenDept = deptSel.value;
-    const filtered = chosenDept ? secs.filter(x => x.department === chosenDept) : secs;
-    secSel.innerHTML = `<option value="">${ar ? 'غير محدد' : 'Unassigned'}</option>` + filtered.map(x =>
-      `<option value="${x.id}" ${Number(selectedSecId)===x.id?'selected':''}>${esc(chosenDept ? x.name : x.label)}</option>`
-    ).join('');
-    if (chosenDept && filtered.length === 0 && !inlineSecOn) {
-      setInlineSec(true);
+    const filtered = getFilteredSections(chosenDept);
+    const placeholder = filtered.length
+      ? (ar ? `اختر من الشعب الموجودة (${filtered.length})` : `Choose existing section (${filtered.length})`)
+      : (ar ? 'لا توجد شعب — أضف شعبة جديدة' : 'No sections yet');
+    secSel.innerHTML = `<option value="">${placeholder}</option>` + filtered.map(x => {
+      const baseLbl = chosenDept ? (ar ? `الشعبة ${x.name}` : `Section ${x.name}`) : x.label;
+      const fullLbl = x.stage ? `${baseLbl} (${x.stage})` : baseLbl;
+      return `<option value="${x.id}" ${Number(selectedSecId)===x.id?'selected':''}>${esc(fullLbl)}</option>`;
+    }).join('');
+    if (!inlineDeptOn) {
+      btnSec.style.display = filtered.length ? 'inline-flex' : 'none';
+      if (chosenDept && filtered.length === 0) {
+        setInlineSec(true);
+      } else if (filtered.length > 0 && inlineSecOn) {
+        setInlineSec(false);
+      }
     }
   }
   deptSel.onchange = () => {
     if (inlineDeptOn) return;
     prevDeptVal = deptSel.value;
-    const chosenDept = deptSel.value;
-    const filtered = chosenDept ? secs.filter(x => x.department === chosenDept) : secs;
-    if (chosenDept && filtered.length === 0) setInlineSec(true);
-    else if (inlineSecOn) setInlineSec(false);
     syncSections(null);
+  };
+  secSel.onchange = () => {
+    if (inlineDeptOn || !secSel.value) return;
+    prevSecVal = secSel.value;
+    const picked = secs.find(x => String(x.id) === String(secSel.value));
+    if (picked?.department && !deptSel.value) {
+      const matched = deptByNorm.get(normName(picked.department))?.name || picked.department;
+      if (depts.includes(matched)) {
+        deptSel.value = matched;
+        prevDeptVal = matched;
+      }
+    }
   };
   syncSections(s?.section_id || presetSecId || null);
   if (noDepts) setTimeout(() => newDeptIn.focus(), 80);

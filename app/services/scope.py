@@ -15,6 +15,13 @@ from sqlalchemy.orm import Session
 from app.core.permissions import P, Principal
 from app.models import College, Department, Lecture, Section, Student, Subject, User, section_subjects
 
+# Staff permissions that need read/assign visibility over their own college's
+# departments, sections, and students (still strictly isolated by college_id).
+_COLLEGE_DIRECTORY_PERMS = (
+    P.MANAGE_STUDENTS, P.VIEW_STUDENTS, P.MANAGE_SECTIONS, P.MANAGE_SUBJECTS,
+    P.VIEW_ATTENDANCE, P.VIEW_REPORTS, P.EXPORT_EXCEL,
+)
+
 
 def tenant_institution_names(s: Session, p: Principal, settings) -> tuple[str, str]:
     """Return authoritative (university_name, college_name) for the caller's tenant."""
@@ -78,7 +85,7 @@ def subject_ids(s: Session, p: Principal) -> set[int] | None:
         return set(s.scalars(
             select(Subject.id).where(Subject.instructor_user_id == p.user_id, subject_tenant_filter(s, p))
         ))
-    if p.has_global_scope:
+    if p.has_global_scope or p.has_any(*_COLLEGE_DIRECTORY_PERMS):
         return set(s.scalars(select(Subject.id).where(subject_tenant_filter(s, p))))
     if p.is_student_scoped:
         st = own_student(s, p)
@@ -90,7 +97,7 @@ def subject_ids(s: Session, p: Principal) -> set[int] | None:
 
 
 def section_ids(s: Session, p: Principal) -> set[int] | None:
-    if p.has_global_scope or p.is_instructor_scoped:
+    if p.has_global_scope or p.is_instructor_scoped or p.has_any(*_COLLEGE_DIRECTORY_PERMS):
         return set(s.scalars(
             select(Section.id).join(Department).where(department_filter(s, p))
         ))
@@ -114,7 +121,7 @@ def lecture_filter(s: Session, p: Principal):
 
 def student_filter(s: Session, p: Principal):
     """SQL predicate restricting ``Student`` rows, or ``None``."""
-    if p.has_global_scope or p.is_instructor_scoped:
+    if p.has_global_scope or p.is_instructor_scoped or p.has_any(*_COLLEGE_DIRECTORY_PERMS):
         depts = select(Department.id).where(department_filter(s, p))
         secs = select(Section.id).where(Section.department_id.in_(depts))
         return or_(Student.department_id.in_(depts), Student.section_id.in_(secs))
