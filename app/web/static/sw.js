@@ -1,5 +1,7 @@
 /* VAI PWA Service Worker — static shell cache + Web Push (RFC 8291) notifications */
-const CACHE = 'vai-shell-v65';
+const CACHE = 'vai-shell-v66';
+const FACE_CACHE = 'vai-face-v1';
+const FACE_CDN_PREFIX = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1/';
 const STATIC_ASSETS = [
   '/static/vai-icon.svg',
   '/static/vai-icon-180.png',
@@ -19,14 +21,34 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
+      Promise.all(keys.filter(k => k !== CACHE && k !== FACE_CACHE).map(k => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  if (event.request.method !== 'GET') return;
+  const isFaceAsset =
+    (url.origin === self.location.origin && url.pathname.startsWith('/static/face/')) ||
+    event.request.url.startsWith(FACE_CDN_PREFIX);
+  if (isFaceAsset) {
+    event.respondWith(
+      caches.open(FACE_CACHE).then(cache =>
+        cache.match(event.request, { ignoreSearch: false }).then(cached => {
+          if (cached) return cached;
+          return fetch(event.request).then(resp => {
+            if (resp && resp.ok && (resp.type === 'basic' || resp.type === 'cors')) {
+              cache.put(event.request, resp.clone()).catch(() => {});
+            }
+            return resp;
+          }).catch(() => Response.error());
+        })
+      )
+    );
+    return;
+  }
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
   if (url.pathname.startsWith('/static/') || url.pathname === '/manifest.json' || url.pathname === '/student-manifest.json') {
     event.respondWith(
       caches.open(CACHE).then(cache =>

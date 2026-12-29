@@ -7,6 +7,8 @@ Every endpoint enforces backend RBAC via the service layer.
 from __future__ import annotations
 
 import base64
+import gzip
+import hashlib
 import io
 import json
 import logging
@@ -55,6 +57,9 @@ ALLOWED_STATIC_EXTS = {
     ".webp": "image/webp",
     ".ico": "image/x-icon",
 }
+_GZIP_STATIC_EXTS = {".js", ".css", ".json", ".svg", ".bin"}
+_STATIC_CACHE: dict[str, tuple[int, bytes, bytes | None, str]] = {}
+_STATIC_CACHE_LOCK = threading.Lock()
 _CSP = (
     "default-src 'self'; "
     "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; "
@@ -301,17 +306,29 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             self.end_headers()
             self.wfile.write(body)
 
-        def _send_bytes(self, data: bytes, content_type: str, filename: str | None = None) -> None:
+        def _send_bytes(self, data: bytes, content_type: str, filename: str | None = None,
+                        *, cache_control: str | None = None, etag: str | None = None,
+                        content_encoding: str | None = None, vary_encoding: bool = False) -> None:
             must_close = self._drain_unread_body()
             safe_ct = "".join(c for c in str(content_type or "application/octet-stream") if c not in "\r\n")
+            is_head = (self.command == "HEAD")
             self.send_response(200)
             self._send_security_headers()
             self.send_header("Content-Type", safe_ct)
             self.send_header("Content-Length", str(len(data)))
+            if content_encoding:
+                self.send_header("Content-Encoding", content_encoding)
+            if vary_encoding:
+                self.send_header("Vary", "Accept-Encoding")
+            if etag:
+                self.send_header("ETag", etag)
+            if cache_control:
+                self.send_header("Cache-Control", cache_control)
             if must_close:
                 self.send_header("Connection", "close")
             if filename:
-                self.send_header("Cache-Control", "private, no-store")
+                if not cache_control:
+                    self.send_header("Cache-Control", "private, no-store")
                 clean_fn = "".join(c for c in str(filename) if c not in '\r\n"\\/') or "export"
                 ascii_fn = "".join(c for c in clean_fn if c.isascii() and (c.isalnum() or c in "._-")) or "export"
                 if "." not in ascii_fn and "." in clean_fn:
@@ -323,7 +340,52 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     f'attachment; filename="{ascii_fn}"; filename*=UTF-8\'\'{quote(clean_fn)}',
                 )
             self.end_headers()
-            self.wfile.write(data)
+            if not is_head:
+                self.wfile.write(data)
+
+        def _send_static_file(self, fpath: Path, ctype: str, cache_control: str) -> None:
+            st = fpath.stat()
+            mtime_ns = st.st_mtime_ns
+            key = str(fpath)
+            with _STATIC_CACHE_LOCK:
+                entry = _STATIC_CACHE.get(key)
+            if entry is None or entry[0] != mtime_ns:
+                raw = fpath.read_bytes()
+                etag = f'"{hashlib.md5(raw, usedforsecurity=False).hexdigest()}"'
+                gz: bytes | None = None
+                if fpath.suffix.lower() in _GZIP_STATIC_EXTS and len(raw) >= 1024:
+                    cand = gzip.compress(raw, compresslevel=6)
+                    if len(cand) < len(raw) * 0.92:
+                        gz = cand
+                entry = (mtime_ns, raw, gz, etag)
+                with _STATIC_CACHE_LOCK:
+                    _STATIC_CACHE[key] = entry
+            _, raw, gz, etag = entry
+            inm = self.headers.get("If-None-Match", "")
+            if inm and (etag in inm or "*" == inm.strip()):
+                self._drain_unread_body()
+                self.send_response(304)
+                self._send_security_headers()
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", cache_control)
+                if gz is not None:
+                    self.send_header("Vary", "Accept-Encoding")
+                self.end_headers()
+                return
+            accept_enc = self.headers.get("Accept-Encoding", "").lower()
+            use_gz = gz is not None and "gzip" in accept_enc
+            payload = gz if use_gz else raw
+            self._send_bytes(
+                payload,
+                ctype,
+                cache_control=cache_control,
+                etag=etag,
+                content_encoding=("gzip" if use_gz else None),
+                vary_encoding=(gz is not None),
+            )
+
+        def do_HEAD(self) -> None:
+            self._dispatch("HEAD")
 
         def do_GET(self) -> None:
             self._dispatch("GET")
@@ -363,14 +425,15 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             else:
                 self._bind_token(self._svc, staff_tok)
 
-            if method == "GET" and path in ("/manifest.json", "/student-manifest.json", "/sw.js"):
+            if method in ("GET", "HEAD") and path in ("/manifest.json", "/student-manifest.json", "/sw.js"):
                 fpath = (STATIC_DIR / path.lstrip("/")).resolve()
                 if fpath.is_file():
                     ctype = "application/manifest+json; charset=utf-8" if path.endswith(".json") else "application/javascript; charset=utf-8"
-                    self._send_bytes(fpath.read_bytes(), ctype)
+                    cc = "no-cache" if path == "/sw.js" else "public, max-age=3600"
+                    self._send_static_file(fpath, ctype, cc)
                     return
 
-            if method == "GET" and path.startswith("/static/"):
+            if method in ("GET", "HEAD") and path.startswith("/static/"):
                 rel = path[len("/static/"):]
                 if not rel or rel.startswith("/") or "\\" in rel or ".." in rel or "\x00" in rel:
                     self._send_json({"error": "Not found"}, status=404)
@@ -379,12 +442,13 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 fpath = (static_root / rel).resolve()
                 ctype = ALLOWED_STATIC_EXTS.get(fpath.suffix.lower())
                 if ctype and fpath.is_relative_to(static_root) and fpath.is_file():
-                    self._send_bytes(fpath.read_bytes(), ctype)
+                    cc = "public, max-age=31536000, immutable" if rel.startswith("face/") else "public, max-age=86400"
+                    self._send_static_file(fpath, ctype, cc)
                     return
                 self._send_json({"error": "Not found"}, status=404)
                 return
 
-            if method == "GET" and not path.startswith("/api"):
+            if method in ("GET", "HEAD") and not path.startswith("/api"):
                 html_bytes = (STATIC_DIR / "index.html").read_bytes()
                 if path == "/student" or path.startswith("/student/") or qs.get("student") == "1":
                     html_bytes = html_bytes.replace(

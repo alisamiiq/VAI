@@ -14,6 +14,7 @@
 <title>VAI — نظام إدارة الحضور الجامعي</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Fira+Code:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
 <noscript><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Fira+Code:wght@500;600&display=swap" rel="stylesheet" /></noscript>
 <style>
@@ -425,6 +426,7 @@
   .stu-cam-wrap video {
     width: 100%; height: 100%; object-fit: cover; display: block;
   }
+  video.cam-mirrored { transform: scaleX(-1); }
   .stu-cam-overlay {
     position: absolute; inset: 0; pointer-events: none;
     display: flex; align-items: center; justify-content: center;
@@ -2438,16 +2440,74 @@ function ensureJsQR() {
   return window._jsQrPromise;
 }
 
-/* ---------- Lazy Face Recognition Loader (@vladmandic/face-api, Local-First Offline) ---------- */
+/* ---------- Lazy Face Recognition Loader (@vladmandic/face-api, CDN-First on Web + Local Offline Fallback) ---------- */
 const FACE_API_LOCAL = '/static/face/face-api.js';
 const FACE_MODEL_LOCAL = '/static/face/model/';
 const FACE_API_CDN = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1/dist/face-api.js';
 const FACE_MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1/model/';
+function _isLocalHost() {
+  const h = (location.hostname || '').toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h.endsWith('.local');
+}
+function _shouldMirrorTrack(stream, preferredFacing = 'user') {
+  try {
+    const fm = stream?.getVideoTracks?.()?.[0]?.getSettings?.()?.facingMode;
+    if (fm === 'environment') return false;
+    if (fm === 'user') return true;
+  } catch (_) {}
+  return preferredFacing !== 'environment';
+}
+function _getFaceMirrorPref() {
+  try { return localStorage.getItem('vai_face_mirror') || 'auto'; } catch (_) { return 'auto'; }
+}
+function _applyFaceScannerMirror(video, stream) {
+  if (!video) return false;
+  const pref = _getFaceMirrorPref();
+  const mirrored = pref === 'on' ? true : (pref === 'off' ? false : _shouldMirrorTrack(stream, 'user'));
+  video.classList.toggle('cam-mirrored', mirrored);
+  return mirrored;
+}
+function toggleFaceScannerMirror() {
+  const video = document.getElementById('face-video');
+  const cur = video ? video.classList.contains('cam-mirrored') : (_getFaceMirrorPref() !== 'off');
+  const next = !cur;
+  try { localStorage.setItem('vai_face_mirror', next ? 'on' : 'off'); } catch (_) {}
+  if (video) video.classList.toggle('cam-mirrored', next);
+  const btn = document.getElementById('face-mirror-btn');
+  if (btn) btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+}
+function prewarmFaceApi(delayMs = 350) {
+  if (window._faceModelsReady || window._faceModelsPromise || navigator.onLine === false) return;
+  const run = () => {
+    if (!window._faceModelsReady && !window._faceModelsPromise) {
+      ensureFaceApi().catch(() => {});
+    }
+  };
+  if (typeof requestIdleCallback === 'function') {
+    setTimeout(() => requestIdleCallback(run, { timeout: 1500 }), delayMs);
+  } else {
+    setTimeout(run, delayMs);
+  }
+}
 function ensureFaceApi(onStatus) {
   if (window._faceModelsReady && typeof window.faceapi !== 'undefined') return Promise.resolve();
+  if (onStatus) {
+    window._faceStatusListeners = window._faceStatusListeners || new Set();
+    window._faceStatusListeners.add(onStatus);
+  }
   if (window._faceModelsPromise) return window._faceModelsPromise;
   const ar = state.lang === 'ar';
-  if (onStatus) onStatus(ar ? 'جارٍ تحميل محرك بصمة الوجه...' : 'Loading Face ID engine...');
+  const emit = (msg) => {
+    if (window._faceStatusListeners) {
+      for (const fn of window._faceStatusListeners) {
+        try { fn(msg); } catch (_) {}
+      }
+    }
+  };
+  emit(ar ? 'جارٍ تحميل محرك بصمة الوجه...' : 'Loading Face ID engine...');
+  const preferLocal = _isLocalHost() || navigator.onLine === false;
+  const scriptOrder = preferLocal ? [FACE_API_LOCAL, FACE_API_CDN] : [FACE_API_CDN, FACE_API_LOCAL];
+  const modelOrder = preferLocal ? [FACE_MODEL_LOCAL, FACE_MODEL_URL] : [FACE_MODEL_URL, FACE_MODEL_LOCAL];
   window._faceModelsPromise = new Promise((resolve, reject) => {
     const loadFrom = async (baseUrl) => {
       await Promise.all([
@@ -2458,9 +2518,10 @@ function ensureFaceApi(onStatus) {
     };
     const loadModels = async () => {
       try {
-        if (onStatus) onStatus(ar ? 'جارٍ تهيئة نماذج التعرف على الوجه...' : 'Loading Face ID models...');
+        emit(ar ? 'جارٍ تهيئة نماذج التعرف على الوجه...' : 'Loading Face ID models...');
         const tf = window.faceapi?.tf;
-        if (tf) {
+        const backendInit = (async () => {
+          if (!tf) return;
           try { if (typeof tf.removeBackend === 'function') tf.removeBackend('wasm'); } catch (_) {}
           if (typeof tf.setBackend === 'function') {
             try {
@@ -2473,35 +2534,52 @@ function ensureFaceApi(onStatus) {
               } catch (__) {}
             }
           }
+        })();
+        await backendInit;
+        let loaded = false;
+        let lastErr = null;
+        for (const base of modelOrder) {
+          try {
+            await loadFrom(base);
+            loaded = true;
+            break;
+          } catch (e) { lastErr = e; }
         }
+        if (!loaded) throw (lastErr || new Error('Failed to load Face ID models'));
+        // Tiny shader warm-up so the first live camera frame doesn't stall
         try {
-          await loadFrom(FACE_MODEL_LOCAL);
-        } catch (_) {
-          await loadFrom(FACE_MODEL_URL);
-        }
+          const tinyC = document.createElement('canvas');
+          tinyC.width = 64; tinyC.height = 64;
+          await window.faceapi.detectSingleFace(tinyC, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 160 }));
+        } catch (_) {}
         window._faceModelsReady = true;
-        if (onStatus) onStatus(ar ? 'محرك بصمة الوجه جاهز' : 'Face ID engine ready');
+        emit(ar ? 'محرك بصمة الوجه جاهز' : 'Face ID engine ready');
+        window._faceStatusListeners = new Set();
         resolve();
       } catch (err) {
         window._faceModelsPromise = null;
+        window._faceStatusListeners = new Set();
         reject(err);
       }
     };
     if (typeof window.faceapi !== 'undefined') { loadModels(); return; }
-    const loadScript = (src, fallback) => {
+    const loadScript = (idx) => {
+      const src = scriptOrder[idx];
       const sc = document.createElement('script');
       sc.src = src;
+      sc.async = true;
       if (src.startsWith('http')) sc.crossOrigin = 'anonymous';
       sc.onload = loadModels;
       sc.onerror = () => {
         sc.remove();
-        if (fallback) { loadScript(fallback, null); return; }
+        if (idx + 1 < scriptOrder.length) { loadScript(idx + 1); return; }
         window._faceModelsPromise = null;
+        window._faceStatusListeners = new Set();
         reject(new Error(ar ? 'تعذّر تحميل مكتبة بصمة الوجه (تأكد من الاتصال بالإنترنت).' : 'Failed to load Face ID library.'));
       };
       document.head.appendChild(sc);
     };
-    loadScript(FACE_API_LOCAL, FACE_API_CDN);
+    loadScript(0);
   });
   return window._faceModelsPromise;
 }
@@ -3216,6 +3294,7 @@ async function showAuth() {
           </div>
         </div>
         ${!isPwaStandalone() ? `<button type="button" class="pwa-chip stu-anim stu-d5" id="stu-login-install-btn" onclick="triggerPwaInstall()">${icon('phone', 15)}<span>${ar ? 'تثبيت بوابة الطالب كتطبيق على هاتفك' : 'Install Student Portal App'}</span></button>` : ''}`;
+      prewarmFaceApi(350);
     } else {
       card.innerHTML = `
         ${staffPreviewNote}
@@ -3321,6 +3400,7 @@ async function toggleAuthQrCam() {
       return;
     }
     _authQrStream = stream;
+    vid.classList.toggle('cam-mirrored', _shouldMirrorTrack(stream, 'environment'));
     vid.srcObject = _authQrStream; await vid.play();
     if (stage) stage.classList.add('hidden-cam');
     if (wrap) { wrap.style.display = ''; wrap.classList.add('live'); }
@@ -3451,6 +3531,9 @@ async function toggleAuthFaceCam() {
   }
   try {
     const _faceGen = (window._authFaceGen = (window._authFaceGen || 0) + 1);
+    const hint = document.getElementById('auth-cam-hint');
+    const modelPromise = ensureFaceApi(msg => { if (hint && _authFaceStream) hint.textContent = msg; });
+    modelPromise.catch(() => {});
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'user' } }, audio: false });
@@ -3459,12 +3542,12 @@ async function toggleAuthFaceCam() {
     }
     const vid = document.getElementById('auth-qr-video'), wrap = document.getElementById('auth-qr-cam-wrap');
     const stage = document.getElementById('stu-qr-stage');
-    const hint = document.getElementById('auth-cam-hint');
     if (_faceGen !== window._authFaceGen || !vid) {
       stream.getTracks().forEach(t => t.stop());
       return;
     }
     _authFaceStream = stream;
+    vid.classList.toggle('cam-mirrored', _shouldMirrorTrack(stream, 'user'));
     vid.srcObject = _authFaceStream;
     await vid.play();
     if (stage) stage.classList.add('hidden-cam');
@@ -3474,19 +3557,19 @@ async function toggleAuthFaceCam() {
       btn.classList.add('cam-on');
       btn.innerHTML = `<span class="stu-live-dot" aria-hidden="true"></span><span>${ar ? 'إيقاف كاميرا الوجه' : 'Stop Face Camera'}</span>`;
     }
-    if (hint) hint.textContent = ar ? 'جارٍ تحميل محرك بصمة الوجه...' : 'Loading Face ID engine...';
-    await ensureFaceApi(msg => { if (hint && _authFaceStream) hint.textContent = msg; });
+    if (!window._faceModelsReady && hint) hint.textContent = ar ? 'جارٍ تحميل محرك بصمة الوجه...' : 'Loading Face ID engine...';
+    await modelPromise;
     if (!_authFaceStream) return;
-    // Brief warm-up so mobile/laptop auto-exposure and autofocus settle before capturing descriptors
-    await new Promise(r => setTimeout(r, 350));
+    // Brief warm-up so mobile/laptop auto-exposure settles before capturing descriptors
+    await new Promise(r => setTimeout(r, 120));
     if (!_authFaceStream) return;
     if (hint) hint.textContent = ar ? 'انظر مباشرةً للكاميرا بإضاءة واضحة...' : 'Look directly at the camera...';
-    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.58 });
+    const opts = new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.56 });
     const samples = [];
     let last = 0, busy = false;
     const tick = now => {
       if (!_authFaceStream) return;
-      if (!busy && now - last > 140 && vid.readyState >= 2 && vid.videoWidth) {
+      if (!busy && now - last > 110 && vid.readyState >= 2 && vid.videoWidth) {
         last = now;
         busy = true;
         window.faceapi.detectSingleFace(vid, opts).withFaceLandmarks(true).withFaceDescriptor()
@@ -3499,8 +3582,8 @@ async function toggleAuthFaceCam() {
               return;
             }
             samples.push(hit.descriptor);
-            if (samples.length < 3) {
-              if (hint) hint.textContent = ar ? `جارٍ قراءة الوجه (${samples.length}/3)...` : `Scanning face (${samples.length}/3)...`;
+            if (samples.length < 2) {
+              if (hint) hint.textContent = ar ? `جارٍ قراءة الوجه (${samples.length}/2)...` : `Scanning face (${samples.length}/2)...`;
               return;
             }
             const avg = new Array(128).fill(0);
@@ -5870,6 +5953,7 @@ async function renderScanner() {
         </div>` : mode === 'face' ? `
         <div class="glass" style="width:100%;padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <select id="face-cam-sel" onchange="if(_faceStream){stopFaceScanner();toggleFaceScanner();}" style="flex:1;min-width:180px"><option value="">${ar ? 'الكاميرا الافتراضية' : 'Default Camera'}</option></select>
+          <button type="button" class="btn btn-ghost btn-sm" id="face-mirror-btn" onclick="toggleFaceScannerMirror()" title="${ar ? 'عكس اتجاه الكاميرا (مرآة)' : 'Flip camera mirror'}">⇄ ${ar ? 'مرآة' : 'Mirror'}</button>
           <button type="button" class="btn btn-primary btn-sm" id="face-toggle-btn" onclick="toggleFaceScanner()">${ar ? 'تشغيل كاميرا بصمة الوجه' : 'Start Face ID Camera'}</button>
           <span class="meta-chip" id="face-enrolled-badge" style="font-size:12px">${ar ? 'بصمات الشعبة: —' : 'Enrolled faces: —'}</span>
         </div>` : `
@@ -6102,6 +6186,7 @@ async function _startFaceEnrollCam() {
     catch (_) { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
     if (!document.getElementById('fe-video')) { stream.getTracks().forEach(t => t.stop()); return; }
     _feStream = stream;
+    vid.classList.toggle('cam-mirrored', _shouldMirrorTrack(stream, 'user'));
     vid.srcObject = _feStream;
     await vid.play();
     _fillCameraSelect('fe-cam-sel');
@@ -6136,8 +6221,9 @@ async function openFaceEnrollModal(studentId, studentName, hasFace) {
       </div>
     </div>
   `);
+  const enrollApiP = ensureFaceApi(msg => { const el = document.getElementById('fe-status'); if (el) el.textContent = msg; });
   await _startFaceEnrollCam();
-  ensureFaceApi(msg => { const el = document.getElementById('fe-status'); if (el) el.textContent = msg; }).catch(err => modalError(err.message));
+  enrollApiP.catch(err => modalError(err.message));
 }
 async function captureAndSaveFace(studentId) {
   const ar = state.lang === 'ar';
@@ -6292,6 +6378,12 @@ async function toggleFaceScanner() {
   const sel = document.getElementById('face-cam-sel'), video = document.getElementById('face-video'), overlay = document.getElementById('face-overlay');
   const box = document.getElementById('face-box'), btn = document.getElementById('face-toggle-btn'), st = document.getElementById('cam-status'), badge = document.getElementById('face-enrolled-badge');
   try {
+    const lid = state.activeLectureId;
+    if (st) { st.style.display = 'block'; st.textContent = ar ? 'جارٍ تشغيل الكاميرا وتحميل بصمات الشعبة...' : 'Starting camera & loading faces...'; st.style.color = '#38bdf8'; }
+    // Load Face ID models and section face vectors IN PARALLEL with camera open
+    const apiPromise = ensureFaceApi(msg => { if (st) st.textContent = msg; });
+    const facesPromise = api(`/attendance/faces/${lid}`);
+    apiPromise.catch(() => {}); facesPromise.catch(() => {});
     const devId = sel?.value;
     const constraints = devId
       ? { video: { deviceId: { exact: devId }, width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 30 } }, audio: false }
@@ -6311,6 +6403,7 @@ async function toggleFaceScanner() {
       }
     } catch (_) {}
     _faceStream = stream;
+    _applyFaceScannerMirror(video, _faceStream);
     video.srcObject = _faceStream;
     await video.play();
     if (!_faceStream) return;
@@ -6320,15 +6413,10 @@ async function toggleFaceScanner() {
     }
     if (box) box.classList.add('live');
     if (btn) btn.textContent = ar ? 'إيقاف الكاميرا' : 'Stop Camera';
-    if (st) { st.style.display = 'block'; st.textContent = ar ? 'جارٍ تحميل نماذج بصمة الوجه وبصمات الشعبة...' : 'Loading models & section faces...'; st.style.color = '#38bdf8'; }
     setTimeout(() => document.getElementById('scanner-stage-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
     _fillCameraSelect('face-cam-sel');
 
-    const lid = state.activeLectureId;
-    const [, faceData] = await Promise.all([
-      ensureFaceApi(msg => { if (st) st.textContent = msg; }),
-      api(`/attendance/faces/${lid}`),
-    ]);
+    const [, faceData] = await Promise.all([apiPromise, facesPromise]);
     if (!_faceStream) return;
     const enrolled = (faceData?.faces || []).map(f => ({
       student_id: f.student_id,
@@ -6432,21 +6520,24 @@ async function toggleFaceScanner() {
                 else if (minD < secondDist) { secondDist = minD; }
               }
               const boxR = d.detection.box;
+              const isMirrored = video.classList.contains('cam-mirrored');
+              const drawX = isMirrored ? (overlay.width - boxR.x - boxR.width) : boxR.x;
               const isConfident = best && bestDist <= CONFIRM_THRESHOLD && (secondDist === Infinity || (secondDist - bestDist) >= MIN_MARGIN);
               const alreadyDone = isConfident && checkedIds.has(best.student_id);
               ctx.lineWidth = 3;
               ctx.strokeStyle = alreadyDone ? '#38bdf8' : (isConfident ? '#34d399' : '#fbbf24');
-              ctx.strokeRect(boxR.x, boxR.y, boxR.width, boxR.height);
+              ctx.strokeRect(drawX, boxR.y, boxR.width, boxR.height);
               const rawPct = Number.isFinite(bestDist) ? Math.max(0, Math.min(99, Math.round((1 - bestDist) * 100))) : 0;
               const label = alreadyDone
                 ? `✓ ${best.full_name}`
                 : (isConfident ? `${best.full_name} (${rawPct}%)` : (ar ? `غير متطابق (${rawPct}%)` : `Unknown (${rawPct}%)`));
               ctx.font = 'bold 17px "Segoe UI", Tahoma, sans-serif';
               const tw = ctx.measureText(label).width + 18;
+              const lblX = Math.max(0, Math.min(overlay.width - tw, drawX));
               ctx.fillStyle = alreadyDone ? 'rgba(56,189,248,0.92)' : (isConfident ? 'rgba(16,185,129,0.92)' : 'rgba(245,158,11,0.92)');
-              ctx.fillRect(boxR.x, Math.max(0, boxR.y - 30), tw, 28);
+              ctx.fillRect(lblX, Math.max(0, boxR.y - 30), tw, 28);
               ctx.fillStyle = '#0b1120';
-              ctx.fillText(label, boxR.x + 9, Math.max(19, boxR.y - 10));
+              ctx.fillText(label, lblX + 9, Math.max(19, boxR.y - 10));
 
               if (alreadyDone) {
                 statusHint = { text: ar ? `✓ تم تسجيل حضور ${best.full_name} مسبقاً` : `✓ ${best.full_name} already checked in`, color: '#38bdf8' };
