@@ -1,10 +1,11 @@
 /* VAI PWA Service Worker — static shell cache + Web Push (RFC 8291) notifications */
-const CACHE = 'vai-shell-v63';
+const CACHE = 'vai-shell-v64';
 const STATIC_ASSETS = [
   '/static/vai-icon.svg',
   '/static/vai-icon-180.png',
   '/static/vai-icon-192.png',
   '/static/vai-icon-512.png',
+  '/static/jsQR.js',
   '/manifest.json',
   '/student-manifest.json',
 ];
@@ -33,7 +34,7 @@ self.addEventListener('fetch', event => {
           const network = fetch(event.request).then(resp => {
             if (resp && resp.ok) cache.put(event.request, resp.clone());
             return resp;
-          }).catch(() => cached);
+          }).catch(() => cached || Response.error());
           return cached || network;
         })
       )
@@ -82,7 +83,10 @@ self.addEventListener('notificationclick', event => {
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
       for (const client of clients) {
-        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+        const isTargetStudent = targetUrl.startsWith('/student');
+        const cPath = new URL(client.url).pathname;
+        const clientMatches = isTargetStudent ? cPath.startsWith('/student') : !cPath.startsWith('/student');
+        if (client.url.startsWith(self.location.origin) && clientMatches && 'focus' in client) {
           try { client.postMessage({ type: 'vai:open-notifications', url: targetUrl }); } catch (_) {}
           return client.focus();
         }

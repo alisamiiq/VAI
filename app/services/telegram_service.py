@@ -27,7 +27,7 @@ from app.reports import (
 )
 from app.services import scope
 from app.services.base import BaseService, clean
-from app.utils.formatting import fmt_date, fmt_time
+from app.utils.formatting import fmt_date, fmt_datetime, fmt_time, iraq_now
 
 if TYPE_CHECKING:
     from app.services.container import ServiceContainer
@@ -118,8 +118,17 @@ class TelegramService(BaseService):
         if not file_path:
             raise VAIError("تعذر جلب الملف من تليجرام.")
         url = f"https://api.telegram.org/file/bot{token}/{file_path}"
+        _max_bytes = 12 * 1024 * 1024
         with urllib.request.urlopen(url, timeout=timeout) as resp:
-            return resp.read()
+            data = resp.read(_max_bytes + 1)
+            if len(data) > _max_bytes:
+                raise VAIError("حجم الملف أكبر من الحد المسموح به (12 MB).")
+            return data
+
+    @staticmethod
+    def _safe_multipart_filename(filename: str, fallback: str = "file.bin") -> str:
+        s = "".join(c for c in str(filename or "") if c not in '\r\n"\\/')
+        return s.strip()[:160] or fallback
 
     def _send_document(self, chat_id: str, filename: str, file_bytes: bytes,
                        caption: str = "", *, mime_type: str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -127,6 +136,7 @@ class TelegramService(BaseService):
         token = self.bot_token()
         if not token:
             return {"ok": False, "description": "Telegram bot token is not configured."}
+        safe_fn = self._safe_multipart_filename(filename, "document.xlsx")
         boundary = f"----VAIBoundary{uuid.uuid4().hex}"
         parts: list[bytes] = []
 
@@ -143,7 +153,7 @@ class TelegramService(BaseService):
         parts.append(
             (
                 f"--{boundary}\r\n"
-                f"Content-Disposition: form-data; name=\"document\"; filename=\"{filename}\"\r\n"
+                f"Content-Disposition: form-data; name=\"document\"; filename=\"{safe_fn}\"\r\n"
                 f"Content-Type: {mime_type}\r\n\r\n"
             ).encode("utf-8")
             + file_bytes
@@ -172,10 +182,12 @@ class TelegramService(BaseService):
 
     def _send_photo(self, chat_id: str, filename: str, png_bytes: bytes,
                     caption: str = "", buttons: list[list[dict[str, str]]] | None = None,
-                    *, timeout: float = 20.0) -> dict[str, Any]:
+                    *, mime_type: str = "image/png", timeout: float = 20.0) -> dict[str, Any]:
         token = self.bot_token()
         if not token:
             return {"ok": False, "description": "Telegram bot token is not configured."}
+        safe_fn = self._safe_multipart_filename(filename, "image.png")
+        safe_mime = mime_type if mime_type in ("image/png", "image/jpeg", "image/webp") else "image/png"
         boundary = f"----VAIBoundary{uuid.uuid4().hex}"
         parts: list[bytes] = []
 
@@ -194,8 +206,8 @@ class TelegramService(BaseService):
         parts.append(
             (
                 f"--{boundary}\r\n"
-                f"Content-Disposition: form-data; name=\"photo\"; filename=\"{filename}\"\r\n"
-                f"Content-Type: image/png\r\n\r\n"
+                f"Content-Disposition: form-data; name=\"photo\"; filename=\"{safe_fn}\"\r\n"
+                f"Content-Type: {safe_mime}\r\n\r\n"
             ).encode("utf-8")
             + png_bytes
             + b"\r\n"
@@ -448,10 +460,10 @@ class TelegramService(BaseService):
             usernames = [st.student_number.strip().lower() for st in st_map.values() if st.student_number]
             if not usernames:
                 return 0
-            user_by_uname = {
-                u.username.lower(): u.id
-                for u in s.scalars(select(User).where(func.lower(User.username).in_(usernames), User.role_id == stu_role_id))
-            }
+            uq = select(User).where(func.lower(User.username).in_(usernames), User.role_id == stu_role_id)
+            if lec.section and lec.section.department and lec.section.department.college_id is not None:
+                uq = uq.where(User.college_id == lec.section.department.college_id)
+            user_by_uname = {u.username.lower(): u.id for u in s.scalars(uq)}
             uids = list(user_by_uname.values())
             if not uids:
                 return 0
@@ -926,7 +938,7 @@ class TelegramService(BaseService):
         uid = data.get("user_id")
         with self._app.db.session() as s:
             u = s.get(User, int(uid)) if uid else None
-            if u is None or not u.is_active:
+            if u is None or not u.is_active or not self._app.auth._is_tenant_active(s, u):
                 self._reply(chat_id, msg_id, "❌ الحساب غير نشط أو غير موجود.")
                 return
         self._set_state(chat_id, "", {}, user_id=int(uid))
@@ -952,7 +964,7 @@ class TelegramService(BaseService):
         except VAIError as exc:
             self._set_state(chat_id, "", {})
             self._reply(chat_id, msg_id, f"❌ {_esc(exc.message)}",
-                        [[{"text": "🔄 إعادة المحاولة", "callback_data": "auth:stu_login"}],
+                        [[{"text": "🔄 إعادة المحاولة", "callback_data": "auth:login"}],
                          [{"text": "🔙 الرئيسية", "callback_data": "auth:welcome"}]])
 
     def _perform_login(self, chat_id: str, msg_id: int, username: str, password: str) -> None:
@@ -1275,9 +1287,12 @@ class TelegramService(BaseService):
         self._reply(chat_id, msg_id, "\n".join(lines), [[{"text": "🔙 الرئيسية", "callback_data": "nav:menu"}]])
         if img_obj and img_obj.get("b64"):
             try:
+                img_mime = str(img_obj.get("mime") or "image/png").lower()
+                ext = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp"}.get(img_mime, "png")
                 self._send_photo(
-                    chat_id, "weekly_schedule.png", _b64.b64decode(img_obj["b64"]),
+                    chat_id, f"weekly_schedule.{ext}", _b64.b64decode(img_obj["b64"]),
                     f"🗓️ صورة الجدول الأسبوعي — {_esc(dname)}" + (f" · {_esc(sname)}" if sname else ""),
+                    mime_type=("image/jpeg" if ext == "jpg" else f"image/{ext}"),
                 )
             except Exception:
                 pass
@@ -1359,7 +1374,7 @@ class TelegramService(BaseService):
                 lines.append("لا يوجد مشتركون مسجّلون بعد.")
             for idx, r in enumerate(chunk, start=page * per + 1):
                 un = f"@{_esc(r['username'])}" if r["username"] else "بدون يوزر"
-                dt = r["last_seen"].strftime("%Y-%m-%d %H:%M") if r["last_seen"] else "—"
+                dt = fmt_datetime(r["last_seen"]) if r["last_seen"] else "—"
                 lines.append(f"{idx}. <b>{_esc(r['name'])}</b> ({un})\n    {cat_lbl.get(r['category'], '')} · ID: <code>{r['chat_id']}</code> · {dt}")
             nav: list[dict[str, str]] = []
             if page > 0:
@@ -1416,8 +1431,9 @@ class TelegramService(BaseService):
                 return
             cids = self._bot_target_chats(target)
             sent = failed = 0
+            safe_bc = _esc(msg_text)
             for tcid in cids:
-                res = self._send(tcid, msg_text)
+                res = self._send(tcid, safe_bc)
                 if res.get("ok"):
                     sent += 1
                 else:
@@ -1492,7 +1508,7 @@ class TelegramService(BaseService):
             chat_id,
             f"📣 <b>معاينة رسالة الإذاعة قبل الإرسال</b>\n"
             f"🎯 الفئة: <b>{t_lbl}</b> (<b>{count}</b> مستلم)\n"
-            f"━━━━━━━━━━━━\n{text}\n━━━━━━━━━━━━\n"
+            f"━━━━━━━━━━━━\n{_esc(text)}\n━━━━━━━━━━━━\n"
             "هل تريد إرسال هذه الرسالة الآن؟",
             [[{"text": f"✅ تأكيد وإرسال ({count})", "callback_data": "bot:bc_send"}],
              [{"text": "❌ إلغاء", "callback_data": "bot:menu"}]],
@@ -2158,7 +2174,7 @@ class TelegramService(BaseService):
 
         if act == "gen" and len(args) >= 2:
             key = args[1]
-            today = date.today()
+            today = iraq_now().date()
             d_from = today if key == "daily" else (today - timedelta(days=30))
             rep = self._app.reports.generate(key, date_from=d_from, date_to=today)
             lines = [f"📊 <b>{_esc(rep.title)}</b>\n"]
@@ -2183,7 +2199,7 @@ class TelegramService(BaseService):
             cfg = self.ctx.settings.get_all()
             uni = f"{cfg.get('university_name') or 'VAI'} — {cfg.get('college_name')}" if cfg.get("college_name") else str(cfg.get("university_name") or "VAI")
             with tempfile.TemporaryDirectory() as td:
-                fname = safe_xlsx_filename(f"التقرير_الشامل_{date.today().isoformat()}")
+                fname = safe_xlsx_filename(f"التقرير_الشامل_{iraq_now().date().isoformat()}")
                 out = export_full_workbook([
                     ("الطلبة", ["التسلسل", "الرقم الجامعي", "اسم الطالب", "الشعبة", "المرحلة", "الحالة"],
                      [[idx, s["student_number"], s["full_name"], s["section"], s.get("stage") or "—", ar_entity_status(s["status"])]

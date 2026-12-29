@@ -55,18 +55,20 @@ class ReportService(BaseService):
                     sq = sq.where(Student.section_id == section_id)
                 students = list(s.scalars(sq).unique())
                 low_cut = int(self.ctx.settings.value("low_attendance_threshold"))
+                stats_map = analytics.bulk_student_stats(s, students, date_from, date_to)
                 raw_rows = []
                 total_exp = total_att = total_abs = 0
                 for st in students:
-                    st_stats = analytics.student_stats(s, st, date_from, date_to)
+                    st_stats = stats_map[st.id]
                     if report_key == "absence" and st_stats["absent"] == 0:
                         continue
-                    total_exp += st_stats["expected"]
+                    eff_exp = max(0, st_stats["expected"] - st_stats.get("excused", 0))
+                    total_exp += eff_exp
                     total_att += st_stats["attended"]
                     total_abs += st_stats["absent"]
                     pct = st_stats["rate"]
                     if report_key == "absence":
-                        abs_pct = round(100.0 * st_stats["absent"] / st_stats["expected"], 1) if st_stats["expected"] else 0.0
+                        abs_pct = round(100.0 * st_stats["absent"] / eff_exp, 1) if eff_exp else 0.0
                         if abs_pct >= 20.0:
                             standing = "✖ خطر حرمان (20%+)"
                         elif abs_pct >= 15.0:

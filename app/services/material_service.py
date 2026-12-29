@@ -42,12 +42,12 @@ class MaterialService(BaseService):
     )
 
     def _student_department_id(self, s, p) -> int | None:
-        if p.role != "Student":
+        if not (p.role == "Student" or p.is_student_scoped):
             return None
         st = scope.own_student(s, p)
         if st is None:
             return -1
-        return st.department_id or -1
+        return st.department_id or (st.section.department_id if st.section else None) or -1
 
     def list_materials(self, department_id: int | None = None, search: str = "") -> list[dict]:
         p = self.principal()
@@ -100,7 +100,9 @@ class MaterialService(BaseService):
         _EXT_MIME = {
             ".pdf": "application/pdf",
             ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ".ppt": "application/vnd.ms-powerpoint",
             ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".doc": "application/msword",
             ".zip": "application/zip",
         }
         safe_mime = _EXT_MIME.get(ext, "application/octet-stream")

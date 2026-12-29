@@ -17,7 +17,7 @@ from app.models import (
 from app.services.auth_service import normalise_username, validate_name
 from app.services.base import BaseService, clean
 from app.utils import validators as v
-from app.utils.formatting import fmt_date, fmt_time
+from app.utils.formatting import fmt_date, fmt_time, iraq_now
 
 DEFAULT_UNI_CODE = "VAI-SYSTEM-DEFAULT"
 
@@ -312,7 +312,7 @@ class PlatformService(BaseService):
                 name=col_name,
                 invite_code=_gen_code("COL"),
                 is_active=True,
-                activated_at=datetime.now(),
+                activated_at=iraq_now(),
             )
             s.add(col)
             s.flush()

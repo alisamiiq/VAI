@@ -56,6 +56,10 @@ def to_time(value, field: str) -> time:
 def to_int(value, label: str, field: str, *, optional: bool = False) -> int | None:
     if value in (None, "", 0) and optional:
         return None
+    if isinstance(value, bool):
+        raise ValidationError(f"Select a {label.lower()}.", field=field)
+    if isinstance(value, float) and not value.is_integer():
+        raise ValidationError(f"Select a {label.lower()}.", field=field)
     try:
         return int(value)
     except (TypeError, ValueError):

@@ -185,6 +185,10 @@ class StudyModeRegistry:
         with self._lock:
             c = self._containers.get(m)
             if c is None:
+                from app.core.config import resolve_raw_evening_db_url
+                if m == "evening" and os.environ.get("VAI_ENABLE_EVENING") != "1" and not resolve_raw_evening_db_url():
+                    if "morning" in self._containers:
+                        return self._containers["morning"]
                 c = ServiceContainer(config=load_config(m), tokens=ContextTokenStore())
                 self._containers[m] = c
             return c
@@ -221,7 +225,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
             stu_tok = None
             study = "morning"
             raw = self.headers.get("Cookie", "")
-            if raw and len(raw) <= 4096:
+            if raw and len(raw) <= 16384:
                 try:
                     c = SimpleCookie()
                     c.load(raw)
@@ -664,7 +668,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         "study_mode": mode,
                         "user": _principal_json(p),
                     }, set_cookie=token, set_study_mode=mode,
-                        cookie_max_age=(30 * 86400 if remember else None))
+                        cookie_max_age=(30 * 86400 if remember else None),
+                        cookie_name=(STUDENT_COOKIE_NAME if self._is_student_portal else COOKIE_NAME))
                     return
                 if method == "POST" and sub == "login-face":
                     b = self._read_json()
@@ -1016,7 +1021,11 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         return
                     if method == "POST" and len(parts) == 4 and parts[3] == "students":
                         b = self._read_json()
-                        n = services.sections.assign_students(sid, [int(x) for x in b.get("student_ids", [])])
+                        raw_ids = b.get("student_ids", [])
+                        if not isinstance(raw_ids, list):
+                            raise ValidationError("student_ids must be a list.")
+                        clean_ids = [x for x in (_parse_int(str(i)) for i in raw_ids) if x is not None]
+                        n = services.sections.assign_students(sid, clean_ids)
                         self._send_json({"ok": True, "count": n})
                         return
                     if method == "GET" and len(parts) == 4 and parts[3] == "id-cards":
@@ -1157,15 +1166,22 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     return
                 if method == "POST" and len(parts) == 3 and parts[2] == "mark":
                     b = self._read_json()
+                    lid_m = _parse_int(str(b.get("lecture_id") or ""))
+                    sid_m = _parse_int(str(b.get("student_id") or ""))
+                    if lid_m is None or sid_m is None:
+                        raise ValidationError("Valid lecture_id and student_id are required.")
                     res_mark = services.attendance.mark_student(
-                        int(b["lecture_id"]), int(b["student_id"]), str(b.get("status", "")),
+                        lid_m, sid_m, str(b.get("status", "")),
                     )
                     get_cloud_bridge().push_pending_async(services, self._study_mode)
                     self._send_json(res_mark)
                     return
                 if method == "POST" and len(parts) == 3 and parts[2] == "scan":
                     b = self._read_json()
-                    r = services.attendance.record_by_fingerprint(int(b["lecture_id"]), str(b["fingerprint_id"]))
+                    lid_s = _parse_int(str(b.get("lecture_id") or ""))
+                    if lid_s is None:
+                        raise ValidationError("Valid lecture_id is required.")
+                    r = services.attendance.record_by_fingerprint(lid_s, str(b.get("fingerprint_id") or ""))
                     if r.ok:
                         get_cloud_bridge().push_pending_async(services, self._study_mode)
                     self._send_json({
@@ -1202,6 +1218,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     return
                 if len(parts) == 3:
                     rid = _parse_int(parts[2])
+                    if rid is None:
+                        raise NotFoundError("Attendance record not found.")
                     if method == "PUT":
                         services.attendance.update_status(rid, self._read_json().get("status", ""))
                         get_cloud_bridge().push_pending_async(services, self._study_mode)
@@ -1294,9 +1312,12 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     return
                 if method == "POST" and len(parts) == 2:
                     b = self._read_json()
+                    rid_u = _parse_int(str(b.get("role_id") or ""))
+                    if not rid_u:
+                        raise ValidationError("Select a valid role.", field="role_id")
                     u = services.users.create_user(
                         b.get("name", ""), b.get("username", ""),
-                        b.get("password", ""), int(b.get("role_id") or 0),
+                        b.get("password", ""), rid_u,
                         subject_ids=b.get("subject_ids"),
                         new_subjects=b.get("new_subjects"),
                     )
@@ -1305,8 +1326,11 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 if len(parts) >= 3 and (uid := _parse_int(parts[2])) is not None:
                     if method == "PUT" and len(parts) == 3:
                         b = self._read_json()
+                        rid_u = _parse_int(str(b.get("role_id") or ""))
+                        if not rid_u:
+                            raise ValidationError("Select a valid role.", field="role_id")
                         self._send_json(services.users.update_user(
-                            uid, b.get("name", ""), b.get("username", ""), int(b.get("role_id") or 0),
+                            uid, b.get("name", ""), b.get("username", ""), rid_u,
                             new_password=(b.get("password") or "").strip() or None,
                             subject_ids=b.get("subject_ids"),
                             new_subjects=b.get("new_subjects"),
@@ -1381,7 +1405,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                                          filename="vai_backup.json")
                     return
                 if method == "POST" and sub == "import-json":
-                    b = self._read_json()
+                    b = self._read_json(max_bytes=10 * 1024 * 1024)
                     with tempfile.TemporaryDirectory() as td:
                         src = Path(td) / "import.json"
                         src.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
@@ -1535,7 +1559,8 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                             dept_id = st.department_id
                             sec_id = st.section_id or 0
                         elif dept_id is None:
-                            d0 = _s.scalar(select(_Dept.id).where(_scope.department_filter(_s, p)).order_by(_Dept.name).limit(1))
+                            from sqlalchemy import select as _sched_sel
+                            d0 = _s.scalar(_sched_sel(_Dept.id).where(_scope.department_filter(_s, p)).order_by(_Dept.name).limit(1))
                             dept_id = d0
                         d_obj = _s.get(_Dept, dept_id) if dept_id else None
                         if d_obj is None or (p.college_id is not None and d_obj.college_id != p.college_id):
@@ -1633,6 +1658,10 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         d_obj = _s.get(_Dept, did)
                         if d_obj is None or (p.college_id is not None and d_obj.college_id != p.college_id):
                             raise PermissionDeniedError("Invalid department.")
+                        if sid:
+                            s_obj = _s.get(_Sec, sid)
+                            if s_obj is None or s_obj.department_id != did:
+                                raise PermissionDeniedError("Invalid section for this department.")
                         _save_json_setting(_s, f"sched:d:{did}:s:{sid}", {"days": clean_days})
                     self._send_json({"ok": True, "days": clean_days})
                     return
@@ -1642,7 +1671,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                     from app.utils.formatting import iraq_now as _inow
                     p = services.auth.current_principal()
                     p.require_any(P.MANAGE_SECTIONS, P.MANAGE_LECTURES, P.MANAGE_SUBJECTS)
-                    b = self._read_json()
+                    b = self._read_json(max_bytes=5 * 1024 * 1024)
                     did = _parse_int(b.get("department_id"))
                     sid = _parse_int(b.get("section_id")) or 0
                     if not did:
@@ -1659,12 +1688,16 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         img_bytes = _b64.b64decode(raw_b64, validate=True)
                     except Exception:
                         raise ValidationError("Invalid image data.") from None
-                    if len(img_bytes) > 3_500_000:
-                        raise ValidationError("حجم الصورة كبير جداً. الحد الأقصى 3.5 MB.")
+                    if len(img_bytes) > 3_200_000:
+                        raise ValidationError("حجم الصورة كبير جداً. الحد الأقصى 3.2 MB.")
                     with services.db.session() as _s:
                         d_obj = _s.get(_Dept, did)
                         if d_obj is None or (p.college_id is not None and d_obj.college_id != p.college_id):
                             raise PermissionDeniedError("Invalid department.")
+                        if sid:
+                            s_obj = _s.get(_Sec, sid)
+                            if s_obj is None or s_obj.department_id != did:
+                                raise PermissionDeniedError("Invalid section for this department.")
                         _save_json_setting(_s, f"sched_img:d:{did}:s:{sid}", {"b64": raw_b64, "mime": mime})
                         _save_json_setting(_s, f"sched_imgm:d:{did}:s:{sid}", {
                             "mime": mime,
@@ -1699,6 +1732,10 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         d_obj = _s.get(_Dept, did)
                         if d_obj is None or (p.college_id is not None and d_obj.college_id != p.college_id):
                             raise PermissionDeniedError("Invalid department.")
+                        if sid:
+                            s_obj = _s.get(_Sec, sid)
+                            if s_obj is None or s_obj.department_id != did:
+                                raise PermissionDeniedError("Invalid section for this department.")
                         for k in (f"sched_img:d:{did}:s:{sid}", f"sched_imgm:d:{did}:s:{sid}"):
                             row = _s.get(_Set, k)
                             if row is not None:
@@ -1713,7 +1750,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         raise PermissionDeniedError("Telegram webhook is not configured.")
                     expected = services.telegram.webhook_secret()
                     got = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-                    if not expected or not secrets.compare_digest(got, expected):
+                    if not expected or not secrets.compare_digest(got.encode("utf-8"), expected.encode("utf-8")):
                         raise PermissionDeniedError("Invalid Telegram webhook secret.")
                     self._send_json(services.telegram.handle_update(self._read_json()))
                     return
@@ -1790,7 +1827,14 @@ def make_wsgi_app(services: ServiceContainer | StudyModeRegistry):
             except ValueError:
                 clen = 0
             stream = environ.get("wsgi.input")
-            raw_body = stream.read(clen) if (stream and clen > 0) else b""
+            _max_wsgi = 16 * 1024 * 1024
+            if clen > _max_wsgi:
+                self._oversized_wsgi = True
+                raw_body = b""
+                clen = 0
+            else:
+                self._oversized_wsgi = False
+                raw_body = stream.read(clen) if (stream and clen > 0) else b""
             self.rfile = io.BytesIO(raw_body)
             self.wfile = io.BytesIO()
 
@@ -1826,6 +1870,14 @@ def make_wsgi_app(services: ServiceContainer | StudyModeRegistry):
 
     def wsgi_app(environ: dict, start_response):
         bridge = _WSGIBridge(environ)
+        if getattr(bridge, "_oversized_wsgi", False):
+            bridge.send_response(413)
+            bridge.send_header("Content-Type", "application/json; charset=utf-8")
+            body = b'{"error":"Request payload exceeds maximum allowed size."}'
+            bridge.send_header("Content-Length", str(len(body)))
+            bridge.end_headers()
+            start_response(bridge._wsgi_status, bridge._wsgi_headers)
+            return [body]
         bridge._dispatch(bridge.command)
         start_response(bridge._wsgi_status, bridge._wsgi_headers)
         return [bridge.wfile.getvalue()]

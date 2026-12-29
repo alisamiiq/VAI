@@ -16,8 +16,11 @@ class AuditService(BaseService):
         p = self.authorize(P.VIEW_AUDIT_LOGS)
         with self.db.session() as s:
             q = select(AuditLog).order_by(AuditLog.created_at.desc())
-            if not p.is_platform_developer and p.college_id is not None:
-                q = q.where(AuditLog.college_id == p.college_id)
+            if not p.is_platform_developer:
+                if p.college_id is not None:
+                    q = q.where(AuditLog.college_id == p.college_id)
+                else:
+                    q = q.where(AuditLog.college_id.is_(None))
             if search := clean(search):
                 like = f"%{search}%"
                 q = q.where(or_(AuditLog.actor.ilike(like), AuditLog.action.ilike(like),

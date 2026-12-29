@@ -254,14 +254,20 @@ class LectureService(BaseService):
             lec.closed_at = iraq_now().replace(microsecond=0)
             marked = 0
             if auto_absent:
+                from sqlalchemy.exc import IntegrityError
                 recorded = set(s.scalars(select(Attendance.student_id).where(Attendance.lecture_id == lec.id)))
                 for sid in s.scalars(select(Student.id).where(Student.section_id == lec.section_id,
                                                               Student.status == StudentStatus.ACTIVE)):
                     if sid not in recorded:
-                        s.add(Attendance(student_id=sid, lecture_id=lec.id, date=lec.date,
-                                         status=AttendanceStatus.ABSENT, method=AttendanceMethod.SYSTEM,
-                                         recorded_by=p.user_id, recorded_at=lec.closed_at))
-                        marked += 1
+                        try:
+                            with s.begin_nested():
+                                s.add(Attendance(student_id=sid, lecture_id=lec.id, date=lec.date,
+                                                 status=AttendanceStatus.ABSENT, method=AttendanceMethod.SYSTEM,
+                                                 recorded_by=p.user_id, recorded_at=lec.closed_at))
+                                s.flush()
+                            marked += 1
+                        except IntegrityError:
+                            pass
             self.audit(s, "lecture.session_closed", principal=p, entity_type="lecture", entity_id=lec.id,
                        details={"absent_marked": marked})
         tg = getattr(self.ctx, "telegram", None)

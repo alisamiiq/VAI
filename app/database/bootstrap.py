@@ -77,8 +77,9 @@ def _ensure_excused_status_constraint(db: Database) -> None:
                     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_attendance_lecture_id ON attendance (lecture_id)"))
                     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_attendance_date_status ON attendance (date, status)"))
                     conn.execute(text("PRAGMA foreign_keys=ON"))
-    except Exception:
-        pass
+    except Exception as exc:
+        import logging
+        logging.getLogger("vai.bootstrap").warning("Excused status constraint migration skipped: %s", exc)
 
 
 def _ensure_stage_and_timing_columns(db: Database) -> None:

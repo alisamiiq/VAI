@@ -144,9 +144,21 @@ def build_vapid_auth_header(
 
 
 def _is_valid_push_endpoint(endpoint: str) -> bool:
+    import ipaddress
     try:
         u = urlparse(endpoint)
-        return u.scheme == "https" and bool(u.netloc) and "." in u.netloc and "localhost" not in u.netloc.lower()
+        if u.scheme != "https" or not u.hostname:
+            return False
+        host = u.hostname.strip().lower()
+        if "." not in host or host in ("localhost",) or host.endswith(".local") or host.endswith(".internal"):
+            return False
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+        except ValueError:
+            pass
+        return True
     except Exception:
         return False
 
@@ -668,9 +680,18 @@ class NotificationService(BaseService):
                         ))
 
             total_sent = 0
-            for st_subs, pl in dispatch_items:
-                ok_cnt, _ = self._dispatch_push_list(st_subs, pl)
-                total_sent += ok_cnt
+            if dispatch_items:
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    futures = [
+                        pool.submit(self._dispatch_push_list, st_subs, pl)
+                        for st_subs, pl in dispatch_items
+                    ]
+                    for fut in futures:
+                        try:
+                            ok_cnt, _ = fut.result(timeout=10.0)
+                            total_sent += ok_cnt
+                        except Exception:
+                            pass
             return total_sent
         except Exception as exc:
             _log.warning("notify_lecture_closed_push(%s) failed: %s", lecture_id, exc)
@@ -756,15 +777,42 @@ class NotificationService(BaseService):
     def mark_read(self, notification_id: int) -> dict[str, Any]:
         p = self.ctx.auth.current_principal()
         with self.db.session() as s:
-            if s.get(Notification, notification_id) is None:
+            notif = s.get(Notification, notification_id)
+            if notif is None:
                 raise NotFoundError("Notification not found.")
+            if not p.is_platform_developer:
+                allowed = notif.target_type == "all"
+                if not allowed and p.role == "Student":
+                    st = scope.own_student(s, p)
+                    if st is not None:
+                        eff_dept_id = st.department_id or (st.section.department_id if st.section else None)
+                        if notif.target_type == "college" and p.college_id is not None and notif.target_college_id == p.college_id:
+                            allowed = True
+                        elif notif.target_type == "department" and eff_dept_id and notif.target_department_id == eff_dept_id:
+                            allowed = True
+                        elif notif.target_type == "section" and st.section_id and notif.target_section_id == st.section_id:
+                            allowed = True
+                        elif notif.target_type == "student" and notif.target_student_id == st.id:
+                            allowed = True
+                elif not allowed:
+                    if notif.target_type == "college" and p.college_id is not None and notif.target_college_id == p.college_id:
+                        allowed = True
+                    elif notif.sender_user_id == p.user_id:
+                        allowed = True
+                if not allowed:
+                    raise NotFoundError("Notification not found.")
             existing = s.get(NotificationRead, (notification_id, p.user_id))
             if existing is None:
-                s.add(NotificationRead(
-                    notification_id=notification_id,
-                    user_id=p.user_id,
-                    read_at=iraq_now().replace(microsecond=0),
-                ))
+                from sqlalchemy.exc import IntegrityError
+                try:
+                    with s.begin_nested():
+                        s.add(NotificationRead(
+                            notification_id=notification_id,
+                            user_id=p.user_id,
+                            read_at=iraq_now().replace(microsecond=0),
+                        ))
+                except IntegrityError:
+                    pass
         return {"ok": True}
 
     def mark_all_read(self) -> dict[str, Any]:
@@ -772,11 +820,16 @@ class NotificationService(BaseService):
         data = self.inbox(limit=100)
         unread_ids = [it["id"] for it in data["items"] if not it["is_read"]]
         if unread_ids:
+            from sqlalchemy.exc import IntegrityError
             now_dt = iraq_now().replace(microsecond=0)
             with self.db.session() as s:
                 for nid in unread_ids:
                     if s.get(NotificationRead, (nid, p.user_id)) is None:
-                        s.add(NotificationRead(notification_id=nid, user_id=p.user_id, read_at=now_dt))
+                        try:
+                            with s.begin_nested():
+                                s.add(NotificationRead(notification_id=nid, user_id=p.user_id, read_at=now_dt))
+                        except IntegrityError:
+                            pass
         return {"ok": True, "marked": len(unread_ids)}
 
     def sent_overview(self, *, limit: int = 40) -> dict[str, Any]:

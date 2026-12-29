@@ -137,7 +137,19 @@ def _safe_cell_value(val):
     return val
 
 
-def _apply_semantic_style(cell, raw_val, default_font: Font, zebra_fill: PatternFill, is_even: bool) -> None:
+_STATUS_COL_HINTS = (
+    "حالة", "الحالة", "حضور", "الحضور", "طريقة", "الطريقة", "تسجيل", "تقييم", "إنذار", "انذار",
+    "status", "attendance", "method", "standing", "result", "state",
+)
+
+
+def _is_status_col(col_name: str) -> bool:
+    cname = str(col_name or "").strip().lower()
+    return any(h in cname for h in _STATUS_COL_HINTS)
+
+
+def _apply_semantic_style(cell, raw_val, default_font: Font, zebra_fill: PatternFill, is_even: bool,
+                          *, allow_translate: bool = True) -> None:
     """Apply safe value sanitization, Arabic token normalization, and green/red/amber/blue badges."""
     if isinstance(raw_val, str) and raw_val and raw_val != "—" and raw_val.startswith(_FORMULA_LEAD):
         cell.value = "'" + raw_val
@@ -148,7 +160,7 @@ def _apply_semantic_style(cell, raw_val, default_font: Font, zebra_fill: Pattern
         return
 
     display_val = raw_val
-    if isinstance(raw_val, str):
+    if allow_translate and isinstance(raw_val, str):
         key = raw_val.strip().lower()
         if key in _ATTENDANCE_LABELS:
             display_val = _ATTENDANCE_LABELS[key]
@@ -267,7 +279,8 @@ def export_report_to_excel(report: ReportData, destination: Path, *, university_
         is_even = r_offset % 2 == 0
         for col_i, val in enumerate(r_vals, start=1):
             cell = ws.cell(row=r_num, column=col_i)
-            _apply_semantic_style(cell, val, cell_font, zebra_fill, is_even)
+            col_hdr = report.columns[col_i - 1] if col_i - 1 < len(report.columns) else ""
+            _apply_semantic_style(cell, val, cell_font, zebra_fill, is_even, allow_translate=_is_status_col(col_hdr))
             cell.border = border
 
     # Auto-fit column widths across summary, header and data rows
@@ -325,7 +338,8 @@ def export_full_workbook(sheets: list[tuple[str, list[str], list[list]]], destin
             is_even = ri % 2 == 0
             for ci, val in enumerate(rvals, start=1):
                 c = ws.cell(row=rnum, column=ci)
-                _apply_semantic_style(c, val, cell_font, zebra_fill, is_even)
+                col_hdr = columns[ci - 1] if ci - 1 < len(columns) else ""
+                _apply_semantic_style(c, val, cell_font, zebra_fill, is_even, allow_translate=_is_status_col(col_hdr))
                 c.border = border
 
         for ci in range(1, ncols + 1):

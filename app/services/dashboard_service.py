@@ -15,7 +15,7 @@ from app.services import analytics, scope
 from app.services.base import BaseService
 from app.services.lecture_service import lecture_dict
 from app.services.attendance_service import record_dict
-from app.utils.formatting import rate
+from app.utils.formatting import iraq_now, rate
 
 
 class DashboardService(BaseService):
@@ -23,7 +23,7 @@ class DashboardService(BaseService):
         p = self.principal()
         if p.role == "Student" or p.is_student_scoped:
             return {"mode": "student"}
-        today = date.today()
+        today = iraq_now().date()
         with self.db.session() as s:
             lpred = scope.lecture_filter(s, p)
             spred = scope.student_filter(s, p)
@@ -97,7 +97,7 @@ class DashboardService(BaseService):
             st_q = select(Student).where(Student.status == StudentStatus.ACTIVE)
             if spred is not None:
                 st_q = st_q.where(spred)
-            active_students = list(s.scalars(st_q.limit(500)).unique())
+            active_students = list(s.scalars(st_q).unique())
             if active_students:
                 stu_ids = [st.id for st in active_students]
                 sec_ids = list({st.section_id for st in active_students if st.section_id})
@@ -132,9 +132,10 @@ class DashboardService(BaseService):
                     held_c = held_by_sec.get(st.section_id, 0) if st.section_id else 0
                     expected_c = max(held_c, attended_c + excused_c + absent_rec)
                     absent_c = max(0, expected_c - attended_c - excused_c)
-                    if expected_c <= 0 or absent_c <= 0:
+                    eff_exp = max(0, expected_c - excused_c)
+                    if eff_exp <= 0 or absent_c <= 0:
                         continue
-                    abs_pct = round(100.0 * absent_c / expected_c, 1)
+                    abs_pct = round(100.0 * absent_c / eff_exp, 1)
                     if abs_pct >= 10.0:
                         level = "dismissal" if abs_pct >= 20.0 else ("final" if abs_pct >= 15.0 else "first")
                         at_risk.append({
@@ -183,7 +184,7 @@ class DashboardService(BaseService):
         if not p.is_primary:
             raise PermissionDeniedError("Primary administrator access required.")
 
-        d_to = date_to or date.today()
+        d_to = date_to or iraq_now().date()
         d_from = date_from or (d_to - timedelta(days=365))
 
         with self.db.session() as s:
@@ -285,7 +286,7 @@ class DashboardService(BaseService):
                             "present": lc["present"],
                             "late": lc["late"],
                             "absent": abs_cnt,
-                            "attendance_rate": rate(att_cnt, exp_cnt) or 0.0,
+                            "attendance_rate": rate(att_cnt, max(0, exp_cnt - exc_cnt)) or 0.0,
                         })
 
                     subjects_out: list[dict] = []
@@ -305,10 +306,12 @@ class DashboardService(BaseService):
                     lec_count = len(s_lectures)
                     closed_count = sum(1 for l in s_lectures if l.status == LectureStatus.CLOSED)
                     for st in s_students:
-                        sc = att_by_student.get(st.id, {"present": 0, "late": 0, "absent": 0})
+                        sc = att_by_student.get(st.id, {"present": 0, "late": 0, "excused": 0, "absent": 0})
                         st_att = sc["present"] + sc["late"]
-                        st_exp = max(closed_count, st_att + sc["absent"])
-                        st_abs = max(sc["absent"], max(0, st_exp - st_att))
+                        st_exc = sc.get("excused", 0)
+                        st_exp = max(closed_count, st_att + st_exc + sc["absent"])
+                        st_abs = max(sc["absent"], max(0, st_exp - st_att - st_exc))
+                        st_eff_exp = max(0, st_exp - st_exc)
                         students_out.append({
                             "id": st.id,
                             "student_number": st.student_number,
@@ -316,9 +319,10 @@ class DashboardService(BaseService):
                             "status": str(st.status),
                             "present": sc["present"],
                             "late": sc["late"],
+                            "excused": st_exc,
                             "absent": st_abs,
                             "expected": st_exp,
-                            "attendance_rate": rate(st_att, st_exp) or 0.0,
+                            "attendance_rate": rate(st_att, st_eff_exp) or 0.0,
                         })
 
                     d_students += len(s_students)

@@ -85,9 +85,20 @@ class SectionService(BaseService):
                     if n
                 ]
                 if stu_ids:
+                    from app.models import Notification, NotificationRead, PushSubscription, Setting
+                    s.execute(delete(PushSubscription).where(PushSubscription.student_id.in_(stu_ids)))
+                    s.execute(delete(Notification).where(Notification.target_student_id.in_(stu_ids)))
                     s.execute(delete(Student).where(Student.id.in_(stu_ids)))
                 if sec_ids:
+                    from app.models import Notification, PushSubscription
+                    s.execute(delete(PushSubscription).where(PushSubscription.section_id.in_(sec_ids)))
+                    s.execute(delete(Notification).where(Notification.target_section_id.in_(sec_ids)))
                     s.execute(delete(Section).where(Section.id.in_(sec_ids)))
+                from app.models import Notification, PushSubscription, Setting
+                s.execute(delete(PushSubscription).where(PushSubscription.department_id == department_id))
+                s.execute(delete(Notification).where(Notification.target_department_id == department_id))
+                for _pref in (f"sched:d:{department_id}:%", f"sched_img:d:{department_id}:%", f"sched_imgm:d:{department_id}:%"):
+                    s.execute(delete(Setting).where(Setting.key.like(_pref)))
                 stu_role_id = s.scalar(select(Role.id).where(Role.name == "Student"))
                 if stu_unames and stu_role_id is not None:
                     u_q = select(User.id).where(User.role_id == stu_role_id, func.lower(User.username).in_(stu_unames))
@@ -95,8 +106,11 @@ class SectionService(BaseService):
                         u_q = u_q.where(User.college_id == p.college_id)
                     u_ids = list(s.scalars(u_q))
                     if u_ids:
+                        from app.models import NotificationRead, PushSubscription
                         s.execute(delete(UserSession).where(UserSession.user_id.in_(u_ids)))
                         s.execute(delete(TelegramLink).where(TelegramLink.user_id.in_(u_ids)))
+                        s.execute(delete(NotificationRead).where(NotificationRead.user_id.in_(u_ids)))
+                        s.execute(delete(PushSubscription).where(PushSubscription.user_id.in_(u_ids)))
                         s.execute(delete(User).where(User.id.in_(u_ids)))
             s.delete(dept)
             self.audit(s, "department.deleted", principal=p, entity_type="department", entity_id=department_id,
@@ -238,6 +252,13 @@ class SectionService(BaseService):
             if s.scalar(select(func.count(Lecture.id)).where(Lecture.section_id == section_id)):
                 raise ConflictError("This section has lectures. Delete its lectures first.")
             name = section_label(sec)
+            from app.models import Notification, PushSubscription, Setting
+            s.execute(delete(PushSubscription).where(PushSubscription.section_id == section_id))
+            s.execute(delete(Notification).where(Notification.target_section_id == section_id))
+            for _k in (f"sched:d:{sec.department_id}:s:{section_id}", f"sched_img:d:{sec.department_id}:s:{section_id}", f"sched_imgm:d:{sec.department_id}:s:{section_id}"):
+                _row = s.get(Setting, _k)
+                if _row is not None:
+                    s.delete(_row)
             s.delete(sec)
             self.audit(s, "section.deleted", principal=p, entity_type="section", entity_id=section_id,
                        details={"name": name})

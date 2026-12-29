@@ -258,7 +258,11 @@ class AuthService(BaseService):
             if st.status != StudentStatus.ACTIVE:
                 raise AuthenticationError("Student account is not active.")
 
-            st_col_id = st.department.college_id if st.department else None
+            st_col_id = (
+                st.department.college_id
+                if st.department is not None
+                else (st.section.department.college_id if (st.section and st.section.department) else None)
+            )
             st_uni_id = None
             if st_col_id is not None:
                 col = s.get(College, st_col_id)
@@ -328,7 +332,7 @@ class AuthService(BaseService):
         from app.services.student_service import _parse_stored_descriptors, _validate_face_descriptor
 
         probe = _validate_face_descriptor(descriptor)
-        throttle_key = "__face_login__"
+        throttle_key = f"__face_login__:{client}"
         self._apply_throttle(throttle_key)
 
         now = datetime.now()
@@ -367,7 +371,11 @@ class AuthService(BaseService):
                     "لم يتم التعرف على الوجه. تأكد من تسجيل بصمة وجهك لدى الإدارة أو سجّل الدخول عبر بطاقة QR."
                 )
 
-            st_col_id = best_st.department.college_id if best_st.department else None
+            st_col_id = (
+                best_st.department.college_id
+                if best_st.department is not None
+                else (best_st.section.department.college_id if (best_st.section and best_st.section.department) else None)
+            )
             st_uni_id = None
             if st_col_id is not None:
                 col = s.get(College, st_col_id)
@@ -490,9 +498,10 @@ class AuthService(BaseService):
         timeout = timedelta(minutes=int(self.ctx.settings.value("session_timeout_minutes")))
         with self.db.session() as s:
             sess = s.scalar(select(UserSession).where(UserSession.token_hash == digest))
+            is_remembered = bool(sess is not None and (sess.expires_at - sess.created_at) > timedelta(days=1))
             invalid = (sess is None or sess.revoked_at is not None or sess.expires_at <= now
                        or not sess.user.is_active or not self._is_tenant_active(s, sess.user)
-                       or now - sess.last_seen_at > timeout)
+                       or (not is_remembered and now - sess.last_seen_at > timeout))
             if invalid:
                 if sess is not None and sess.revoked_at is None:
                     sess.revoked_at = now

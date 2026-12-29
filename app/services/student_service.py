@@ -82,7 +82,11 @@ class StudentService(BaseService):
         user = s.scalar(select(User).where(User.username == uname))
         dept_obj = st.department
         uni_id = None
-        col_id = dept_obj.college_id if dept_obj else None
+        col_id = (
+            dept_obj.college_id
+            if dept_obj is not None
+            else (st.section.department.college_id if (st.section and st.section.department) else None)
+        )
         if col_id is not None:
             from app.models import College
             col = s.get(College, col_id)
@@ -216,12 +220,25 @@ class StudentService(BaseService):
             else:
                 st = Student()
                 s.add(st)
+            old_number = st.student_number if student_id else None
             st.student_number, st.full_name, st.email, st.phone = number, name, email, phone
             st.fingerprint_id, st.nfc_uid, st.status = fingerprint, nfc_uid, status
             st.section_id = section.id if section else None
             st.department_id = dept.id if dept else None
             st.gender = self._normalise_gender(data.get("gender"))
             st.stage = clean(data.get("stage"))[:32] or (section.stage if section and section.stage else "")
+            if old_number and old_number.strip().lower() != number.strip().lower():
+                stu_role_id = s.scalar(select(Role.id).where(Role.name == "Student"))
+                if stu_role_id is not None:
+                    old_u = s.scalar(select(User).where(
+                        func.lower(User.username) == old_number.strip().lower(),
+                        User.role_id == stu_role_id,
+                    ))
+                    new_u_exists = s.scalar(select(User.id).where(
+                        func.lower(User.username) == number.strip().lower()
+                    )) is not None
+                    if old_u is not None and not new_u_exists:
+                        old_u.username = number.strip().lower()
             s.flush()
             self.ensure_student_account(s, st)
             self.audit(s, "student.edited" if student_id else "student.created", principal=p,
@@ -437,10 +454,10 @@ class StudentService(BaseService):
                     bucket["absent"] += 1
             by_subject = []
             for b in subj_agg.values():
-                exp = b["expected"]
-                attended = b["present"] + b["late"] + b["excused"]
-                b["rate"] = round(100.0 * attended / exp, 1) if exp else None
-                b["absence_pct"] = round(100.0 * b["absent"] / exp, 1) if exp else 0.0
+                eff_exp = max(0, b["expected"] - b["excused"])
+                attended = b["present"] + b["late"]
+                b["rate"] = round(100.0 * attended / eff_exp, 1) if eff_exp else None
+                b["absence_pct"] = round(100.0 * b["absent"] / eff_exp, 1) if eff_exp else 0.0
                 by_subject.append(b)
             by_subject.sort(key=lambda x: (-x["absence_pct"], x["subject_code"]))
             return {
@@ -697,20 +714,24 @@ class StudentService(BaseService):
                 return sec_cache[dept_id]
 
             auto_seq = 0
-            for excel_row_num, row in enumerate(rows[header_idx + 1:], start=header_idx + 2):
+            for excel_row_num, row in enumerate(rows[header_idx + 1:header_idx + 5001], start=header_idx + 2):
                 if not row:
                     continue
                 name = self._cell_text(row[col_map["full_name"]]) if col_map["full_name"] < len(row) else ""
                 if not name or self._normalise_arabic_header(name) in norm_aliases["full_name"]:
                     continue
-                raw_num = self._cell_text(row[col_map["student_number"]]) if "student_number" in col_map and col_map["student_number"] < len(row) else ""
-                raw_serial = self._cell_text(row[col_map["serial"]]) if "serial" in col_map and col_map["serial"] < len(row) else ""
+                raw_num = self._normalise_digits(self._cell_text(row[col_map["student_number"]])).replace(":", "").strip() if "student_number" in col_map and col_map["student_number"] < len(row) else ""
+                raw_serial = self._normalise_digits(self._cell_text(row[col_map["serial"]])) if "serial" in col_map and col_map["serial"] < len(row) else ""
                 dept_name = self._cell_text(row[col_map["department"]]) if "department" in col_map and col_map["department"] < len(row) else ""
                 sec_name = self._cell_text(row[col_map["section"]]) if "section" in col_map and col_map["section"] < len(row) else ""
                 stage_val = self._cell_text(row[col_map["stage"]]) if "stage" in col_map and col_map["stage"] < len(row) else ""
                 gender_val = self._normalise_gender(row[col_map["gender"]]) if "gender" in col_map and col_map["gender"] < len(row) else ""
                 phone_val = optional(self._cell_text(row[col_map["phone"]])) if "phone" in col_map and col_map["phone"] < len(row) else None
+                if phone_val:
+                    phone_val = phone_val[:32]
                 email_val = optional(self._cell_text(row[col_map["email"]])) if "email" in col_map and col_map["email"] < len(row) else None
+                if email_val:
+                    email_val = email_val[:160]
 
                 # Resolve Department & Section strictly from each row's section value
                 dept = SectionService.resolve_department(s, dept_name, college_id=p.college_id) if dept_name else def_dept

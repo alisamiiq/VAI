@@ -566,12 +566,16 @@ def import_tenant_push(services: ServiceContainer, payload: dict) -> dict:
                     obj.closed_at = obj.closed_at or _parse_iso_dt(l.get("closed_at"))
                     counts["lectures"] += 1
 
-        # 3. Attendance records
+        # 3. Attendance records (scoped strictly to relevant lectures)
         if can_att:
-            existing_att = {
-                (r.student_id, r.lecture_id, r.date): r
-                for r in s.scalars(select(Attendance))
-            }
+            rel_lec_ids = [l.id for l in lec_by_key.values()]
+            existing_att = (
+                {
+                    (r.student_id, r.lecture_id, r.date): r
+                    for r in s.scalars(select(Attendance).where(Attendance.lecture_id.in_(rel_lec_ids)))
+                }
+                if rel_lec_ids else {}
+            )
             valid_statuses = {"present", "late", "absent", "excused"}
             for r in raw_att:
                 if not isinstance(r, dict):
@@ -1509,7 +1513,14 @@ class CloudAppBridge:
             off_dirty_row = s.get(Setting, OFFLINE_DIRTY_KEY)
             is_off_dirty = bool((off_dirty_row is not None and off_dirty_row.value == "true") or dirty_set or deleted_set)
             remote_att_list = snapshot.get("attendance") if isinstance(snapshot.get("attendance"), list) else None
-            ex_att_map = {(r.student_id, r.lecture_id, r.date): r for r in s.scalars(select(Attendance))}
+            rel_lec_ids = [l.id for l in lec_by_key.values()]
+            ex_att_map = (
+                {
+                    (r.student_id, r.lecture_id, r.date): r
+                    for r in s.scalars(select(Attendance).where(Attendance.lecture_id.in_(rel_lec_ids)))
+                }
+                if rel_lec_ids else {}
+            )
             remote_att_keys: set[tuple[int, int, dt_date]] = set()
             for r in (remote_att_list or []):
                 st = stu_by_num.get(str(r.get("student_number") or "").lower())

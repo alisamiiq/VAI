@@ -32,6 +32,7 @@ class Database:
             kwargs["connect_args"] = {"check_same_thread": False, "timeout": 15}
         else:
             kwargs.update(pool_pre_ping=True, pool_size=2, max_overflow=3, pool_recycle=300)
+            kwargs["connect_args"] = {"connect_timeout": 10}
             if self.schema:
                 kwargs["execution_options"] = {"schema_translate_map": {None: self.schema}}
         engine = create_engine(self.url, **kwargs)

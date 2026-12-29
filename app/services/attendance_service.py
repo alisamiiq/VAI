@@ -22,6 +22,7 @@ from app.models import (
 from app.services import scope
 from app.services.base import BaseService, clean
 from app.services.lecture_service import lecture_dict
+from app.utils.formatting import iraq_now
 from app.services.student_service import _parse_stored_descriptors, _validate_face_descriptor, student_dict
 from app.utils.qrcode_svg import parse_student_qr
 
@@ -326,7 +327,7 @@ class AttendanceService(BaseService):
                                   f"Already recorded at {existing.recorded_at:%H:%M}.", student=sdict,
                                   lecture=ldict, status=existing.status, recorded_at=existing.recorded_at)
 
-            now = datetime.now().replace(microsecond=0)
+            now = iraq_now().replace(microsecond=0)
             starts = datetime.combine(lec.date, lec.start_time)
             if timing == "end":
                 status = AttendanceStatus.PRESENT
@@ -462,17 +463,29 @@ class AttendanceService(BaseService):
             st = s.get(Student, student_id)
             if st is None or st.section_id != lec.section_id:
                 raise ValidationError("Student does not belong to this lecture's section.")
-            now_dt = datetime.now().replace(microsecond=0)
+            now_dt = iraq_now().replace(microsecond=0)
             rec = s.scalar(select(Attendance).where(
                 Attendance.student_id == st.id, Attendance.lecture_id == lec.id, Attendance.date == lec.date
             ))
             if rec is None:
+                from sqlalchemy.exc import IntegrityError
                 rec = Attendance(
                     student_id=st.id, lecture_id=lec.id, date=lec.date,
                     recorded_at=now_dt, status=status, method=AttendanceMethod.MANUAL, recorded_by=p.user_id,
                 )
-                s.add(rec)
-                s.flush()
+                try:
+                    with s.begin_nested():
+                        s.add(rec)
+                        s.flush()
+                except IntegrityError:
+                    rec = s.scalar(select(Attendance).where(
+                        Attendance.student_id == st.id, Attendance.lecture_id == lec.id, Attendance.date == lec.date
+                    ))
+                    if rec is not None:
+                        rec.status = status
+                        rec.method = AttendanceMethod.MANUAL
+                        rec.recorded_at = now_dt
+                        rec.recorded_by = p.user_id
             else:
                 rec.status = status
                 rec.method = AttendanceMethod.MANUAL

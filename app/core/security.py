@@ -37,11 +37,14 @@ def needs_rehash(password_hash: str) -> bool:
         return True
 
 
-# A constant dummy hash so that unknown usernames take as long as known ones.
-_DUMMY_HASH = _hasher.hash(secrets.token_urlsafe(16))
+# A constant dummy hash computed lazily so cold starts don't pay Argon2id cost at import time.
+_DUMMY_HASH: str | None = None
 
 
 def burn_verification_time(password: str) -> None:
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = _hasher.hash(secrets.token_urlsafe(16))
     verify_password(_DUMMY_HASH, password)
 
 
