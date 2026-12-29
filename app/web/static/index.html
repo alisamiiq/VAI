@@ -6717,14 +6717,12 @@ async function toggleFaceScanner() {
                       .then(res => {
                         if (res && (res.ok || res.outcome === 'duplicate')) {
                           checkedIds.add(best.student_id);
-                          checkedNames.add(best.full_name);
                         }
                         showScanOutcome(res, lid);
                       })
                       .catch(err => {
                         if (_isNetworkError(err)) {
                           checkedIds.add(best.student_id);
-                          checkedNames.add(best.full_name);
                           _enqueueOfflineScan({ method: 'face', lecture_id: lid, descriptor: vecArr });
                         } else {
                           _recentScans.delete(dedupKey);
