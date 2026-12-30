@@ -466,6 +466,13 @@
   .stu-cam-wrap.face-mode .stu-cam-overlay {
     background: none;
   }
+  .stu-cam-wrap.face-mode.detected .stu-cam-reticle {
+    border-color: rgba(34, 197, 94, 0.92);
+    box-shadow: 0 0 0 999px rgba(5, 8, 15, 0.28), inset 0 0 20px rgba(34, 197, 94, 0.28);
+  }
+  .stu-cam-wrap.face-mode .stu-cam-reticle {
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
 
 
   /* Student Action Buttons */
@@ -2576,11 +2583,19 @@ function ensureFaceApi(onStatus) {
           } catch (e) { lastErr = e; }
         }
         if (!loaded) throw (lastErr || new Error('Failed to load Face ID models'));
-        // Tiny shader warm-up so the first live camera frame doesn't stall
+        // Warm up detector + landmarks + recognition shaders so the first live camera frame doesn't stall on iOS Safari
         try {
           const tinyC = document.createElement('canvas');
           tinyC.width = 64; tinyC.height = 64;
           await window.faceapi.detectSingleFace(tinyC, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 160 }));
+          if (window.faceapi.nets?.faceLandmark68TinyNet?.detectLandmarks) {
+            await window.faceapi.nets.faceLandmark68TinyNet.detectLandmarks(tinyC);
+          }
+          if (window.faceapi.nets?.faceRecognitionNet?.computeFaceDescriptor) {
+            const recC = document.createElement('canvas');
+            recC.width = 150; recC.height = 150;
+            await window.faceapi.nets.faceRecognitionNet.computeFaceDescriptor(recC);
+          }
         } catch (_) {}
         window._faceModelsReady = true;
         emit(ar ? 'محرك بصمة الوجه جاهز' : 'Face ID engine ready');
@@ -3555,7 +3570,7 @@ function stopAuthFaceCam() {
   if (_authFaceStream) { _authFaceStream.getTracks().forEach(t => t.stop()); _authFaceStream = null; }
   if (!_authQrStream) {
     const wrap = document.getElementById('auth-qr-cam-wrap');
-    if (wrap) { wrap.classList.remove('live', 'face-mode'); wrap.style.display = ''; }
+    if (wrap) { wrap.classList.remove('live', 'face-mode', 'detected'); wrap.style.display = ''; }
     const stage = document.getElementById('stu-qr-stage');
     if (stage) stage.classList.remove('hidden-cam');
   }
@@ -3581,7 +3596,7 @@ async function toggleAuthFaceCam() {
     const _faceGen = (window._authFaceGen = (window._authFaceGen || 0) + 1);
     const hint = document.getElementById('auth-cam-hint');
     const preWrap = document.getElementById('auth-qr-cam-wrap');
-    if (preWrap) preWrap.classList.add('face-mode');
+    if (preWrap) { preWrap.classList.remove('detected'); preWrap.classList.add('face-mode'); }
     if (hint) {
       hint.textContent = window._faceModelsReady
         ? (ar ? 'جارٍ فتح كاميرا الوجه...' : 'Opening Face ID camera...')
@@ -3593,7 +3608,10 @@ async function toggleAuthFaceCam() {
     modelPromise.catch(() => {});
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'user' } }, audio: false });
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
     } catch (_) {
       stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
     }
@@ -3608,7 +3626,7 @@ async function toggleAuthFaceCam() {
     vid.srcObject = _authFaceStream;
     await vid.play();
     if (stage) stage.classList.add('hidden-cam');
-    if (wrap) { wrap.style.display = ''; wrap.classList.add('live', 'face-mode'); }
+    if (wrap) { wrap.style.display = ''; wrap.classList.remove('detected'); wrap.classList.add('live', 'face-mode'); }
     const btn = document.getElementById('auth-face-btn');
     if (btn) {
       btn.classList.add('cam-on');
@@ -3623,39 +3641,79 @@ async function toggleAuthFaceCam() {
     if (!_authFaceStream || _faceGen !== window._authFaceGen) return;
     if (hint) hint.textContent = ar ? 'انظر مباشرةً للكاميرا بإضاءة واضحة...' : 'Look directly at the camera...';
     const scaleOpts = [
-      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.36 }),
-      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.34 }),
-      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.36 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.34 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.32 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.30 }),
     ];
     let scaleIdx = 0;
     const frameCanvas = document.createElement('canvas');
     const frameCtx = frameCanvas.getContext('2d', { willReadFrequently: false });
     const samples = [];
-    let last = 0, busy = false;
+    let last = 0, busy = false, busySince = 0, errCount = 0, missCount = 0, switchedCpu = false;
+    const tryCpuFallback = async () => {
+      if (switchedCpu) return;
+      const tf = window.faceapi?.tf;
+      if (!tf || typeof tf.setBackend !== 'function') return;
+      if (typeof tf.getBackend === 'function' && tf.getBackend() === 'cpu') return;
+      switchedCpu = true;
+      try {
+        if (hint && _faceGen === window._authFaceGen) hint.textContent = ar ? 'جارٍ تحسين استجابة الكاميرا...' : 'Optimizing camera detection...';
+        await tf.setBackend('cpu');
+        await tf.ready();
+      } catch (_) {}
+    };
     const tick = now => {
-      if (!_authFaceStream) return;
-      if (!busy && now - last > 55 && vid.readyState >= 2 && vid.videoWidth) {
+      if (!_authFaceStream || _faceGen !== window._authFaceGen) return;
+      // Watchdog: never let a stalled WebGL frame lock the loop forever on iOS Safari
+      if (busy && busySince && now - busySince > 4500) {
+        busy = false;
+        busySince = 0;
+        errCount += 1;
+        if (errCount >= 1) tryCpuFallback();
+      }
+      if (!busy && now - last > 55 && vid.readyState >= 2 && vid.videoWidth > 0 && vid.currentTime > 0) {
         last = now;
         busy = true;
-        if (frameCanvas.width !== vid.videoWidth || frameCanvas.height !== vid.videoHeight) {
-          frameCanvas.width = vid.videoWidth; frameCanvas.height = vid.videoHeight;
+        busySince = now;
+        const maxDim = 480;
+        const sc = Math.min(1, maxDim / Math.max(vid.videoWidth, vid.videoHeight));
+        const tw = Math.max(1, Math.round(vid.videoWidth * sc));
+        const th = Math.max(1, Math.round(vid.videoHeight * sc));
+        if (frameCanvas.width !== tw || frameCanvas.height !== th) {
+          frameCanvas.width = tw; frameCanvas.height = th;
         }
-        frameCtx.drawImage(vid, 0, 0, frameCanvas.width, frameCanvas.height);
+        frameCtx.drawImage(vid, 0, 0, tw, th);
+        const myGen = _faceGen;
         window.faceapi.detectSingleFace(frameCanvas, scaleOpts[scaleIdx]).withFaceLandmarks(true).withFaceDescriptor()
           .then(hit => {
-            if (!_authFaceStream) return;
+            if (!_authFaceStream || myGen !== window._authFaceGen) return;
+            errCount = 0;
             if (!hit || !hit.descriptor) {
+              missCount += 1;
               scaleIdx = (scaleIdx + 1) % scaleOpts.length;
+              if (wrap) wrap.classList.remove('detected');
+              if (missCount === 8 && hint && samples.length === 0) {
+                hint.textContent = ar ? 'أبعد الهاتف قليلاً وتأكد من إضاءة الوجه...' : 'Move slightly back & face good light...';
+              }
               return;
             }
-            const minFaceW = Math.min(56, vid.videoWidth * 0.12);
-            if (hit.detection.box.width < minFaceW) {
+            missCount = 0;
+            const box = hit.detection.box;
+            const minFaceW = Math.min(54, tw * 0.14);
+            if (box.width < minFaceW) {
+              if (wrap) wrap.classList.remove('detected');
               if (hint) hint.textContent = ar ? 'اقترب قليلاً من الكاميرا...' : 'Move slightly closer to the camera...';
               return;
             }
+            if (box.height > th * 0.92) {
+              if (wrap) wrap.classList.remove('detected');
+              if (hint) hint.textContent = ar ? 'أبعد الهاتف قليلاً لظهور الوجه كاملاً...' : 'Move slightly back so your full face fits...';
+              return;
+            }
+            if (wrap) wrap.classList.add('detected');
             samples.push(hit.descriptor);
             if (samples.length < 2) {
-              if (hint) hint.textContent = ar ? `جارٍ قراءة الوجه (${samples.length}/2)...` : `Scanning face (${samples.length}/2)...`;
+              if (hint) hint.textContent = ar ? `تم رصد الوجه — جارٍ التحقق (${samples.length}/2)...` : `Face detected — verifying (${samples.length}/2)...`;
               return;
             }
             const avg = new Array(128).fill(0);
@@ -3664,10 +3722,19 @@ async function toggleAuthFaceCam() {
             stopAuthFaceCam();
             submitFaceLogin(vec);
           })
-          .catch(() => {})
-          .finally(() => { busy = false; });
+          .catch(() => {
+            if (!_authFaceStream || myGen !== window._authFaceGen) return;
+            errCount += 1;
+            if (errCount >= 2) tryCpuFallback();
+          })
+          .finally(() => {
+            if (myGen === window._authFaceGen) {
+              busy = false;
+              busySince = 0;
+            }
+          });
       }
-      if (!_authFaceStream) return;
+      if (!_authFaceStream || _faceGen !== window._authFaceGen) return;
       _authFaceRaf = requestAnimationFrame(tick);
     };
     _authFaceRaf = requestAnimationFrame(tick);
