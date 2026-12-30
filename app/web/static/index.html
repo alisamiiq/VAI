@@ -12,12 +12,13 @@
 <link rel="apple-touch-icon" href="/static/vai-icon-180.png" />
 <link rel="icon" href="/static/vai-icon.svg" type="image/svg+xml" />
 <title>VAI — نظام إدارة الحضور الجامعي</title>
+<meta name="description" content="نظام VAI الذكي لإدارة الحضور الجامعي عبر بصمة الوجه ورمز QR وNFC مع بوابة الطالب والتقارير الفورية." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Fira+Code:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
 <noscript><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Fira+Code:wght@500;600&display=swap" rel="stylesheet" /></noscript>
-<link rel="stylesheet" href="/static/app.css?v=d18a5df4"/>
+<link rel="stylesheet" href="/static/app.css?v=06942fe0"/>
 </head>
 <body>
   <div class="vai-ambient-bg" aria-hidden="true">
@@ -89,7 +90,7 @@
         <div id="sidebar-logo-slot"></div>
         <div class="brand-sub" id="sidebar-brand-sub">نظام الحضور الذكي</div>
       </div>
-      <nav class="nav-list" id="nav-list">
+      <nav class="nav-list" id="nav-list" aria-label="القائمة الرئيسية">
         <div class="nav-indicator" id="nav-indicator"></div>
       </nav>
       <div class="sidebar-footer">
@@ -147,7 +148,7 @@
   <div class="modal-backdrop" id="modal-backdrop">
     <div class="glass modal-box" id="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title"></div>
   </div>
-  <div id="toast-host" aria-live="polite" aria-atomic="false"></div>
+  <div id="toast-host" role="status" aria-live="polite" aria-atomic="false"></div>
 <script src="/static/app.js?v=02949037"></script>
 </body>
 </html>
