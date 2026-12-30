@@ -449,6 +449,24 @@
     color: #f8fafc; font-size: 11.5px; font-weight: 500; white-space: nowrap;
     border: 1px solid rgba(255, 255, 255, 0.16);
   }
+  .stu-cam-wrap.face-mode {
+    border-color: rgba(14, 165, 233, 0.72);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45), 0 0 0 4px rgba(14, 165, 233, 0.16);
+  }
+  .stu-cam-wrap.face-mode .stu-cam-reticle {
+    width: 146px; height: 184px; max-width: 58%; max-height: 78%;
+    border-radius: 50%;
+    border: 2px solid rgba(56, 189, 248, 0.82);
+    box-shadow: 0 0 0 999px rgba(5, 8, 15, 0.34), inset 0 0 18px rgba(56, 189, 248, 0.22);
+  }
+  .stu-cam-wrap.face-mode .stu-cam-reticle .stu-qr-corner,
+  .stu-cam-wrap.face-mode .stu-cam-reticle .stu-scan-beam {
+    display: none;
+  }
+  .stu-cam-wrap.face-mode .stu-cam-overlay {
+    background: none;
+  }
+
 
   /* Student Action Buttons */
   .stu-actions {
@@ -2483,7 +2501,9 @@ function prewarmFaceApi(delayMs = 350) {
       ensureFaceApi().catch(() => {});
     }
   };
-  if (typeof requestIdleCallback === 'function') {
+  if (delayMs <= 0) {
+    run();
+  } else if (typeof requestIdleCallback === 'function') {
     setTimeout(() => requestIdleCallback(run, { timeout: 1500 }), delayMs);
   } else {
     setTimeout(run, delayMs);
@@ -2494,10 +2514,14 @@ function ensureFaceApi(onStatus) {
   if (onStatus) {
     window._faceStatusListeners = window._faceStatusListeners || new Set();
     window._faceStatusListeners.add(onStatus);
+    if (window._faceLastStatus) {
+      try { onStatus(window._faceLastStatus); } catch (_) {}
+    }
   }
   if (window._faceModelsPromise) return window._faceModelsPromise;
   const ar = state.lang === 'ar';
   const emit = (msg) => {
+    window._faceLastStatus = msg;
     if (window._faceStatusListeners) {
       for (const fn of window._faceStatusListeners) {
         try { fn(msg); } catch (_) {}
@@ -2508,13 +2532,19 @@ function ensureFaceApi(onStatus) {
   const preferLocal = _isLocalHost() || navigator.onLine === false;
   const scriptOrder = preferLocal ? [FACE_API_LOCAL, FACE_API_CDN] : [FACE_API_CDN, FACE_API_LOCAL];
   const modelOrder = preferLocal ? [FACE_MODEL_LOCAL, FACE_MODEL_URL] : [FACE_MODEL_URL, FACE_MODEL_LOCAL];
+  const withTimeout = (promise, ms, label) => new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error(label || 'Timeout')), ms);
+    promise.then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); });
+  });
   window._faceModelsPromise = new Promise((resolve, reject) => {
     const loadFrom = async (baseUrl) => {
-      await Promise.all([
+      const p = Promise.all([
         window.faceapi.nets.tinyFaceDetector.loadFromUri(baseUrl),
         window.faceapi.nets.faceLandmark68TinyNet.loadFromUri(baseUrl),
         window.faceapi.nets.faceRecognitionNet.loadFromUri(baseUrl),
       ]);
+      // Don't hang indefinitely on a slow CDN; fall back to local models
+      return baseUrl.startsWith('http') ? withTimeout(p, 12000, 'Face model CDN timeout') : p;
     };
     const loadModels = async () => {
       try {
@@ -2558,6 +2588,7 @@ function ensureFaceApi(onStatus) {
         resolve();
       } catch (err) {
         window._faceModelsPromise = null;
+        window._faceLastStatus = null;
         window._faceStatusListeners = new Set();
         reject(err);
       }
@@ -2566,17 +2597,32 @@ function ensureFaceApi(onStatus) {
     const loadScript = (idx) => {
       const src = scriptOrder[idx];
       const sc = document.createElement('script');
-      sc.src = src;
-      sc.async = true;
-      if (src.startsWith('http')) sc.crossOrigin = 'anonymous';
-      sc.onload = loadModels;
-      sc.onerror = () => {
+      let settled = false;
+      let timer = null;
+      const failNext = () => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
         sc.remove();
         if (idx + 1 < scriptOrder.length) { loadScript(idx + 1); return; }
         window._faceModelsPromise = null;
+        window._faceLastStatus = null;
         window._faceStatusListeners = new Set();
         reject(new Error(ar ? 'تعذّر تحميل مكتبة بصمة الوجه (تأكد من الاتصال بالإنترنت).' : 'Failed to load Face ID library.'));
       };
+      sc.src = src;
+      sc.async = true;
+      if (src.startsWith('http')) {
+        sc.crossOrigin = 'anonymous';
+        timer = setTimeout(failNext, 7000);
+      }
+      sc.onload = () => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        loadModels();
+      };
+      sc.onerror = failNext;
       document.head.appendChild(sc);
     };
     loadScript(0);
@@ -3266,7 +3312,7 @@ async function showAuth() {
                 <span class="stu-scan-beam" aria-hidden="true"></span>
               </div>
             </div>
-            <div class="stu-cam-hint" id="auth-cam-hint">${ar ? 'وجّه رمز QR داخل الإطار' : 'Align QR code inside the frame'}</div>
+            <div class="stu-cam-hint" id="auth-cam-hint"></div>
           </div>
           <div class="stu-actions" style="margin-top:0">
             <button type="button" id="auth-face-btn" class="stu-btn-face" onclick="toggleAuthFaceCam()">${icon('face', 18)}<span>${ar ? 'الدخول ببصمة الوجه' : 'Sign In with Face ID'}</span></button>
@@ -3294,7 +3340,7 @@ async function showAuth() {
           </div>
         </div>
         ${!isPwaStandalone() ? `<button type="button" class="pwa-chip stu-anim stu-d5" id="stu-login-install-btn" onclick="triggerPwaInstall()">${icon('phone', 15)}<span>${ar ? 'تثبيت بوابة الطالب كتطبيق على هاتفك' : 'Install Student Portal App'}</span></button>` : ''}`;
-      prewarmFaceApi(350);
+      prewarmFaceApi(0);
     } else {
       card.innerHTML = `
         ${staffPreviewNote}
@@ -3402,6 +3448,7 @@ async function toggleAuthQrCam() {
     _authQrStream = stream;
     vid.classList.toggle('cam-mirrored', _shouldMirrorTrack(stream, 'environment'));
     vid.srcObject = _authQrStream; await vid.play();
+    if (wrap) wrap.classList.remove('face-mode');
     if (stage) stage.classList.add('hidden-cam');
     if (wrap) { wrap.style.display = ''; wrap.classList.add('live'); }
     const btn = document.getElementById('auth-qr-cam-btn');
@@ -3503,11 +3550,12 @@ async function submitQrLogin(payload) {
 
 let _authFaceStream = null, _authFaceRaf = null;
 function stopAuthFaceCam() {
+  window._authFaceGen = (window._authFaceGen || 0) + 1;
   if (_authFaceRaf) { cancelAnimationFrame(_authFaceRaf); _authFaceRaf = null; }
   if (_authFaceStream) { _authFaceStream.getTracks().forEach(t => t.stop()); _authFaceStream = null; }
   if (!_authQrStream) {
     const wrap = document.getElementById('auth-qr-cam-wrap');
-    if (wrap) { wrap.classList.remove('live'); wrap.style.display = ''; }
+    if (wrap) { wrap.classList.remove('live', 'face-mode'); wrap.style.display = ''; }
     const stage = document.getElementById('stu-qr-stage');
     if (stage) stage.classList.remove('hidden-cam');
   }
@@ -3532,7 +3580,16 @@ async function toggleAuthFaceCam() {
   try {
     const _faceGen = (window._authFaceGen = (window._authFaceGen || 0) + 1);
     const hint = document.getElementById('auth-cam-hint');
-    const modelPromise = ensureFaceApi(msg => { if (hint && _authFaceStream) hint.textContent = msg; });
+    const preWrap = document.getElementById('auth-qr-cam-wrap');
+    if (preWrap) preWrap.classList.add('face-mode');
+    if (hint) {
+      hint.textContent = window._faceModelsReady
+        ? (ar ? 'جارٍ فتح كاميرا الوجه...' : 'Opening Face ID camera...')
+        : (window._faceLastStatus || (ar ? 'جارٍ تحميل محرك بصمة الوجه...' : 'Loading Face ID engine...'));
+    }
+    const modelPromise = ensureFaceApi(msg => {
+      if (hint && _faceGen === window._authFaceGen && !window._faceModelsReady) hint.textContent = msg;
+    });
     modelPromise.catch(() => {});
     let stream;
     try {
@@ -3551,23 +3608,24 @@ async function toggleAuthFaceCam() {
     vid.srcObject = _authFaceStream;
     await vid.play();
     if (stage) stage.classList.add('hidden-cam');
-    if (wrap) { wrap.style.display = ''; wrap.classList.add('live'); }
+    if (wrap) { wrap.style.display = ''; wrap.classList.add('live', 'face-mode'); }
     const btn = document.getElementById('auth-face-btn');
     if (btn) {
       btn.classList.add('cam-on');
       btn.innerHTML = `<span class="stu-live-dot" aria-hidden="true"></span><span>${ar ? 'إيقاف كاميرا الوجه' : 'Stop Face Camera'}</span>`;
     }
-    if (!window._faceModelsReady && hint) hint.textContent = ar ? 'جارٍ تحميل محرك بصمة الوجه...' : 'Loading Face ID engine...';
+    if (hint) {
+      hint.textContent = window._faceModelsReady
+        ? (ar ? 'انظر مباشرةً للكاميرا بإضاءة واضحة...' : 'Look directly at the camera...')
+        : (window._faceLastStatus || (ar ? 'جارٍ تحميل محرك بصمة الوجه...' : 'Loading Face ID engine...'));
+    }
     await modelPromise;
-    if (!_authFaceStream) return;
-    // Brief warm-up so mobile/laptop auto-exposure settles before capturing descriptors
-    await new Promise(r => setTimeout(r, 120));
-    if (!_authFaceStream) return;
+    if (!_authFaceStream || _faceGen !== window._authFaceGen) return;
     if (hint) hint.textContent = ar ? 'انظر مباشرةً للكاميرا بإضاءة واضحة...' : 'Look directly at the camera...';
     const scaleOpts = [
-      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.36 }),
-      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.32 }),
       new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.36 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.34 }),
+      new window.faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.36 }),
     ];
     let scaleIdx = 0;
     const frameCanvas = document.createElement('canvas');
