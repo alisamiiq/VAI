@@ -2583,19 +2583,11 @@ function ensureFaceApi(onStatus) {
           } catch (e) { lastErr = e; }
         }
         if (!loaded) throw (lastErr || new Error('Failed to load Face ID models'));
-        // Warm up detector + landmarks + recognition shaders so the first live camera frame doesn't stall on iOS Safari
+        // Tiny detector warm-up only (running full ResNet faceRecognitionNet during prewarm freezes Chrome/mobile UI)
         try {
           const tinyC = document.createElement('canvas');
           tinyC.width = 64; tinyC.height = 64;
           await window.faceapi.detectSingleFace(tinyC, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 160 }));
-          if (window.faceapi.nets?.faceLandmark68TinyNet?.detectLandmarks) {
-            await window.faceapi.nets.faceLandmark68TinyNet.detectLandmarks(tinyC);
-          }
-          if (window.faceapi.nets?.faceRecognitionNet?.computeFaceDescriptor) {
-            const recC = document.createElement('canvas');
-            recC.width = 150; recC.height = 150;
-            await window.faceapi.nets.faceRecognitionNet.computeFaceDescriptor(recC);
-          }
         } catch (_) {}
         window._faceModelsReady = true;
         emit(ar ? 'محرك بصمة الوجه جاهز' : 'Face ID engine ready');
@@ -3664,18 +3656,16 @@ async function toggleAuthFaceCam() {
     };
     const tick = now => {
       if (!_authFaceStream || _faceGen !== window._authFaceGen) return;
-      // Watchdog: never let a stalled WebGL frame lock the loop forever on iOS Safari
-      if (busy && busySince && now - busySince > 4500) {
+      // Watchdog: unlock if a frame takes abnormally long, but don't force CPU backend (CPU freezes Chrome on ResNet!)
+      if (busy && busySince && now - busySince > 6000) {
         busy = false;
         busySince = 0;
-        errCount += 1;
-        if (errCount >= 1) tryCpuFallback();
       }
-      if (!busy && now - last > 55 && vid.readyState >= 2 && vid.videoWidth > 0 && vid.currentTime > 0) {
+      if (!busy && now - last > 220 && vid.readyState >= 2 && vid.videoWidth > 0 && vid.currentTime > 0) {
         last = now;
         busy = true;
         busySince = now;
-        const maxDim = 480;
+        const maxDim = 360;
         const sc = Math.min(1, maxDim / Math.max(vid.videoWidth, vid.videoHeight));
         const tw = Math.max(1, Math.round(vid.videoWidth * sc));
         const th = Math.max(1, Math.round(vid.videoHeight * sc));
@@ -3699,7 +3689,7 @@ async function toggleAuthFaceCam() {
             }
             missCount = 0;
             const box = hit.detection.box;
-            const minFaceW = Math.min(54, tw * 0.14);
+            const minFaceW = Math.min(44, tw * 0.14);
             if (box.width < minFaceW) {
               if (wrap) wrap.classList.remove('detected');
               if (hint) hint.textContent = ar ? 'اقترب قليلاً من الكاميرا...' : 'Move slightly closer to the camera...';
@@ -3725,7 +3715,7 @@ async function toggleAuthFaceCam() {
           .catch(() => {
             if (!_authFaceStream || myGen !== window._authFaceGen) return;
             errCount += 1;
-            if (errCount >= 2) tryCpuFallback();
+            if (errCount >= 3) tryCpuFallback();
           })
           .finally(() => {
             if (myGen === window._authFaceGen) {
