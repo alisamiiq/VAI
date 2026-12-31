@@ -421,6 +421,8 @@ async function api(path, opts = {}) {
   return data;
 }
 
+const _vaiReducedMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 function toast(msg, kind = 'info') {
   const cols = { info: 'var(--cyan)', success: 'var(--emerald)', warning: 'var(--amber)', error: 'var(--danger)' };
   const el = document.createElement('div');
@@ -428,10 +430,18 @@ function toast(msg, kind = 'info') {
   el.style.borderColor = cols[kind] || cols.info;
   el.innerHTML = `<span class="dot" style="background:${cols[kind] || cols.info}"></span><span>${esc(localizeMsg(msg))}</span>`;
   document.getElementById('toast-host').appendChild(el);
-  setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(8px)'; el.style.transition = 'all .25s'; setTimeout(() => el.remove(), 260); }, 2800);
+  setTimeout(() => {
+    if (_vaiReducedMotion()) { el.remove(); return; }
+    el.classList.add('leaving');
+    setTimeout(() => el.remove(), 220);
+  }, 2800);
 }
 
+let _modalCloseTimer = null;
 function openModal(title, bodyHTML, { wide = false } = {}) {
+  const mb = document.getElementById('modal-backdrop');
+  if (_modalCloseTimer) { clearTimeout(_modalCloseTimer); _modalCloseTimer = null; }
+  mb.classList.remove('closing');
   const box = document.getElementById('modal-box');
   box.classList.toggle('wide', !!wide);
   const closeLbl = state.lang === 'ar' ? 'إغلاق' : 'Close';
@@ -439,12 +449,18 @@ function openModal(title, bodyHTML, { wide = false } = {}) {
     <div id="modal-title" style="font-size:17px;font-weight:700">${esc(title)}</div>
     <button type="button" class="btn btn-ghost btn-sm" onclick="closeModal()">${closeLbl}</button>
   </div><div class="err-banner" id="modal-err" role="alert"></div>${bodyHTML}`;
-  document.getElementById('modal-backdrop').classList.add('open');
+  mb.classList.add('open');
 }
 function closeModal() {
   if (typeof _enrollNfcCtrl !== 'undefined' && _enrollNfcCtrl) { try { _enrollNfcCtrl.abort(); } catch (_) {} _enrollNfcCtrl = null; }
   if (typeof stopFaceEnrollCam === 'function') stopFaceEnrollCam();
-  document.getElementById('modal-backdrop').classList.remove('open');
+  const mb = document.getElementById('modal-backdrop');
+  if (!mb || !mb.classList.contains('open')) return;
+  mb.classList.remove('open');
+  if (_vaiReducedMotion()) { mb.classList.remove('closing'); return; }
+  mb.classList.add('closing');
+  if (_modalCloseTimer) clearTimeout(_modalCloseTimer);
+  _modalCloseTimer = setTimeout(() => { mb.classList.remove('closing'); _modalCloseTimer = null; }, 165);
 }
 function modalError(msg) {
   const e = document.getElementById('modal-err');
@@ -560,15 +576,240 @@ function barChartSVG(items, c1, c2) {
   </svg>`;
 }
 
+/* ---------- VAI Motion Engine (Bézier Easing + NumberFlow + Magic UI + Motion + dnd kit) ---------- */
+function _cubicBezier(p1x, p1y, p2x, p2y) {
+  const cx = 3 * p1x, bx = 3 * (p2x - p1x) - cx, ax = 1 - cx - bx;
+  const cy = 3 * p1y, by = 3 * (p2y - p1y) - cy, ay = 1 - cy - by;
+  const sampleX = t => ((ax * t + bx) * t + cx) * t;
+  const sampleY = t => ((ay * t + by) * t + cy) * t;
+  const sampleDX = t => (3 * ax * t + 2 * bx) * t + cx;
+  return x => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let t = x;
+    for (let i = 0; i < 6; i++) {
+      const dx = sampleDX(t);
+      if (Math.abs(dx) < 1e-6) break;
+      t -= (sampleX(t) - x) / dx;
+    }
+    t = Math.max(0, Math.min(1, t));
+    return sampleY(t);
+  };
+}
+const VaiEase = {
+  out: _cubicBezier(0.22, 1, 0.36, 1),
+  snappy: _cubicBezier(0.2, 0, 0, 1),
+  emphasis: _cubicBezier(0.16, 1, 0.3, 1),
+  smooth: _cubicBezier(0.4, 0, 0.2, 1),
+  exit: _cubicBezier(0.4, 0, 1, 1),
+};
+
 function animateCounter(el, target, suffix = '', dec = 0) {
-  const start = performance.now(), dur = 620;
-  function step(now) {
-    const t = Math.min(1, (now - start) / dur), eased = 1 - Math.pow(1 - t, 3);
-    const v = target * eased;
-    el.textContent = (dec > 0 ? v.toFixed(dec) : Math.round(v).toLocaleString()) + suffix;
-    if (t < 1) requestAnimationFrame(step);
+  const num = Number(target);
+  const suf = suffix ? String(suffix) : '';
+  if (!Number.isFinite(num)) { el.textContent = (target ?? '0') + suf; return; }
+  const formatted = dec > 0 ? num.toFixed(dec) : Math.round(num).toLocaleString('en-US');
+  el.setAttribute('aria-label', formatted + suf);
+  if (_vaiReducedMotion()) { el.textContent = formatted + suf; return; }
+
+  const digits = '0123456789';
+  const wrap = document.createElement('span');
+  wrap.className = 'vai-nf';
+  wrap.setAttribute('aria-hidden', 'true');
+  const reels = [];
+  for (let i = 0; i < formatted.length; i++) {
+    const ch = formatted[i];
+    if (ch >= '0' && ch <= '9') {
+      const slot = document.createElement('span');
+      slot.className = 'vai-nf-slot';
+      const reel = document.createElement('span');
+      reel.className = 'vai-nf-reel';
+      reel.style.transitionDelay = `${Math.min(i, 6) * 28}ms`;
+      let inner = '';
+      for (let d = 0; d <= 9; d++) inner += `<span class="vai-nf-d">${digits[d]}</span>`;
+      reel.innerHTML = inner;
+      slot.appendChild(reel);
+      wrap.appendChild(slot);
+      reels.push({ reel, targetDigit: Number(ch) });
+    } else {
+      const sep = document.createElement('span');
+      sep.className = 'vai-nf-sep';
+      sep.textContent = ch;
+      wrap.appendChild(sep);
+    }
   }
-  requestAnimationFrame(step);
+  if (suf) {
+    const s = document.createElement('span');
+    s.className = 'vai-nf-suf';
+    s.textContent = suf;
+    wrap.appendChild(s);
+  }
+  el.innerHTML = '';
+  el.appendChild(wrap);
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      for (const item of reels) {
+        item.reel.style.transform = `translate3d(0, -${item.targetDigit * 10}%, 0)`;
+      }
+    });
+  });
+}
+
+/* Pointer-reactive Liquid Glass / Magic UI rim sheen (desktop fine pointers only) */
+(function _initPointerSheen() {
+  if (!window.matchMedia || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  let rafId = null, lastEv = null;
+  document.addEventListener('pointermove', ev => {
+    if (_vaiReducedMotion()) return;
+    lastEv = ev;
+    if (rafId) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      const e = lastEv;
+      if (!e || !e.target || typeof e.target.closest !== 'function') return;
+      const card = e.target.closest('.glass-hover, .kpi-card, .entity-card, .chart-card');
+      if (!card) return;
+      const r = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${(e.clientX - r.left).toFixed(1)}px`);
+      card.style.setProperty('--my', `${(e.clientY - r.top).toFixed(1)}px`);
+    });
+  }, { passive: true });
+})();
+
+/* Motion layoutId-inspired sliding active pill inside all .tabs containers */
+function syncTabPills(root = document) {
+  root.querySelectorAll('.tabs').forEach(bar => {
+    const active = bar.querySelector('.tab-btn.active');
+    let pill = bar.querySelector(':scope > .vai-tab-pill');
+    if (!active) {
+      if (pill) pill.style.opacity = '0';
+      return;
+    }
+    if (!pill) {
+      pill = document.createElement('span');
+      pill.className = 'vai-tab-pill';
+      pill.setAttribute('aria-hidden', 'true');
+      bar.prepend(pill);
+      bar.classList.add('has-pill');
+    }
+    const barRect = bar.getBoundingClientRect();
+    const actRect = active.getBoundingClientRect();
+    if (barRect.width === 0 || actRect.width === 0) return;
+    const x = actRect.left - barRect.left + bar.scrollLeft;
+    pill.style.opacity = '1';
+    pill.style.width = `${actRect.width.toFixed(1)}px`;
+    pill.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
+  });
+}
+window.addEventListener('resize', () => requestAnimationFrame(() => syncTabPills()));
+document.addEventListener('click', ev => {
+  if (ev.target && ev.target.closest && ev.target.closest('.tab-btn')) {
+    requestAnimationFrame(() => syncTabPills());
+    setTimeout(() => syncTabPills(), 40);
+  }
+}, true);
+new MutationObserver(() => {
+  if (document.querySelector('.tabs')) requestAnimationFrame(() => syncTabPills());
+}).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+
+/* dnd kit-inspired accessible sortable dashboard chart cards */
+function initSortableCharts(grid) {
+  if (!grid) return;
+  const key = `vai_chart_order_${state.user?.id || 'default'}`;
+  const cards = Array.from(grid.querySelectorAll(':scope > .chart-card'));
+  if (cards.length < 2) return;
+
+  cards.forEach((c, idx) => { if (!c.dataset.chartId) c.dataset.chartId = String(idx); });
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || 'null');
+    if (Array.isArray(saved) && saved.length) {
+      const map = new Map(cards.map(c => [c.dataset.chartId, c]));
+      saved.forEach(id => { const el = map.get(String(id)); if (el) grid.appendChild(el); });
+    }
+  } catch (_) {}
+
+  const saveOrder = () => {
+    try {
+      const order = Array.from(grid.querySelectorAll(':scope > .chart-card')).map(c => c.dataset.chartId);
+      localStorage.setItem(key, JSON.stringify(order));
+    } catch (_) {}
+  };
+
+  let dragging = null;
+  let dropTarget = null;
+  const gripSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>`;
+
+  grid.querySelectorAll(':scope > .chart-card').forEach(card => {
+    if (card.querySelector('.vai-drag-handle')) return;
+    const titleEl = card.querySelector('.section-title');
+    if (!titleEl) return;
+    const head = document.createElement('div');
+    head.className = 'chart-card-head';
+    const textWrap = document.createElement('div');
+    textWrap.style.minWidth = '0';
+    titleEl.parentNode.insertBefore(head, titleEl);
+    textWrap.appendChild(titleEl);
+    const sub = head.nextElementSibling;
+    if (sub && sub.classList.contains('muted')) textWrap.appendChild(sub);
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'vai-drag-handle';
+    handle.title = state.lang === 'ar' ? 'اسحب لإعادة الترتيب (أو Alt + الأسهم)' : 'Drag to reorder (or Alt + Arrow keys)';
+    handle.setAttribute('aria-label', handle.title);
+    handle.innerHTML = gripSvg;
+    head.appendChild(textWrap);
+    head.appendChild(handle);
+
+    handle.addEventListener('keydown', e => {
+      if (!e.altKey || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      e.preventDefault();
+      const sibs = Array.from(grid.querySelectorAll(':scope > .chart-card'));
+      const idx = sibs.indexOf(card);
+      const isRtl = document.documentElement.dir === 'rtl';
+      const step = (e.key === 'ArrowUp' || (isRtl ? e.key === 'ArrowRight' : e.key === 'ArrowLeft')) ? -1 : 1;
+      const nextIdx = Math.max(0, Math.min(sibs.length - 1, idx + step));
+      if (nextIdx === idx) return;
+      if (nextIdx > idx) grid.insertBefore(card, sibs[nextIdx].nextSibling);
+      else grid.insertBefore(card, sibs[nextIdx]);
+      saveOrder();
+      handle.focus();
+    });
+
+    handle.addEventListener('pointerdown', e => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault();
+      dragging = card;
+      card.classList.add('vai-dragging');
+      handle.setPointerCapture(e.pointerId);
+
+      const onMove = ev => {
+        if (!dragging) return;
+        const hit = document.elementsFromPoint(ev.clientX, ev.clientY).find(el => el.classList && el.classList.contains('chart-card') && el.parentElement === grid && el !== dragging);
+        if (dropTarget && dropTarget !== hit) { dropTarget.classList.remove('vai-drop-target'); dropTarget = null; }
+        if (hit) { dropTarget = hit; hit.classList.add('vai-drop-target'); }
+      };
+      const onUp = () => {
+        handle.removeEventListener('pointermove', onMove);
+        handle.removeEventListener('pointerup', onUp);
+        handle.removeEventListener('pointercancel', onUp);
+        if (dragging) dragging.classList.remove('vai-dragging');
+        if (dropTarget && dragging && dropTarget !== dragging) {
+          dropTarget.classList.remove('vai-drop-target');
+          const sibs = Array.from(grid.querySelectorAll(':scope > .chart-card'));
+          const fromIdx = sibs.indexOf(dragging);
+          const toIdx = sibs.indexOf(dropTarget);
+          if (fromIdx < toIdx) grid.insertBefore(dragging, dropTarget.nextSibling);
+          else grid.insertBefore(dragging, dropTarget);
+          saveOrder();
+        }
+        dragging = null;
+        dropTarget = null;
+      };
+      handle.addEventListener('pointermove', onMove);
+      handle.addEventListener('pointerup', onUp);
+      handle.addEventListener('pointercancel', onUp);
+    });
+  });
 }
 
 /* ---------- Navigation & Sliding Indicator ---------- */
@@ -1750,6 +1991,11 @@ async function loadDashboard() {
       </div>
     </div>` : ''}`;
   el.querySelectorAll('.kpi-val').forEach(v => animateCounter(v, parseFloat(v.dataset.target || 0), v.dataset.suffix, parseInt(v.dataset.dec || 0)));
+  el.querySelectorAll('.charts-grid > .chart-card').forEach((c, idx) => {
+    c.classList.add('vai-stagger');
+    c.style.setProperty('--stagger-i', idx);
+  });
+  initSortableCharts(el.querySelector('.charts-grid'));
   const qcnf = document.getElementById('quick-college-name-form');
   if (qcnf) qcnf.onsubmit = async e => {
     e.preventDefault();

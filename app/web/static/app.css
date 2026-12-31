@@ -2255,3 +2255,354 @@
       contain: layout style paint;
     }
   }
+
+  /* =====================================================================
+     VAI MOTION & INTERACTION SYSTEM
+     Cohesive zero-dependency implementation inspired by:
+     - Bézier Easing (tuned timing curves)
+     - NumberFlow (rolling odometer KPI digits)
+     - Magic UI & Liquid Glass React (subtle cursor rim refraction)
+     - Motion (layoutId sliding tab pills & spring nav glide)
+     - Animate UI & Affect UI (calm tactile micro-interactions)
+     - dnd kit (accessible sortable dashboard chart cards)
+     ===================================================================== */
+  :root {
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+    --ease-spring: cubic-bezier(0.34, 1.42, 0.64, 1);
+    --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+    --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+    --ease-emphasis: cubic-bezier(0.16, 1, 0.3, 1);
+    --dur-fast: 140ms;
+    --dur-base: 220ms;
+    --dur-slow: 420ms;
+    --dur-modal: 240ms;
+  }
+
+  /* --- Magic UI + Liquid Glass React: Subtle Pointer-Reactive Rim Sheen --- */
+  .glass-hover,
+  .kpi-card,
+  .entity-card,
+  .chart-card {
+    position: relative;
+    overflow: hidden;
+  }
+  .glass-hover::after,
+  .kpi-card::after,
+  .entity-card::after,
+  .chart-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+      260px circle at var(--mx, 50%) var(--my, 50%),
+      rgba(125, 211, 252, 0.13),
+      rgba(52, 211, 153, 0.05) 38%,
+      transparent 72%
+    );
+    transition: opacity var(--dur-base) var(--ease-out);
+    z-index: 0;
+  }
+  [data-theme="light"] .glass-hover::after,
+  [data-theme="light"] .kpi-card::after,
+  [data-theme="light"] .entity-card::after,
+  [data-theme="light"] .chart-card::after {
+    background: radial-gradient(
+      240px circle at var(--mx, 50%) var(--my, 50%),
+      rgba(37, 99, 235, 0.08),
+      rgba(16, 185, 129, 0.04) 40%,
+      transparent 72%
+    );
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .glass-hover:hover::after,
+    .kpi-card:hover::after,
+    .entity-card:hover::after,
+    .chart-card:hover::after {
+      opacity: 1;
+    }
+  }
+  .glass-hover > *,
+  .kpi-card > *,
+  .entity-card > *,
+  .chart-card > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Subtle top inner specular highlight on KPI & chart cards */
+  .kpi-card {
+    transition: transform var(--dur-base) var(--ease-emphasis),
+                background var(--dur-base) var(--ease-out),
+                border-color var(--dur-base) var(--ease-out),
+                box-shadow var(--dur-base) var(--ease-out);
+  }
+  .kpi-card:hover .kpi-ico {
+    transform: translateY(-1px) scale(1.06);
+    border-color: rgba(56, 189, 248, 0.34);
+    color: var(--cyan);
+  }
+  .kpi-ico {
+    transition: transform var(--dur-base) var(--ease-spring),
+                border-color var(--dur-base) var(--ease-out),
+                color var(--dur-base) var(--ease-out);
+  }
+
+  /* --- NumberFlow: Crisp Odometer / Slot-Digit KPI Counter --- */
+  .vai-nf {
+    display: inline-flex;
+    align-items: baseline;
+    font-variant-numeric: tabular-nums;
+    direction: ltr;
+    unicode-bidi: isolate;
+    line-height: 1.15;
+  }
+  .vai-nf-slot {
+    display: inline-block;
+    height: 1.15em;
+    overflow: hidden;
+    vertical-align: bottom;
+    contain: content;
+  }
+  .vai-nf-reel {
+    display: flex;
+    flex-direction: column;
+    transform: translate3d(0, 0, 0);
+    transition: transform 680ms var(--ease-emphasis);
+    will-change: transform;
+  }
+  .vai-nf-d {
+    display: block;
+    height: 1.15em;
+    line-height: 1.15em;
+    text-align: center;
+  }
+  .vai-nf-sep,
+  .vai-nf-suf {
+    display: inline-block;
+    line-height: 1.15em;
+  }
+  .vai-nf-suf {
+    font-size: 0.78em;
+    margin-inline-start: 1px;
+    opacity: 0.85;
+  }
+
+  /* --- Motion: Spring-Glide Nav Indicator & Micro-Interactions --- */
+  .nav-indicator {
+    transition: transform 320ms var(--ease-emphasis), opacity var(--dur-fast) var(--ease-out);
+    will-change: transform;
+  }
+  .nav-item svg {
+    transition: transform var(--dur-base) var(--ease-spring), color var(--dur-fast) var(--ease-out);
+  }
+  .nav-item:hover svg {
+    transform: translateY(-0.5px) scale(1.06);
+  }
+  .nav-item:active {
+    transform: scale(0.975);
+  }
+  .nav-item.active svg {
+    transform: scale(1.05);
+  }
+
+  /* --- Motion layoutId: Sliding Glass Pill Inside .tabs --- */
+  .tabs {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs .tab-btn {
+    position: relative;
+    z-index: 1;
+    transition: color var(--dur-fast) var(--ease-out),
+                transform var(--dur-fast) var(--ease-snappy),
+                background var(--dur-fast) var(--ease-out);
+    white-space: nowrap;
+  }
+  .tabs .tab-btn:active {
+    transform: scale(0.965);
+  }
+  .tabs.has-pill .tab-btn.active {
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+  }
+  .vai-tab-pill {
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    left: 0;
+    border-radius: 999px;
+    pointer-events: none;
+    z-index: 0;
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    transform: translate3d(0, 0, 0);
+    transition: transform 280ms var(--ease-emphasis),
+                width 280ms var(--ease-emphasis),
+                opacity var(--dur-fast) var(--ease-out);
+    will-change: transform, width;
+  }
+  [data-theme="light"] .vai-tab-pill {
+    background: rgba(255, 255, 255, 0.94);
+    border-color: #ffffff;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.09);
+  }
+
+  /* --- Animate UI: Crisp Button, Modal & Toast Choreography --- */
+  .btn {
+    transition: transform var(--dur-fast) var(--ease-snappy),
+                background var(--dur-fast) var(--ease-out),
+                border-color var(--dur-fast) var(--ease-out),
+                box-shadow var(--dur-base) var(--ease-out);
+  }
+  .btn:active {
+    transform: scale(0.965);
+  }
+
+  .modal-backdrop.open {
+    animation: fadeIn 180ms var(--ease-out) both;
+  }
+  .modal-backdrop.open .modal-box {
+    animation: vaiModalIn var(--dur-modal) var(--ease-emphasis) both;
+  }
+  .modal-backdrop.closing {
+    display: flex;
+    animation: vaiFadeOut 150ms var(--ease-exit) forwards;
+    pointer-events: none;
+  }
+  .modal-backdrop.closing .modal-box {
+    animation: vaiModalOut 150ms var(--ease-exit) forwards;
+  }
+  @keyframes vaiModalIn {
+    from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.965); }
+    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  }
+  @keyframes vaiModalOut {
+    from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    to { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.97); }
+  }
+  @keyframes vaiFadeOut {
+    from { opacity: 1; }
+    to { opacity: 0; }
+  }
+
+  .toast {
+    animation: vaiToastIn 260ms var(--ease-emphasis) both;
+    will-change: transform, opacity;
+  }
+  .toast.leaving {
+    animation: vaiToastOut 200ms var(--ease-exit) forwards;
+    pointer-events: none;
+  }
+  @keyframes vaiToastIn {
+    from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.96); }
+    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  }
+  @keyframes vaiToastOut {
+    from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    to { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.95); }
+  }
+
+  /* Subtle React Bits / Affect UI page & row settle */
+  .page.active {
+    animation: pageIn 240ms var(--ease-emphasis) both;
+  }
+  .vai-stagger {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+    animation: cardIn 320ms var(--ease-emphasis) forwards;
+    animation-delay: calc(min(var(--stagger-i, 0), 8) * 38ms);
+  }
+
+  /* --- dnd kit-Inspired Sortable Dashboard Chart Cards --- */
+  .chart-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .vai-drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    cursor: grab;
+    opacity: 0.45;
+    flex-shrink: 0;
+    touch-action: none;
+    transition: opacity var(--dur-fast) var(--ease-out),
+                background var(--dur-fast) var(--ease-out),
+                color var(--dur-fast) var(--ease-out),
+                border-color var(--dur-fast) var(--ease-out);
+  }
+  .chart-card:hover .vai-drag-handle,
+  .vai-drag-handle:focus-visible {
+    opacity: 1;
+    color: var(--text-2);
+    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--border);
+  }
+  [data-theme="light"] .chart-card:hover .vai-drag-handle,
+  [data-theme="light"] .vai-drag-handle:focus-visible {
+    background: rgba(15, 23, 42, 0.05);
+  }
+  .vai-drag-handle:active { cursor: grabbing; }
+  .chart-card.vai-dragging {
+    opacity: 0.88;
+    transform: scale(1.02);
+    border-color: rgba(56, 189, 248, 0.48) !important;
+    box-shadow: 0 24px 56px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    z-index: 20;
+    transition: none;
+  }
+  .chart-card.vai-drop-target {
+    border-color: rgba(56, 189, 248, 0.55) !important;
+    background: rgba(56, 189, 248, 0.07) !important;
+  }
+  [data-theme="light"] .chart-card.vai-drop-target {
+    background: rgba(37, 99, 235, 0.06) !important;
+  }
+
+  /* --- Affect UI: Respect Reduced Motion Cleanly --- */
+  @media (prefers-reduced-motion: reduce) {
+    .glass-hover::after,
+    .kpi-card::after,
+    .entity-card::after,
+    .chart-card::after {
+      display: none !important;
+    }
+    .vai-stagger {
+      opacity: 1 !important;
+      transform: none !important;
+      animation: none !important;
+    }
+    .vai-nf-reel {
+      transition: none !important;
+    }
+    .vai-tab-pill,
+    .nav-indicator {
+      transition: none !important;
+    }
+    .modal-backdrop.open .modal-box,
+    .modal-backdrop.closing .modal-box,
+    .toast,
+    .toast.leaving {
+      animation: none !important;
+    }
+  }
