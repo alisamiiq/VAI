@@ -2258,13 +2258,32 @@
       border-color: var(--arch-border-strong) !important;
       box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55) !important;
     }
-    .mobile-topbar {
+    #app-shell .mobile-topbar,
+    #app-shell.student-app .mobile-topbar {
+      position: relative !important;
+      z-index: 40 !important;
+      min-height: 52px !important;
+      padding: 8px 12px !important;
+      gap: 10px !important;
       background: var(--arch-surface) !important;
       border: 1px solid var(--arch-border) !important;
       backdrop-filter: none !important;
       -webkit-backdrop-filter: none !important;
       box-shadow: var(--arch-shadow) !important;
       border-radius: 14px !important;
+    }
+    #app-shell .mobile-topbar .btn,
+    #app-shell.student-app .mobile-topbar .btn {
+      min-height: 36px;
+      min-width: 36px;
+      border-radius: 9px !important;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #app-shell .mobile-topbar .btn:hover,
+    #app-shell.student-app .mobile-topbar .btn:hover {
+      background: var(--arch-surface-hover) !important;
     }
   }
 
