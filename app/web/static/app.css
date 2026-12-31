@@ -2182,35 +2182,92 @@
 
   /* =====================================================================
      unslop Architectural Refresh — Dashboard & Workspace Shell
-     Crisp surfaces, stepped elevation, non-pill controls, strong figure hierarchy
+     Solid opaque sidebar (zero bleed/overlap), crisp surfaces, refined hierarchy
      ===================================================================== */
   :root {
-    --arch-surface: #0f141e;
-    --arch-surface-hover: #141a27;
-    --arch-border: rgba(255, 255, 255, 0.09);
+    --arch-bg: #0a0e16;
+    --arch-surface: #111722;
+    --arch-surface-elevated: #151c2a;
+    --arch-surface-hover: #171f2e;
+    --arch-border: rgba(255, 255, 255, 0.085);
     --arch-border-strong: rgba(255, 255, 255, 0.16);
-    --arch-shadow: 0 1px 2px rgba(0, 0, 0, 0.32), 0 8px 24px rgba(0, 0, 0, 0.18);
+    --arch-shadow: 0 1px 2px rgba(0, 0, 0, 0.36), 0 8px 24px rgba(0, 0, 0, 0.18);
   }
   [data-theme="light"] {
+    --arch-bg: #f3f5f8;
     --arch-surface: #ffffff;
+    --arch-surface-elevated: #ffffff;
     --arch-surface-hover: #f8fafc;
     --arch-border: #e2e8f0;
     --arch-border-strong: #cbd5e1;
-    --arch-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.03);
+    --arch-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 18px rgba(15, 23, 42, 0.04);
   }
 
-  /* Clean architectural sidebar (replaces floating 28px bubble + 999px pills) */
-  .sidebar {
-    border-radius: 14px !important;
-    margin: 12px !important;
-    height: calc(100dvh - 24px) !important;
-    padding: 18px 12px 14px !important;
+  /* Calm high-contrast canvas behind cards */
+  body, #app-shell, #app-shell.student-app {
+    background: var(--arch-bg) !important;
+  }
+
+  /* Solid Opaque Sidebar — ALL roles (fixes transparent student-app bleed!) */
+  #app-shell .sidebar,
+  #app-shell.student-app .sidebar {
     background: var(--arch-surface) !important;
     border: 1px solid var(--arch-border) !important;
     box-shadow: var(--arch-shadow) !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    border-radius: 16px !important;
+    padding: 18px 12px 14px !important;
   }
+
+  /* Desktop layout only: never override mobile fixed drawer margin/height! */
+  @media (min-width: 901px) {
+    #app-shell .sidebar,
+    #app-shell.student-app .sidebar {
+      position: relative !important;
+      margin: 14px !important;
+      height: calc(100dvh - 28px) !important;
+      flex-shrink: 0 !important;
+      width: 248px !important;
+    }
+    #app-shell .main-stage,
+    #app-shell.student-app .main-stage {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+  }
+
+  /* Mobile drawer only: crisp opaque slide-over panel with strong backdrop */
+  @media (max-width: 900px) {
+    .drawer-backdrop {
+      background: rgba(5, 8, 15, 0.62) !important;
+    }
+    [data-theme="light"] .drawer-backdrop {
+      background: rgba(15, 23, 42, 0.34) !important;
+    }
+    #app-shell .sidebar,
+    #app-shell.student-app .sidebar {
+      position: fixed !important;
+      top: calc(8px + env(safe-area-inset-top)) !important;
+      bottom: calc(8px + env(safe-area-inset-bottom)) !important;
+      margin: 0 !important;
+      height: auto !important;
+      width: min(286px, 84vw) !important;
+      z-index: 55 !important;
+      background: var(--arch-surface-elevated) !important;
+      border-color: var(--arch-border-strong) !important;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55) !important;
+    }
+    .mobile-topbar {
+      background: var(--arch-surface) !important;
+      border: 1px solid var(--arch-border) !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      box-shadow: var(--arch-shadow) !important;
+      border-radius: 14px !important;
+    }
+  }
+
   .nav-indicator {
     height: 36px !important;
     border-radius: 9px !important;
@@ -2233,7 +2290,7 @@
   [data-theme="light"] .nav-item.active { color: #1d4ed8 !important; }
   .user-pill {
     border-radius: 12px !important;
-    background: rgba(255, 255, 255, 0.03) !important;
+    background: rgba(255, 255, 255, 0.035) !important;
     border: 1px solid var(--arch-border) !important;
     box-shadow: none !important;
   }
@@ -2261,7 +2318,7 @@
     background: #2563eb !important;
     border: 1px solid rgba(255, 255, 255, 0.12) !important;
     color: #ffffff !important;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2) !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22) !important;
   }
   .btn-primary:hover { background: #1d4ed8 !important; transform: none !important; }
   .btn-emerald {
@@ -2297,7 +2354,7 @@
     color: #1d4ed8 !important;
   }
 
-  /* Dashboard (#page-dashboard) — Sharp Hierarchy, Zero Mushy Glass */
+  /* Dashboard (#page-dashboard) — Refined Elevated Hierarchy */
   #page-dashboard { gap: 18px !important; }
   #page-dashboard .hero-banner {
     padding: 6px 2px 16px !important;
@@ -2305,7 +2362,7 @@
     margin-bottom: 2px;
   }
   #page-dashboard .page-title {
-    font-size: 28px !important;
+    font-size: 27px !important;
     font-weight: 700 !important;
     line-height: 1.25 !important;
     color: var(--text) !important;
@@ -2319,9 +2376,12 @@
     border-radius: 14px !important;
     background: var(--arch-surface) !important;
     border: 1px solid var(--arch-border) !important;
-    box-shadow: var(--arch-shadow) !important;
+    box-shadow: var(--arch-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+  }
+  [data-theme="light"] #page-dashboard .glass:not(.sidebar):not(.mobile-topbar):not(.modal-box) {
+    box-shadow: var(--arch-shadow) !important;
   }
   #page-dashboard .glass-hover:hover {
     background: var(--arch-surface-hover) !important;
@@ -2329,7 +2389,7 @@
     transform: translateY(-1px) !important;
   }
 
-  /* Dashboard Stat Cards: Clean Numbers-First Layout */
+  /* Dashboard Stat Cards: Clean Numbers-First with Subtle Semantic Dot */
   #page-dashboard .kpi-grid { gap: 14px !important; }
   #page-dashboard .kpi-card {
     padding: 20px 22px !important;
@@ -2338,27 +2398,47 @@
     flex-direction: column;
     justify-content: space-between;
     min-height: 112px;
-    border-top: 2px solid var(--kpi-c, var(--cyan)) !important;
   }
   #page-dashboard .kpi-label {
-    font-size: 12.5px !important;
+    font-size: 12.8px !important;
     font-weight: 500 !important;
     color: var(--muted) !important;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  #page-dashboard .kpi-label > span:first-child {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #page-dashboard .kpi-label > span:first-child::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--kpi-c, var(--cyan));
+    flex-shrink: 0;
   }
   #page-dashboard .kpi-ico {
     width: 28px !important;
     height: 28px !important;
     border-radius: 8px !important;
-    background: transparent !important;
-    border: none !important;
-    color: var(--kpi-c, var(--muted)) !important;
-    opacity: 0.85;
+    background: rgba(255, 255, 255, 0.04) !important;
+    border: 1px solid var(--arch-border) !important;
+    color: var(--muted) !important;
+  }
+  [data-theme="light"] #page-dashboard .kpi-ico {
+    background: #f8fafc !important;
+    border-color: #e2e8f0 !important;
+    color: #64748b !important;
   }
   #page-dashboard .kpi-val {
     font-size: 32px !important;
     font-weight: 700 !important;
     line-height: 1.1 !important;
-    margin-top: 12px !important;
+    margin-top: 14px !important;
     color: var(--text) !important;
     font-variant-numeric: tabular-nums;
   }
@@ -2391,7 +2471,8 @@
   @media (max-width: 720px) {
     #page-dashboard .page-title { font-size: 23px !important; }
     #page-dashboard .kpi-card { padding: 16px !important; min-height: 98px; }
-    #page-dashboard .kpi-val { font-size: 26px !important; margin-top: 8px !important; }
+    #page-dashboard .kpi-val { font-size: 26px !important; margin-top: 10px !important; }
   }
+
 
 
