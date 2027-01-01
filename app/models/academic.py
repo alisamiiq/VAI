@@ -195,3 +195,44 @@ class DepartmentMaterial(TimestampMixin, Base):
 
     department: Mapped[Department] = relationship(lazy="joined")
     subject: Mapped[Subject | None] = relationship(lazy="joined")
+
+
+class Exam(TimestampMixin, Base):
+    """Scheduled exam with scope caption and optional attached study file."""
+
+    __tablename__ = "exams"
+    __table_args__ = (
+        Index("ix_exams_college_date", "college_id", "exam_date"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    college_id: Mapped[int | None] = mapped_column(ForeignKey("colleges.id", ondelete="CASCADE"), index=True)
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id", ondelete="CASCADE"), index=True)
+    section_id: Mapped[int | None] = mapped_column(ForeignKey("sections.id", ondelete="CASCADE"), index=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False, index=True)
+    instructor_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    instructor_name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    exam_type: Mapped[str] = mapped_column(String(24), default="quiz", nullable=False)
+    exam_type_custom: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="scheduled", nullable=False)
+    status_note: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    exam_date: Mapped[dt.date] = mapped_column(Date, nullable=False, index=True)
+    start_time: Mapped[dt.time] = mapped_column(Time, nullable=False)
+    end_time: Mapped[dt.time | None] = mapped_column(Time)
+    room: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    scope_from: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    scope_to: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    caption: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    attachment_filename: Mapped[str | None] = mapped_column(String(255))
+    attachment_mime: Mapped[str | None] = mapped_column(String(120))
+    attachment_size: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    attachment_content: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    downloads_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_by_name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+
+    subject: Mapped[Subject] = relationship(lazy="joined")
+    department: Mapped[Department | None] = relationship(lazy="joined")
+    section: Mapped[Section | None] = relationship(lazy="joined")
+

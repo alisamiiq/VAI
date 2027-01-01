@@ -12,6 +12,7 @@ from app.services.auth_service import AuthService
 from app.services.backup_service import BackupService
 from app.services.base import MemoryTokenStore, ServiceContext, TokenStore
 from app.services.dashboard_service import DashboardService
+from app.services.exam_service import ExamService
 from app.services.lecture_service import LectureService
 from app.services.material_service import MaterialService
 from app.services.notification_service import NotificationService
@@ -44,6 +45,7 @@ class ServiceContainer:
         self.subjects = SubjectService(self.ctx)
         self.students = StudentService(self.ctx)
         self.lectures = LectureService(self.ctx)
+        self.exams = ExamService(self.ctx)
         self.materials = MaterialService(self.ctx)
         self.platform = PlatformService(self.ctx)
         self.attendance = AttendanceService(self.ctx)

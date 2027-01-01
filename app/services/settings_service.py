@@ -189,7 +189,7 @@ class SettingsService(BaseService):
         """Selectively clean up test/trial data strictly within the caller's tenant scope."""
         from sqlalchemy import and_, delete, func, or_, update
         from app.models import (
-            Attendance, AuditLog, Department, DepartmentMaterial, Lecture,
+            Attendance, AuditLog, Department, DepartmentMaterial, Exam, Lecture,
             Notification, NotificationRead, PushSubscription, Role, Section,
             Student, Subject, TelegramLink, User, UserSession, section_subjects,
         )
@@ -266,6 +266,8 @@ class SettingsService(BaseService):
                 if subj_ids:
                     s.execute(delete(section_subjects).where(section_subjects.c.subject_id.in_(subj_ids)))
                 mat_n = int(s.execute(delete(DepartmentMaterial).where(DepartmentMaterial.department_id.in_(dept_ids))).rowcount or 0) if dept_ids else 0
+                exam_pred = (Exam.college_id == col_id) if col_id is not None else Exam.college_id.is_(None)
+                exam_n = int(s.execute(delete(Exam).where(exam_pred)).rowcount or 0)
                 for did in dept_ids:
                     s.execute(delete(Setting).where(or_(
                         Setting.key.like(f"sched:d:{did}:%"),
@@ -310,6 +312,7 @@ class SettingsService(BaseService):
                     "subjects": subj_n,
                     "students": stu_n,
                     "lectures": lec_n,
+                    "exams": exam_n,
                     "attendance": att_n,
                     "materials": mat_n,
                     "notifications": notif_n,

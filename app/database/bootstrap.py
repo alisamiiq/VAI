@@ -100,6 +100,10 @@ def _ensure_stage_and_timing_columns(db: Database) -> None:
         ("students", "face_descriptor", "TEXT"),
         ("students", "qr_payload", "VARCHAR(128)"),
         ("lectures", "attendance_timing", "VARCHAR(16) NOT NULL DEFAULT ''"),
+        ("exams", "exam_type", "VARCHAR(24) NOT NULL DEFAULT 'quiz'"),
+        ("exams", "exam_type_custom", "VARCHAR(80) NOT NULL DEFAULT ''"),
+        ("exams", "status", "VARCHAR(24) NOT NULL DEFAULT 'scheduled'"),
+        ("exams", "status_note", "VARCHAR(300) NOT NULL DEFAULT ''"),
     ]
     for tbl, col, col_def in stmts:
         try:

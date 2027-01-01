@@ -1260,6 +1260,79 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                         self._send_json({"ok": True})
                         return
 
+            # ---- Exams (الامتحانات) ----
+            if res == "exams":
+                def _decode_opt_file(body: dict) -> tuple[str, bytes] | None:
+                    raw_b64 = str(body.get("file_b64") or "").strip()
+                    if not raw_b64:
+                        return None
+                    if "," in raw_b64 and raw_b64.startswith("data:"):
+                        raw_b64 = raw_b64.split(",", 1)[1]
+                    try:
+                        raw_bytes = base64.b64decode(raw_b64)
+                    except Exception:
+                        raise ValidationError("بيانات الملف غير صالحة.", field="file") from None
+                    return (str(body.get("filename") or "exam_material.pdf"), raw_bytes)
+
+                if method == "GET" and len(parts) == 2:
+                    self._send_json(services.exams.list_exams(
+                        search=qs.get("search", ""),
+                        subject_id=_parse_int(qs.get("subject_id")),
+                        section_id=_parse_int(qs.get("section_id")),
+                        instructor_user_id=_parse_int(qs.get("instructor_user_id")),
+                        exam_type=qs.get("exam_type", ""),
+                        time_scope=qs.get("scope", "all"),
+                    ))
+                    return
+                if method == "GET" and len(parts) == 3 and parts[2] == "form-options":
+                    self._send_json(services.exams.form_options())
+                    return
+                if method == "POST" and len(parts) == 2:
+                    b = self._read_json(max_bytes=14 * 1024 * 1024)
+                    exam = services.exams.save_exam(None, b, attachment=_decode_opt_file(b))
+                    self._send_json(exam, status=201)
+                    return
+                if len(parts) >= 3 and (eid := _parse_int(parts[2])) is not None:
+                    if method == "PUT" and len(parts) == 3:
+                        b = self._read_json(max_bytes=14 * 1024 * 1024)
+                        exam = services.exams.save_exam(
+                            eid, b,
+                            attachment=_decode_opt_file(b),
+                            remove_attachment=bool(b.get("remove_attachment")),
+                        )
+                        self._send_json(exam)
+                        return
+                    if method == "DELETE" and len(parts) == 3:
+                        services.exams.delete_exam(eid)
+                        self._send_json({"ok": True})
+                        return
+                    if method == "POST" and len(parts) == 4 and parts[3] == "status":
+                        b = self._read_json()
+                        exam = services.exams.set_exam_status(
+                            eid,
+                            str(b.get("status") or ""),
+                            str(b.get("note") or ""),
+                        )
+                        self._send_json(exam)
+                        return
+                    if len(parts) == 4 and parts[3] == "attachment":
+                        if method == "GET":
+                            fname, mime, raw = services.exams.download_attachment(eid)
+                            self._send_bytes(raw, mime or "application/pdf", filename=fname)
+                            return
+                        if method == "POST":
+                            b = self._read_json(max_bytes=14 * 1024 * 1024)
+                            att = _decode_opt_file(b)
+                            if att is None:
+                                raise ValidationError("يرجى اختيار ملف للرفع.", field="file")
+                            exam = services.exams.upload_attachment(eid, att[0], att[1])
+                            self._send_json(exam)
+                            return
+                        if method == "DELETE":
+                            exam = services.exams.delete_attachment(eid)
+                            self._send_json(exam)
+                            return
+
             # ---- College Accounts Platform (Developer Console) ----
             if res == "platform":
                 sub = parts[2] if len(parts) > 2 else ""

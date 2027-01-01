@@ -52,6 +52,7 @@ const ICONS = {
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
   trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
   face: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="9" cy="10" r="1"/><circle cx="15" cy="10" r="1"/><path d="M9 15c.8 1 2 1.5 3 1.5s2.2-.5 3-1.5"/>',
+  exam: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4.5h6a1 1 0 0 0 1-1V3a1 1 0 0 0-1-1H9a1 1 0 0 0-1 1v.5a1 1 0 0 0 1 1z"/><path d="M9 11h6M9 15l2 2 4-4"/>',
 };
 function icon(name, size = 18) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
@@ -820,6 +821,7 @@ const NAV_SPECS = [
   ['students', 'Students', 'students', () => !state.user?.is_platform_developer && hasPerm('manage_students')],
   ['materials', 'Materials', 'materials', () => !state.user?.is_platform_developer],
   ['schedules', 'Schedules', 'lectures', () => !state.user?.is_platform_developer],
+  ['exams', 'Exams', 'exam', () => !state.user?.is_platform_developer],
   ['subjects', 'Subjects', 'subjects', () => !state.user?.is_platform_developer && hasAny('manage_subjects','view_assigned_subjects','view_department_data')],
   ['lectures', 'Lectures', 'lectures', () => !state.user?.is_platform_developer && hasAny('manage_lectures','manage_assigned_lectures','record_attendance','view_department_data')],
   ['attendance', 'Attendance', 'attendance', () => !state.user?.is_platform_developer && hasAny('record_attendance','view_attendance','manage_attendance','view_own_attendance','view_own_records')],
@@ -992,7 +994,7 @@ function navigate(key, opts = {}) {
 
   const loaders = {
     dashboard: loadDashboard, colleges: loadColleges, master: loadMaster,
-    departments: loadDepartments, students: loadStudents, materials: loadMaterials, schedules: loadSchedules, subjects: loadSubjects,
+    departments: loadDepartments, students: loadStudents, materials: loadMaterials, schedules: loadSchedules, exams: loadExams, subjects: loadSubjects,
     lectures: loadLectures, attendance: loadAttendance, reports: loadReports, notifications: loadNotifications, accounts: loadAccounts, settings: loadSettings,
   };
   loaders[key]?.();
@@ -1725,11 +1727,12 @@ async function loadDashboard() {
     const ar = state.lang === 'ar';
     let profHTML = `<div class="glass" style="padding:28px"><div class="section-title">${ar ? 'حضورك الشخصي' : 'Your Attendance'}</div><p class="muted" style="margin-top:6px">${ar ? 'افتح قسم الحضور من القائمة الجانبية لعرض سجلاتك.' : 'Open the Attendance tab in the sidebar to view your attendance history.'}</p></div>`;
     try {
-      const [p, mats, mySched, inboxData] = await Promise.all([
+      const [p, mats, mySched, inboxData, upExams] = await Promise.all([
         api('/students/me/profile'),
         api('/materials').catch(() => []),
         api('/schedules').catch(() => null),
         api('/notifications/inbox').catch(() => ({ items: [], unread_count: 0, my_devices: 0 })),
+        api('/exams?scope=upcoming').catch(() => []),
       ]);
       setUnreadBadge(inboxData?.unread_count || 0);
       const s = p.student, st = p.stats;
@@ -1853,6 +1856,59 @@ async function loadDashboard() {
         </div>
       </div>`;
       const instSub = [s.department, s.stage, s.section].filter(Boolean).join(' · ');
+      const examsDashHTML = (upExams && upExams.length) ? `<div class="glass stu-card-pad stu-sec-anim" style="animation-delay:175ms">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px">
+          <div class="section-title" style="display:flex;align-items:center;gap:7px">${icon('exam', 17)}<span>${ar ? `الامتحانات القادمة (${upExams.length})` : `Upcoming Exams (${upExams.length})`}</span></div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="navigate('exams')">${ar ? 'عرض الكل' : 'View All'}</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:9px">
+          ${upExams.slice(0, 4).map(ex => {
+            const eff = ex.effective_status || (ex.is_past ? 'ended' : 'scheduled');
+            const typeLbl = ar ? (ex.exam_type_label_ar || 'كوز') : (ex.exam_type_label_en || 'Quiz');
+            const typeCls = ex.exam_type === 'midterm' ? 't-midterm' : (ex.exam_type === 'custom' ? 't-custom' : 't-quiz');
+            let whenBadge = '';
+            if (eff === 'in_progress') {
+              whenBadge = `<span class="badge b-present"><span class="exam-live-dot" aria-hidden="true"></span>${ar ? 'جاري الآن' : 'In Progress'}</span>`;
+            } else if (eff === 'cancelled') {
+              whenBadge = `<span class="badge b-absent">${ar ? 'امتحان ملغي' : 'Cancelled'}</span>`;
+            } else if (eff === 'postponed') {
+              whenBadge = `<span class="badge b-warning">${ar ? 'امتحان مؤجل' : 'Postponed'}</span>`;
+            } else if (eff === 'ended') {
+              whenBadge = `<span class="badge b-closed">${ar ? 'امتحان منتهي' : 'Ended'}</span>`;
+            } else if (ex.is_today) {
+              whenBadge = `<span class="badge b-warning">${ar ? 'اليوم' : 'Today'}</span>`;
+            } else if (ex.days_until === 1) {
+              whenBadge = `<span class="badge b-warning">${ar ? 'غداً' : 'Tomorrow'}</span>`;
+            } else {
+              whenBadge = `<span class="badge b-scheduled">${ar ? `بعد ${ex.days_until} يوم` : `In ${ex.days_until}d`}</span>`;
+            }
+            const rowCls = `exam-dash-row${eff === 'in_progress' ? ' is-live' : ''}${eff === 'postponed' ? ' is-postponed' : ''}`;
+            const rangeText = (ex.scope_from || ex.scope_to)
+              ? `${ex.scope_from ? `${ar ? 'من' : 'From'}: ${esc(ex.scope_from)}` : ''}${ex.scope_from && ex.scope_to ? ' ← ' : ''}${ex.scope_to ? `${ar ? 'إلى' : 'To'}: ${esc(ex.scope_to)}` : ''}`
+              : '';
+            return `<div class="${rowCls}">
+              <div style="min-width:0;flex:1">
+                <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+                  <b style="font-size:13.5px">${esc(ex.title)}</b>
+                  <span class="exam-type-pill ${typeCls}">${esc(typeLbl)}</span>
+                  <span class="badge b-active">${esc(ex.subject)}</span>
+                  ${whenBadge}
+                </div>
+                <div class="muted" style="font-size:12px;margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                  <span>${esc(ar ? ex.day_name_ar : ex.day_name_en)} · <span class="mono">${esc(ex.exam_date)}</span></span>
+                  <span>· ${_fmt12h(ex.start_time)}${ex.effective_end_time ? ` - ${_fmt12h(ex.effective_end_time)}` : ''}</span>
+                  ${ex.room ? `<span>· ${icon('pin', 12)} ${esc(ex.room)}</span>` : ''}
+                  ${ex.instructor_name ? `<span>· ${esc(ex.instructor_name)}</span>` : ''}
+                </div>
+                ${(eff === 'postponed' || eff === 'cancelled') && ex.status_note ? `<div style="font-size:12px;margin-top:4px;color:var(--amber);font-weight:600">${esc(ex.status_note)}</div>` : ''}
+                ${rangeText ? `<div style="font-size:12px;margin-top:4px;color:var(--cyan);font-weight:600">${rangeText}</div>` : ''}
+                ${ex.caption ? `<div class="muted" style="font-size:12px;margin-top:3px">${esc(ex.caption.length > 140 ? ex.caption.slice(0, 140) + '…' : ex.caption)}</div>` : ''}
+              </div>
+              ${ex.has_attachment ? `<a class="btn btn-primary btn-sm" style="flex-shrink:0" href="/api/exams/${ex.id}/attachment" download="${esc(ex.attachment_filename)}">${icon('download', 14)} <span>${ar ? 'ملف المادة' : 'Material'}</span></a>` : ''}
+            </div>`;
+          }).join('')}
+        </div>
+      </div>` : '';
       profHTML = `
         ${urgentHTML}
         ${pushBarHTML}
@@ -1867,6 +1923,7 @@ async function loadDashboard() {
         <div class="vai-dev-stu-wrap stu-sec-anim" style="animation-delay:145ms">
           ${devCreditHTML()}
         </div>
+        ${examsDashHTML}
         ${recAbsHTML}
         <div class="split-2">
           <div class="glass stu-card-pad stu-sec-anim" style="animation-delay:200ms">
@@ -2611,6 +2668,618 @@ async function delMaterial(id) {
     if (state.page === 'departments') loadDepartments();
     else loadMaterials();
   } catch (e) { toast(e.message, 'error'); }
+}
+
+/* ---------- Exams Section (الامتحانات) ---------- */
+function _examWeekdayLabel(isoDate, ar) {
+  const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (Number.isNaN(d.getTime())) return '';
+  const arDays = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  const enDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  return ar ? arDays[d.getDay()] : enDays[d.getDay()];
+}
+
+function _examTypeBadge(ex, ar) {
+  const lbl = ar ? (ex.exam_type_label_ar || 'كوز') : (ex.exam_type_label_en || 'Quiz');
+  const cls = ex.exam_type === 'midterm' ? 't-midterm' : (ex.exam_type === 'custom' ? 't-custom' : 't-quiz');
+  return `<span class="exam-type-pill ${cls}">${esc(lbl)}</span>`;
+}
+
+function _examStatusBadge(ex, ar) {
+  const eff = ex.effective_status || (ex.is_past ? 'ended' : 'scheduled');
+  if (eff === 'in_progress') {
+    return `<span class="badge b-present"><span class="exam-live-dot" aria-hidden="true"></span>${ar ? 'جاري الآن' : 'In Progress'}</span>`;
+  }
+  if (eff === 'cancelled') {
+    return `<span class="badge b-absent">${ar ? 'امتحان ملغي' : 'Cancelled'}</span>`;
+  }
+  if (eff === 'postponed') {
+    return `<span class="badge b-warning">${ar ? 'امتحان مؤجل' : 'Postponed'}</span>`;
+  }
+  if (eff === 'ended') {
+    return `<span class="badge b-closed">${ar ? 'امتحان منتهي' : 'Ended'}</span>`;
+  }
+  if (ex.is_today) return `<span class="badge b-warning">${ar ? 'اليوم' : 'Today'}</span>`;
+  if (ex.days_until === 1) return `<span class="badge b-warning">${ar ? 'غداً' : 'Tomorrow'}</span>`;
+  if (ex.days_until === 2) return `<span class="badge b-scheduled">${ar ? 'بعد يومين' : 'In 2 days'}</span>`;
+  return `<span class="badge b-scheduled">${ar ? `بعد ${ex.days_until} أيام` : `In ${ex.days_until} days`}</span>`;
+}
+
+function _ensureExamsAutoTick() {
+  if (window._examsAutoTimer) return;
+  window._examsAutoTimer = setInterval(() => {
+    if (state.page !== 'exams' || !state.user) return;
+    if (document.getElementById('modal-backdrop')?.classList.contains('open')) return;
+    refreshExamsList(true);
+  }, 30000);
+}
+
+function renderExamCard(ex, ar) {
+  const eff = ex.effective_status || (ex.is_past ? 'ended' : 'scheduled');
+  const hasRange = !!(ex.scope_from || ex.scope_to);
+  const endDisplay = ex.end_time || ex.effective_end_time || '';
+  const timeText = `${_fmt12h(ex.start_time)}${endDisplay ? ` — ${_fmt12h(endDisplay)}` : ''}`;
+  const targetLabel = ex.section
+    ? `${ar ? 'الشعبة:' : 'Section:'} ${ex.section}`
+    : (ex.department ? `${ar ? 'قسم:' : 'Dept:'} ${ex.department} (${ar ? 'كل الشعب' : 'All'})` : (ar ? 'كل الشعب المرتبطة بالمادة' : 'All linked sections'));
+  const cls = `glass glass-hover exam-card${eff === 'in_progress' ? ' is-live' : ''}${eff === 'ended' ? ' is-past' : ''}${eff === 'cancelled' ? ' is-cancelled' : ''}${eff === 'postponed' ? ' is-postponed' : ''}`;
+  const statusNoteHTML = (eff === 'cancelled' || eff === 'postponed')
+    ? `<div class="exam-status-note ${eff === 'cancelled' ? 'is-cancelled' : 'is-postponed'}">
+        <span><b>${eff === 'cancelled' ? (ar ? 'امتحان ملغي' : 'Cancelled') : (ar ? 'امتحان مؤجل' : 'Postponed')}</b>${ex.status_note ? ` — ${esc(ex.status_note)}` : ''}</span>
+      </div>`
+    : '';
+  const isManualOverride = ex.status === 'cancelled' || ex.status === 'postponed';
+
+  return `<article class="${cls}" data-exam-id="${ex.id}">
+    <div class="exam-card-head">
+      <div class="exam-title-wrap">
+        <div class="exam-title">${esc(ex.title)}</div>
+        <div class="exam-subject-line">
+          ${_examTypeBadge(ex, ar)}
+          <span class="badge b-active">${esc(ex.subject)}</span>
+          ${ex.subject_code ? `<span class="mono" style="font-size:11.5px">${esc(ex.subject_code)}</span>` : ''}
+        </div>
+      </div>
+      ${_examStatusBadge(ex, ar)}
+    </div>
+
+    ${statusNoteHTML}
+
+    <div class="exam-schedule-strip">
+      <div class="exam-date-block">
+        ${icon('calendar', 15)}
+        <span class="exam-day-pill">${esc(ar ? ex.day_name_ar : ex.day_name_en)}</span>
+        <span class="mono">${esc(ex.exam_date)}</span>
+      </div>
+      <span class="stu-time-pill">${icon('clock', 12)} <span>${timeText}</span></span>
+    </div>
+
+    <div class="exam-meta-row">
+      <span class="exam-meta-item">${icon('user', 13)} <span>${esc(ex.instructor_name || '—')}</span></span>
+      <span class="exam-meta-item">${icon('sections', 13)} <span>${esc(targetLabel)}</span></span>
+      ${ex.room ? `<span class="exam-meta-item">${icon('pin', 13)} <span>${esc(ex.room)}</span></span>` : ''}
+    </div>
+
+    ${(hasRange || ex.caption) ? `<div class="exam-scope-box">
+      ${hasRange ? `<div class="exam-range-row">
+        ${ex.scope_from ? `<span class="exam-range-tag">${ar ? 'من:' : 'From:'} ${esc(ex.scope_from)}</span>` : ''}
+        ${ex.scope_from && ex.scope_to ? `<span class="muted" aria-hidden="true">${ar ? '←' : '→'}</span>` : ''}
+        ${ex.scope_to ? `<span class="exam-range-tag">${ar ? 'إلى:' : 'To:'} ${esc(ex.scope_to)}</span>` : ''}
+      </div>` : ''}
+      ${ex.caption ? `<div class="exam-caption">${esc(ex.caption)}</div>` : ''}
+    </div>` : ''}
+
+    ${ex.has_attachment ? `<div class="exam-file-box">
+      <div class="exam-file-info">
+        ${icon('file', 15)}
+        <div style="min-width:0">
+          <div class="exam-file-name" title="${esc(ex.attachment_filename)}">${esc(ex.attachment_filename)}</div>
+          <div class="muted" style="font-size:11px">${fmtFileSize(ex.attachment_size)} · ${ar ? 'تحميلات' : 'Downloads'}: ${ex.downloads_count || 0}</div>
+        </div>
+      </div>
+      <a class="btn btn-primary btn-sm" href="/api/exams/${ex.id}/attachment" download="${esc(ex.attachment_filename)}">${icon('download', 14)} <span>${ar ? 'تحميل المادة' : 'Download'}</span></a>
+    </div>` : ''}
+
+    <div class="exam-card-foot">
+      <div class="muted" style="font-size:11px">${ex.created_by_name ? `${ar ? 'أضيف بواسطة:' : 'Added by:'} ${esc(ex.created_by_name)}` : ''}</div>
+      <div class="exam-actions">
+        ${ex.can_edit && !isManualOverride && eff !== 'ended' ? `<button type="button" class="btn btn-sm" onclick="openExamStatusModal(${ex.id}, 'postponed')">${ar ? 'تأجيل' : 'Postpone'}</button>
+        <button type="button" class="btn btn-sm btn-ghost" style="color:var(--danger)" onclick="openExamStatusModal(${ex.id}, 'cancelled')">${ar ? 'إلغاء الامتحان' : 'Cancel Exam'}</button>` : ''}
+        ${ex.can_edit && isManualOverride ? `<button type="button" class="btn btn-sm" onclick="restoreExamStatus(${ex.id})">${ar ? 'إعادة للتلقائي' : 'Restore Auto'}</button>` : ''}
+        ${ex.can_manage_file ? `<label class="btn btn-sm" style="cursor:pointer;margin:0">
+          ${icon('file', 13)} <span>${ex.has_attachment ? (ar ? 'تبديل الملف' : 'Replace File') : (ar ? 'رفع ملف المادة' : 'Attach File')}</span>
+          <input type="file" accept=".pdf,.pptx,.ppt,.docx,.doc,.zip" style="display:none" onchange="quickUploadExamFile(${ex.id}, this)"/>
+        </label>` : ''}
+        ${ex.can_manage_file && ex.has_attachment ? `<button type="button" class="btn btn-sm btn-ghost" onclick="removeExamFile(${ex.id})" title="${ar ? 'حذف الملف المرفق' : 'Remove File'}">${ar ? 'إزالة الملف' : 'Remove File'}</button>` : ''}
+        ${ex.can_edit ? `<button type="button" class="btn btn-sm" onclick="openExamModal(${ex.id})">${icon('edit', 13)} <span>${ar ? 'تعديل' : 'Edit'}</span></button>` : ''}
+        ${ex.can_delete ? `<button type="button" class="btn btn-sm btn-danger" onclick="delExam(${ex.id})">${ar ? 'حذف' : 'Delete'}</button>` : ''}
+      </div>
+    </div>
+  </article>`;
+}
+
+async function loadExams() {
+  const el = document.getElementById('page-exams');
+  if (!el) return;
+  const ar = state.lang === 'ar';
+  const isStu = state.user?.role === 'Student';
+  const opts = await api('/exams/form-options').catch(() => ({
+    can_create: false, can_manage_all: false, is_instructor_locked: false,
+    subjects: [], departments: [], sections: [], instructors: [],
+  }));
+  window._examFormOpts = opts;
+  const canCreate = !isStu && !!opts.can_create;
+  const curScope = window._examScope || 'upcoming';
+  const curType = window._examType || '';
+  const curSearch = window._examSearch || '';
+  const curSubj = window._examSubjId || '';
+  const curSec = window._examSecId || '';
+
+  el.innerHTML = `
+    <div class="page-header${isStu ? ' stu-sec-anim' : ''}">
+      <div>
+        <div class="page-title">${ar ? 'الامتحانات' : 'Exams'}</div>
+        <div class="page-sub">${ar
+          ? (isStu ? 'مواعيد امتحاناتك، نوع الامتحان، حالته المباشرة، والملفات المرفقة من التدريسيين' : (opts.can_manage_all ? 'إضافة وجدولة الامتحانات (تتحول حالتها تلقائياً لجاري ومنتهي حسب الوقت) مع خيار الإلغاء والتأجيل' : 'إضافة امتحانات المواد المرتبطة بحسابك مع تحديد نوع الامتحان ونبذة من وإلى وملف المادة'))
+          : (isStu ? 'Your exam schedule, live status, type, syllabus scope, and study files' : 'Schedule exams with automatic live status, types, scope notes, and optional files')}</div>
+      </div>
+      ${canCreate ? `<button type="button" class="btn btn-primary" onclick="openExamModal(null)">${icon('plus', 15)} <span>${ar ? 'إضافة امتحان' : 'Add Exam'}</span></button>` : ''}
+    </div>
+
+    <search class="exam-search-wrap">
+      <form class="glass toolbar" style="gap:8px;flex-wrap:wrap" onsubmit="event.preventDefault();refreshExamsList()">
+        <input id="exam-q-in" type="search" class="search-inp" style="flex:1;min-width:200px" value="${esc(curSearch)}"
+          placeholder="${ar ? 'ابحث باسم الامتحان أو نوعه أو المادة أو التدريسي...' : 'Search title, type, subject, or instructor...'}"
+          oninput="window._examSearch=this.value;clearTimeout(window._examT);window._examT=setTimeout(refreshExamsList,220)"/>
+        <select aria-label="${ar ? 'الحالة والوقت' : 'Status Filter'}" style="min-width:145px" onchange="window._examScope=this.value;refreshExamsList()">
+          <option value="upcoming" ${curScope==='upcoming'?'selected':''}>${ar ? 'الجارية والقادمة' : 'Live & Upcoming'}</option>
+          <option value="active" ${curScope==='active'?'selected':''}>${ar ? 'الجارية الآن' : 'In Progress'}</option>
+          <option value="all" ${curScope==='all'?'selected':''}>${ar ? 'كل الامتحانات' : 'All Exams'}</option>
+          <option value="past" ${curScope==='past'?'selected':''}>${ar ? 'المنتهية والملغية' : 'Ended & Cancelled'}</option>
+        </select>
+        <select aria-label="${ar ? 'نوع الامتحان' : 'Exam Type'}" style="min-width:130px" onchange="window._examType=this.value;refreshExamsList()">
+          <option value="">${ar ? 'كل الأنواع' : 'All Types'}</option>
+          <option value="quiz" ${curType==='quiz'?'selected':''}>${ar ? 'كوز' : 'Quiz'}</option>
+          <option value="midterm" ${curType==='midterm'?'selected':''}>${ar ? 'مد' : 'Midterm'}</option>
+          <option value="custom" ${curType==='custom'?'selected':''}>${ar ? 'مخصص' : 'Custom'}</option>
+        </select>
+        ${!isStu && (opts.subjects || []).length ? `<select aria-label="${ar ? 'المادة' : 'Subject'}" style="min-width:165px" onchange="window._examSubjId=this.value;refreshExamsList()">
+          <option value="">${ar ? 'كل المواد' : 'All Subjects'}</option>
+          ${opts.subjects.map(s => `<option value="${s.id}" ${String(curSubj)===String(s.id)?'selected':''}>${esc(s.name)}${s.code ? ` (${esc(s.code)})` : ''}</option>`).join('')}
+        </select>` : ''}
+        ${!isStu && opts.can_manage_all && (opts.sections || []).length ? `<select aria-label="${ar ? 'الشعبة' : 'Section'}" style="min-width:150px" onchange="window._examSecId=this.value;refreshExamsList()">
+          <option value="">${ar ? 'كل الشعب' : 'All Sections'}</option>
+          ${opts.sections.map(s => `<option value="${s.id}" ${String(curSec)===String(s.id)?'selected':''}>${esc(s.department)} · ${esc(s.name)}</option>`).join('')}
+        </select>` : ''}
+      </form>
+    </search>
+
+    <div id="exams-host"></div>`;
+  _ensureExamsAutoTick();
+  await refreshExamsList();
+}
+
+async function refreshExamsList(silent = false) {
+  const host = document.getElementById('exams-host');
+  if (!host) return;
+  const ar = state.lang === 'ar';
+  const seq = (window._examSeq = (window._examSeq || 0) + 1);
+  const qs = new URLSearchParams();
+  if (window._examScope) qs.set('scope', window._examScope);
+  if (window._examType) qs.set('exam_type', window._examType);
+  if (window._examSearch) qs.set('search', window._examSearch);
+  if (window._examSubjId) qs.set('subject_id', window._examSubjId);
+  if (window._examSecId) qs.set('section_id', window._examSecId);
+  try {
+    const items = await api(`/exams?${qs.toString()}`);
+    if (seq !== window._examSeq) return;
+    window._examsCache = items || [];
+    if (!items.length) {
+      const canCreate = state.user?.role !== 'Student' && !!window._examFormOpts?.can_create;
+      host.innerHTML = `<div class="glass empty-state" style="padding:40px 20px;text-align:center">
+        ${icon('exam', 38)}
+        <div style="font-weight:700;margin-top:8px">${ar ? 'لا توجد امتحانات حالياً' : 'No Exams Yet'}</div>
+        <div class="muted" style="font-size:13px;margin-top:4px">${ar
+          ? (window._examScope === 'past' ? 'لا توجد امتحانات منتهية أو ملغية في السجل.' : (window._examScope === 'active' ? 'لا يوجد امتحان جاري في هذا الوقت.' : 'عند إضافة امتحان من قبل التدريسي أو إدارة الكلية سيظهر هنا مع كافة تفاصيله.'))
+          : 'Scheduled exams will appear here with full details and materials.'}</div>
+        ${canCreate ? `<button type="button" class="btn btn-primary btn-sm" style="margin-top:14px" onclick="openExamModal(null)">${icon('plus', 14)} <span>${ar ? 'إضافة أول امتحان' : 'Add First Exam'}</span></button>` : ''}
+      </div>`;
+      return;
+    }
+    host.innerHTML = `<div class="exam-grid">${items.map(ex => renderExamCard(ex, ar)).join('')}</div>`;
+  } catch (err) {
+    if (!silent && seq === window._examSeq) {
+      host.innerHTML = `<div class="glass muted" style="padding:18px;text-align:center">${esc(err.message)}</div>`;
+    }
+  }
+}
+
+async function openExamModal(examId = null) {
+  const ar = state.lang === 'ar';
+  const opts = await api('/exams/form-options').catch(() => window._examFormOpts || null);
+  if (!opts || !opts.can_create) {
+    toast(ar ? 'ليس لديك صلاحية إضافة أو تعديل الامتحانات.' : 'Permission denied.', 'error');
+    return;
+  }
+  window._examFormOpts = opts;
+  const subjects = opts.subjects || [];
+  const allSections = opts.sections || [];
+  const instructors = opts.instructors || [];
+  if (!subjects.length) {
+    toast(ar
+      ? (opts.is_instructor_locked ? 'لا توجد مواد مرتبطة بحسابك حالياً. اطلب من إدارة الكلية ربط مادتك بحسابك أولاً.' : 'أضف مادة دراسية أولاً قبل إنشاء امتحان.')
+      : 'No assigned subjects found.', 'warning');
+    return;
+  }
+
+  const existing = examId ? (window._examsCache || []).find(x => x.id === examId) : null;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const initSubjId = existing?.subject_id || subjects[0].id;
+  const initSubj = subjects.find(s => String(s.id) === String(initSubjId)) || subjects[0];
+  const initInstId = existing?.instructor_user_id || initSubj?.instructor_user_id || (opts.is_instructor_locked ? state.user?.user_id : '');
+  const initDate = existing?.exam_date || todayIso;
+  const initType = existing?.exam_type || 'quiz';
+  const initCustom = existing?.exam_type_custom || '';
+  const initStatus = existing?.status || 'scheduled';
+  const initStatusNote = existing?.status_note || '';
+
+  const sectionOptionsHTML = (subjId, selectedSecId) => {
+    const subj = subjects.find(s => String(s.id) === String(subjId));
+    const linkedIds = new Set((subj?.section_ids || []).map(String));
+    const list = linkedIds.size ? allSections.filter(sec => linkedIds.has(String(sec.id))) : allSections;
+    return `<option value="">${ar ? 'كل الشعب المرتبطة بالمادة' : 'All linked sections'}</option>` +
+      list.map(sec => `<option value="${sec.id}" ${String(selectedSecId)===String(sec.id)?'selected':''}>${esc(sec.department)} · ${esc(sec.name)}${sec.stage ? ` (${esc(sec.stage)})` : ''}</option>`).join('');
+  };
+
+  openModal(
+    existing ? (ar ? 'تعديل تفاصيل الامتحان' : 'Edit Exam') : (ar ? 'إضافة امتحان جديد' : 'Add New Exam'),
+    `<form id="exam-form" class="exam-form" novalidate>
+      <fieldset class="exam-type-fieldset">
+        <legend>${ar ? 'نوع الامتحان *' : 'Exam Type *'}</legend>
+        <div class="exam-type-options">
+          <label class="exam-type-opt">
+            <input type="radio" name="exam_type" value="quiz" ${initType === 'quiz' ? 'checked' : ''}/>
+            <span>${ar ? 'كوز' : 'Quiz'}</span>
+          </label>
+          <label class="exam-type-opt">
+            <input type="radio" name="exam_type" value="midterm" ${initType === 'midterm' ? 'checked' : ''}/>
+            <span>${ar ? 'مد' : 'Midterm'}</span>
+          </label>
+          <label class="exam-type-opt">
+            <input type="radio" name="exam_type" value="custom" ${initType === 'custom' ? 'checked' : ''}/>
+            <span>${ar ? 'اسم اختياري' : 'Custom'}</span>
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="field" id="ex-type-custom-wrap" style="display:${initType === 'custom' ? 'block' : 'none'}">
+        <label class="field-lbl" for="ex-type-custom">${ar ? 'اسم نوع الامتحان المخصص *' : 'Custom Exam Type Name *'}</label>
+        <input id="ex-type-custom" name="exam_type_custom" type="text" maxlength="80" value="${esc(initCustom)}"
+          ${initType === 'custom' ? 'required' : ''}
+          placeholder="${ar ? 'مثال: عملي، شفهي، فاينل، سعي أول...' : 'e.g. Lab, Oral, Final...'}"/>
+      </div>
+
+      <div class="split-2">
+        <div class="field">
+          <label class="field-lbl" for="ex-subject">${ar ? 'المادة الدراسية *' : 'Subject *'}</label>
+          <select id="ex-subject" name="subject_id" required>
+            ${subjects.map(s => `<option value="${s.id}" ${String(s.id)===String(initSubjId)?'selected':''}>${esc(s.name)}${s.code ? ` (${esc(s.code)})` : ''}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-lbl" for="ex-title">${ar ? 'عنوان الامتحان *' : 'Exam Title *'}</label>
+          <input id="ex-title" name="title" type="text" required maxlength="200" value="${esc(existing?.title || '')}"
+            placeholder="${ar ? 'مثال: امتحان نصف الفصل / كويز الفصل الأول' : 'e.g. Midterm Exam / Chapter 1 Quiz'}"/>
+        </div>
+      </div>
+
+      <div class="split-2">
+        <div class="field">
+          <label class="field-lbl" for="ex-instructor">${ar ? 'التدريسي المسؤول' : 'Assigned Instructor'}</label>
+          ${opts.is_instructor_locked
+            ? `<input id="ex-instructor" type="text" value="${esc(state.user?.name || '')}" disabled aria-describedby="ex-inst-hint"/>
+               <span id="ex-inst-hint" class="exam-field-hint">${ar ? 'يُربط تلقائياً بحسابك ومادتك المسندة.' : 'Automatically linked to your account.'}</span>`
+            : `<select id="ex-instructor" name="instructor_user_id" aria-describedby="ex-inst-hint">
+                <option value="">${ar ? 'تلقائي (حسب تدريسي المادة)' : 'Auto (Subject instructor)'}</option>
+                ${instructors.map(u => `<option value="${u.id}" ${String(u.id)===String(initInstId)?'selected':''}>${esc(u.name)} — ${esc(u.role)}</option>`).join('')}
+              </select>
+              <span id="ex-inst-hint" class="exam-field-hint">${ar ? 'اختر حساب التدريسي الموجود ليتمكن أيضاً من رفع ملف المادة أو تعديل الحالة.' : 'Choose an existing teacher account.'}</span>`}
+        </div>
+        <div class="field">
+          <label class="field-lbl" for="ex-section">${ar ? 'الشعبة المستهدفة' : 'Target Section'}</label>
+          <select id="ex-section" name="section_id">
+            ${sectionOptionsHTML(initSubjId, existing?.section_id || '')}
+          </select>
+        </div>
+      </div>
+
+      <div class="split-2">
+        <div class="field">
+          <label class="field-lbl" for="ex-date">${ar ? 'تاريخ ويوم الامتحان *' : 'Exam Date *'} <span class="exam-day-preview" id="ex-day-preview">${esc(_examWeekdayLabel(initDate, ar))}</span></label>
+          <input id="ex-date" name="exam_date" type="date" required value="${esc(initDate)}"/>
+        </div>
+        <div class="field">
+          <label class="field-lbl" for="ex-room">${ar ? 'القاعة / المختبر (اختياري)' : 'Room / Lab (optional)'}</label>
+          <input id="ex-room" name="room" type="text" maxlength="64" value="${esc(existing?.room || '')}" placeholder="${ar ? 'مثال: قاعة 3 / مختبر الحاسوب' : 'e.g. Hall 3'}"/>
+        </div>
+      </div>
+
+      <div class="split-2">
+        <div class="field">
+          <label class="field-lbl" for="ex-start">${ar ? 'وقت البدء *' : 'Start Time *'}</label>
+          <input id="ex-start" name="start_time" type="time" required value="${esc(existing?.start_time || '09:00')}"/>
+        </div>
+        <div class="field">
+          <label class="field-lbl" for="ex-end">${ar ? 'وقت الانتهاء (تلقائي ساعتان إن تُرك فارغاً)' : 'End Time (auto +2h if empty)'}</label>
+          <input id="ex-end" name="end_time" type="time" value="${esc(existing?.end_time || '')}"/>
+        </div>
+      </div>
+
+      ${existing ? `<div class="split-2">
+        <div class="field">
+          <label class="field-lbl" for="ex-status">${ar ? 'حالة الامتحان' : 'Exam Status'}</label>
+          <select id="ex-status" name="status">
+            <option value="scheduled" ${initStatus === 'scheduled' ? 'selected' : ''}>${ar ? 'تلقائي حسب الوقت (مجدول / جاري / منتهي)' : 'Auto by time'}</option>
+            <option value="postponed" ${initStatus === 'postponed' ? 'selected' : ''}>${ar ? 'امتحان مؤجل' : 'Postponed'}</option>
+            <option value="cancelled" ${initStatus === 'cancelled' ? 'selected' : ''}>${ar ? 'امتحان ملغي' : 'Cancelled'}</option>
+          </select>
+        </div>
+        <div class="field" id="ex-status-note-wrap" style="display:${initStatus === 'cancelled' || initStatus === 'postponed' ? 'block' : 'none'}">
+          <label class="field-lbl" for="ex-status-note">${ar ? 'سبب الإلغاء أو التأجيل (اختياري)' : 'Reason / Note (optional)'}</label>
+          <input id="ex-status-note" name="status_note" type="text" maxlength="300" value="${esc(initStatusNote)}" placeholder="${ar ? 'مثال: بسبب عطلة رسمية أو تأجيل للأسبوع القادم' : 'e.g. Moved to next week'}"/>
+        </div>
+      </div>` : ''}
+
+      <div class="split-2">
+        <div class="field">
+          <label class="field-lbl" for="ex-from">${ar ? 'نطاق المادة — من (اختياري)' : 'Syllabus From (optional)'}</label>
+          <input id="ex-from" name="scope_from" type="text" maxlength="200" value="${esc(existing?.scope_from || '')}"
+            placeholder="${ar ? 'مثال: المحاضرة 1 / الفصل الأول / ص 1' : 'e.g. Lecture 1 / Ch. 1'}"/>
+        </div>
+        <div class="field">
+          <label class="field-lbl" for="ex-to">${ar ? 'نطاق المادة — إلى (اختياري)' : 'Syllabus To (optional)'}</label>
+          <input id="ex-to" name="scope_to" type="text" maxlength="200" value="${esc(existing?.scope_to || '')}"
+            placeholder="${ar ? 'مثال: المحاضرة 5 / الفصل الثالث / ص 48' : 'e.g. Lecture 5 / Ch. 3'}"/>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field-lbl" for="ex-caption">${ar ? 'نبذة عن الامتحان / كابشن للطلبة (اختياري)' : 'Exam Caption / Notes (optional)'}</label>
+        <textarea id="ex-caption" name="caption" rows="3" maxlength="2000"
+          placeholder="${ar ? 'اكتب نبذة عن طبيعة الامتحان أو التعليمات أو المواضيع الداخلة من ... إلى ...' : 'Brief notes, topics covered, or instructions for students...'}">${esc(existing?.caption || '')}</textarea>
+      </div>
+
+      <div class="field">
+        <label class="field-lbl" for="ex-file">${ar ? 'ملف المادة الامتحانية (اختياري — PDF / PPTX / DOCX / ZIP)' : 'Exam Study File (optional)'}</label>
+        ${existing?.has_attachment ? `<div class="exam-file-current">
+          <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${icon('file', 13)} ${esc(existing.attachment_filename)} (${fmtFileSize(existing.attachment_size)})</span>
+          <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0;white-space:nowrap;color:var(--danger)">
+            <input type="checkbox" id="ex-rm-file" name="remove_attachment" value="1"/>
+            <span>${ar ? 'حذف الملف' : 'Remove'}</span>
+          </label>
+        </div>` : ''}
+        <input id="ex-file" name="file" type="file" accept=".pdf,.pptx,.ppt,.docx,.doc,.zip" aria-describedby="ex-file-hint"/>
+        <span id="ex-file-hint" class="exam-field-hint">${ar ? 'يبدأ الامتحان تلقائياً عند حلول وقته ويظهر «جاري الآن»، ويُغلق تلقائياً بعد انتهاء وقته.' : 'Status automatically flips to In Progress at start time and Ended after end time.'}</span>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+        <button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button>
+        <button type="submit" class="btn btn-primary" id="ex-sub-btn">${existing ? (ar ? 'حفظ التعديلات' : 'Save Changes') : (ar ? 'نشر الامتحان' : 'Publish Exam')}</button>
+      </div>
+    </form>`,
+    { wide: true }
+  );
+
+  const formEl = document.getElementById('exam-form');
+  const subjEl = document.getElementById('ex-subject');
+  const secEl = document.getElementById('ex-section');
+  const instEl = document.getElementById('ex-instructor');
+  const dateEl = document.getElementById('ex-date');
+  const dayPrev = document.getElementById('ex-day-preview');
+  const customWrap = document.getElementById('ex-type-custom-wrap');
+  const customIn = document.getElementById('ex-type-custom');
+  const statusEl = document.getElementById('ex-status');
+  const noteWrap = document.getElementById('ex-status-note-wrap');
+
+  formEl?.querySelectorAll('input[name="exam_type"]').forEach(r => {
+    r.addEventListener('change', () => {
+      const isCustom = r.value === 'custom' && r.checked;
+      if (customWrap) customWrap.style.display = isCustom ? 'block' : 'none';
+      if (customIn) {
+        customIn.required = isCustom;
+        if (isCustom) customIn.focus();
+      }
+    });
+  });
+  if (statusEl && noteWrap) {
+    statusEl.addEventListener('change', () => {
+      noteWrap.style.display = (statusEl.value === 'cancelled' || statusEl.value === 'postponed') ? 'block' : 'none';
+    });
+  }
+  if (subjEl && secEl) {
+    subjEl.addEventListener('change', () => {
+      secEl.innerHTML = sectionOptionsHTML(subjEl.value, '');
+      if (!opts.is_instructor_locked && instEl) {
+        const chosen = subjects.find(s => String(s.id) === String(subjEl.value));
+        if (chosen?.instructor_user_id) instEl.value = String(chosen.instructor_user_id);
+      }
+    });
+  }
+  if (dateEl && dayPrev) {
+    dateEl.addEventListener('input', () => { dayPrev.textContent = _examWeekdayLabel(dateEl.value, ar); });
+    dateEl.addEventListener('change', () => { dayPrev.textContent = _examWeekdayLabel(dateEl.value, ar); });
+  }
+
+  formEl.onsubmit = async e => {
+    e.preventDefault();
+    const form = e.target;
+    if (!form.checkValidity()) {
+      const firstInvalid = form.querySelector(':invalid');
+      if (firstInvalid) firstInvalid.focus();
+      form.reportValidity();
+      return;
+    }
+    const startVal = form.start_time.value;
+    const endVal = form.end_time.value;
+    if (endVal && endVal <= startVal) {
+      modalError(ar ? 'وقت انتهاء الامتحان يجب أن يكون بعد وقت البدء.' : 'End time must be after start time.');
+      form.end_time.focus();
+      return;
+    }
+    const btn = document.getElementById('ex-sub-btn');
+    const origText = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = ar ? 'جارٍ الحفظ...' : 'Saving...'; }
+
+    try {
+      const chosenType = form.querySelector('input[name="exam_type"]:checked')?.value || 'quiz';
+      const payload = {
+        subject_id: Number(form.subject_id.value),
+        title: form.title.value.trim(),
+        exam_type: chosenType,
+        exam_type_custom: chosenType === 'custom' ? (form.exam_type_custom?.value.trim() || '') : '',
+        section_id: form.section_id.value ? Number(form.section_id.value) : null,
+        exam_date: form.exam_date.value,
+        start_time: startVal,
+        end_time: endVal || '',
+        room: form.room.value.trim(),
+        scope_from: form.scope_from.value.trim(),
+        scope_to: form.scope_to.value.trim(),
+        caption: form.caption.value.trim(),
+        remove_attachment: !!document.getElementById('ex-rm-file')?.checked,
+      };
+      if (existing && form.status) {
+        payload.status = form.status.value;
+        payload.status_note = form.status_note?.value.trim() || '';
+      }
+      if (!opts.is_instructor_locked && form.instructor_user_id) {
+        payload.instructor_user_id = form.instructor_user_id.value ? Number(form.instructor_user_id.value) : null;
+      }
+      const file = form.file.files?.[0];
+      if (file) {
+        if (file.size > 10 * 1024 * 1024) {
+          throw new Error(ar ? 'حجم الملف يتجاوز الحد الأقصى المسموح (10 MB).' : 'File exceeds 10 MB limit.');
+        }
+        payload.filename = file.name;
+        payload.file_b64 = await new Promise((resolve, reject) => {
+          const rd = new FileReader();
+          rd.onload = () => resolve(String(rd.result || ''));
+          rd.onerror = () => reject(new Error(ar ? 'تعذرت قراءة الملف.' : 'Failed to read file.'));
+          rd.readAsDataURL(file);
+        });
+      }
+
+      if (existing) {
+        await api(`/exams/${existing.id}`, { method: 'PUT', body: payload });
+        toast(ar ? 'تم تحديث بيانات الامتحان بنجاح!' : 'Exam updated!', 'success');
+      } else {
+        await api('/exams', { method: 'POST', body: payload });
+        toast(ar ? 'تم نشر الامتحان بنجاح وسيظهر للطلبة الآن!' : 'Exam published!', 'success');
+      }
+      closeModal();
+      await refreshExamsList();
+    } catch (err) {
+      modalError(err.message);
+      if (btn) { btn.disabled = false; btn.textContent = origText; }
+    }
+  };
+}
+
+function openExamStatusModal(examId, targetStatus) {
+  const ar = state.lang === 'ar';
+  const ex = (window._examsCache || []).find(x => x.id === examId);
+  const isCancel = targetStatus === 'cancelled';
+  const title = isCancel
+    ? (ar ? 'إلغاء الامتحان' : 'Cancel Exam')
+    : (ar ? 'تأجيل الامتحان' : 'Postpone Exam');
+  openModal(title, `<form id="ex-status-form" class="exam-form">
+    <p class="muted" style="font-size:13px;margin:0 0 12px">${ar
+      ? `سيظهر للطلبة تنبيه بأن امتحان «${esc(ex?.title || '')}» ${isCancel ? 'ملغي' : 'مؤجل'}.`
+      : `Students will see "${esc(ex?.title || '')}" marked as ${isCancel ? 'Cancelled' : 'Postponed'}.`}</p>
+    <div class="field">
+      <label class="field-lbl" for="ex-st-note">${ar ? 'السبب أو الملاحظة للطلبة (اختياري)' : 'Reason / Note for students (optional)'}</label>
+      <textarea id="ex-st-note" name="note" rows="3" maxlength="300" placeholder="${isCancel
+        ? (ar ? 'مثال: تم إلغاء الكوز بناءً على توجيه القسم.' : 'e.g. Cancelled due to schedule change.')
+        : (ar ? 'مثال: مؤجل إلى يوم الثلاثاء القادم بنفس الوقت.' : 'e.g. Postponed to next Tuesday.')}"></textarea>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+      <button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'تراجع' : 'Close'}</button>
+      <button type="submit" class="btn ${isCancel ? 'btn-danger' : 'btn-primary'}" id="ex-st-btn">${isCancel ? (ar ? 'تأكيد الإلغاء' : 'Confirm Cancel') : (ar ? 'تأكيد التأجيل' : 'Confirm Postpone')}</button>
+    </div>
+  </form>`);
+  document.getElementById('ex-status-form').onsubmit = async e => {
+    e.preventDefault();
+    const btn = document.getElementById('ex-st-btn');
+    if (btn) btn.disabled = true;
+    try {
+      await api(`/exams/${examId}/status`, {
+        method: 'POST',
+        body: { status: targetStatus, note: e.target.note.value.trim() },
+      });
+      closeModal();
+      toast(isCancel ? (ar ? 'تم وسم الامتحان كملغي.' : 'Exam cancelled.') : (ar ? 'تم تأجيل الامتحان.' : 'Exam postponed.'), 'warning');
+      await refreshExamsList();
+    } catch (err) {
+      modalError(err.message);
+      if (btn) btn.disabled = false;
+    }
+  };
+}
+
+async function restoreExamStatus(examId) {
+  const ar = state.lang === 'ar';
+  try {
+    await api(`/exams/${examId}/status`, { method: 'POST', body: { status: 'scheduled', note: '' } });
+    toast(ar ? 'تمت إعادة الامتحان إلى الحالة التلقائية حسب الوقت.' : 'Restored automatic schedule status.', 'success');
+    await refreshExamsList();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+async function quickUploadExamFile(examId, input) {
+  const file = input?.files?.[0];
+  if (input) input.value = '';
+  if (!file) return;
+  const ar = state.lang === 'ar';
+  if (file.size > 10 * 1024 * 1024) {
+    toast(ar ? 'حجم الملف يتجاوز الحد الأقصى (10 MB).' : 'File too large (max 10 MB).', 'error');
+    return;
+  }
+  try {
+    toast(ar ? 'جارٍ رفع ملف المادة الامتحانية...' : 'Uploading exam file...', 'info');
+    const b64 = await new Promise((resolve, reject) => {
+      const rd = new FileReader();
+      rd.onload = () => resolve(String(rd.result || ''));
+      rd.onerror = () => reject(new Error(ar ? 'تعذرت قراءة الملف.' : 'Failed to read file.'));
+      rd.readAsDataURL(file);
+    });
+    await api(`/exams/${examId}/attachment`, {
+      method: 'POST',
+      body: { filename: file.name, file_b64: b64 },
+    });
+    toast(ar ? 'تم رفع ملف المادة الامتحانية بنجاح!' : 'Exam material uploaded!', 'success');
+    await refreshExamsList();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+async function removeExamFile(examId) {
+  const ar = state.lang === 'ar';
+  if (!(await vaiConfirm(ar ? 'هل تريد إزالة الملف المرفق بهذا الامتحان؟' : 'Remove the attached file?'))) return;
+  try {
+    await api(`/exams/${examId}/attachment`, { method: 'DELETE' });
+    toast(ar ? 'تمت إزالة الملف.' : 'File removed.', 'warning');
+    await refreshExamsList();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+async function delExam(examId) {
+  const ar = state.lang === 'ar';
+  if (!(await vaiConfirm(ar ? 'هل تريد حذف هذا الامتحان نهائياً؟' : 'Delete this exam permanently?'))) return;
+  try {
+    await api(`/exams/${examId}`, { method: 'DELETE' });
+    toast(ar ? 'تم حذف الامتحان.' : 'Exam deleted.', 'warning');
+    await refreshExamsList();
+  } catch (err) { toast(err.message, 'error'); }
 }
 
 const STAGES_AR = ['المرحلة الأولى', 'المرحلة الثانية', 'المرحلة الثالثة', 'المرحلة الرابعة', 'المرحلة الخامسة', 'المرحلة السادسة'];
@@ -6460,7 +7129,7 @@ const AR_DICT = {
   "Primary": "رئيسي", "Core": "أساسي", "Unlink": "إلغاء الربط", "Linked": "مرتبط",
   "Backup": "النسخ الاحتياطي", "Account Security": "أمان الحساب",
   "Light Glass": "المظهر الفاتح", "Dark Glass": "المظهر الداكن",
-  "Dashboard": "لوحة التحكم", "Colleges": "حسابات الكليات", "Departments": "الأقسام", "Materials": "الملفات والملازم", "Schedules": "الجدول الأسبوعي", "Students": "الطلاب", "Subjects": "المواد الدراسية", "Sections": "الشعب",
+  "Dashboard": "لوحة التحكم", "Colleges": "حسابات الكليات", "Departments": "الأقسام", "Materials": "الملفات والملازم", "Schedules": "الجدول الأسبوعي", "Exams": "الامتحانات", "Students": "الطلاب", "Subjects": "المواد الدراسية", "Sections": "الشعب",
   "Lectures": "المحاضرات", "Attendance": "الحضور", "Reports": "التقارير", "Notifications": "الإشعارات", "Master Oversight": "الرقابة الشاملة", "Accounts": "الحسابات", "Settings": "الإعدادات",
   "Welcome to VAI — Verified Attendance Intelligence": "مرحبًا بك في VAI — نظام الذكاء الموثّق للحضور الجامعي",
   "Refresh": "تحديث", "Total Students": "إجمالي الطلاب", "Present Today": "الحضور اليوم", "Absent Today": "الغياب اليوم",

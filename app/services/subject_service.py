@@ -5,7 +5,7 @@ from sqlalchemy import func, or_, select
 
 from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.permissions import P
-from app.models import Lecture, Section, Subject, User
+from app.models import Exam, Lecture, Section, Subject, User
 from app.services import scope
 from app.services.base import BaseService, clean
 from app.utils import validators as v
@@ -89,6 +89,8 @@ class SubjectService(BaseService):
                 raise PermissionDeniedError("You can only delete your own subjects.")
             if s.scalar(select(func.count(Lecture.id)).where(Lecture.subject_id == subject_id)):
                 raise ConflictError("This subject has lectures. Delete its lectures first.")
+            if s.scalar(select(func.count(Exam.id)).where(Exam.subject_id == subject_id)):
+                raise ConflictError("هذه المادة مرتبطة بامتحانات. احذف امتحاناتها أولاً.")
             code = subj.code
             s.delete(subj)
             self.audit(s, "subject.deleted", principal=p, entity_type="subject", entity_id=subject_id,

@@ -11,7 +11,7 @@ from app.core import security
 from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.permissions import ADMIN_ROLE
 from app.models import (
-    Attendance, AttendanceStatus, College, Department, DepartmentMaterial, Lecture, Role, Section,
+    Attendance, AttendanceStatus, College, Department, DepartmentMaterial, Exam, Lecture, Role, Section,
     Setting, Student, Subject, TelegramLink, University, User, UserSession, section_subjects,
 )
 from app.services.auth_service import normalise_username, validate_name
@@ -443,6 +443,12 @@ class PlatformService(BaseService):
             s.execute(delete(section_subjects).where(section_subjects.c.subject_id.in_(subj_ids)))
         if dept_ids:
             s.execute(delete(DepartmentMaterial).where(DepartmentMaterial.department_id.in_(dept_ids)))
+        exam_conds = [Exam.college_id.in_(college_ids)]
+        if dept_ids:
+            exam_conds.append(Exam.department_id.in_(dept_ids))
+        if subj_ids:
+            exam_conds.append(Exam.subject_id.in_(subj_ids))
+        s.execute(delete(Exam).where(or_(*exam_conds)))
         stu_unames = [
             n.strip().lower()
             for n in (s.scalars(select(Student.student_number).where(Student.id.in_(stu_ids))) if stu_ids else [])

@@ -6,7 +6,7 @@ from sqlalchemy import delete, func, or_, select, update
 from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError
 from app.core.permissions import P
 from app.models import (
-    Attendance, Department, DepartmentMaterial, Lecture, Role, Section, Student, Subject,
+    Attendance, Department, DepartmentMaterial, Exam, Lecture, Role, Section, Student, Subject,
     TelegramLink, User, UserSession, section_subjects,
 )
 from app.services import scope
@@ -79,6 +79,10 @@ class SectionService(BaseService):
                 if sec_ids:
                     s.execute(delete(section_subjects).where(section_subjects.c.section_id.in_(sec_ids)))
                 s.execute(delete(DepartmentMaterial).where(DepartmentMaterial.department_id == department_id))
+                exam_conds = [Exam.department_id == department_id]
+                if sec_ids:
+                    exam_conds.append(Exam.section_id.in_(sec_ids))
+                s.execute(delete(Exam).where(or_(*exam_conds)))
                 stu_unames = [
                     n.strip().lower()
                     for n in (s.scalars(select(Student.student_number).where(Student.id.in_(stu_ids))) if stu_ids else [])
