@@ -697,6 +697,283 @@ class NotificationService(BaseService):
             _log.warning("notify_lecture_closed_push(%s) failed: %s", lecture_id, exc)
             return 0
 
+    # ---- Automatic Exam Notifications & Reminders (In-App + Push + Telegram) ----
+    _exam_reminder_last_run: float = 0.0
+
+    def notify_exam_event(
+        self,
+        exam_id: int,
+        event_type: str,
+        *,
+        actor_principal: Principal | None = None,
+    ) -> dict[str, Any]:
+        """Broadcast an exam lifecycle event to target students via In-App, Web Push, and Telegram."""
+        from app.models import Exam
+
+        evt = clean(event_type).lower()
+        try:
+            with self.db.session() as s:
+                exam = s.get(Exam, exam_id)
+                if exam is None or exam.subject is None:
+                    return {"sent": False, "in_app": 0, "push_sent": 0, "telegram_sent": 0}
+
+                etype = (exam.exam_type or "quiz").strip().lower()
+                ecustom = (exam.exam_type_custom or "").strip()
+                type_lbl = ecustom if (etype == "custom" and ecustom) else {"quiz": "كوز", "midterm": "مد"}.get(etype, "امتحان")
+                subj_lbl = exam.subject.name or exam.subject.code or ""
+                weekdays = ("الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد")
+                day_ar = weekdays[exam.exam_date.weekday()]
+                date_str = fmt_date(exam.exam_date)
+                time_str = fmt_time(exam.start_time)
+                end_str = fmt_time(exam.end_time) if exam.end_time else ""
+                when_line = f"📅 {day_ar} {date_str} · ⏰ {time_str}" + (f" - {end_str}" if end_str else "")
+                meta_parts = [p for p in [
+                    f"🏫 {exam.room}" if exam.room else "",
+                    f"👤 {exam.instructor_name}" if exam.instructor_name else "",
+                ] if p]
+                scope_parts = []
+                if exam.scope_from:
+                    scope_parts.append(f"من: {exam.scope_from}")
+                if exam.scope_to:
+                    scope_parts.append(f"إلى: {exam.scope_to}")
+                scope_line = f"📖 نطاق المادة: {' ← '.join(scope_parts)}" if scope_parts else ""
+
+                priority = "urgent" if evt in ("cancelled", "postponed", "started") else "normal"
+                title_map = {
+                    "created": f"📝 {type_lbl} جديد: {subj_lbl}",
+                    "updated": f"✏️ تحديث موعد {type_lbl}: {subj_lbl}",
+                    "updated_with_file": f"📎 تحديث {type_lbl} وملف المادة: {subj_lbl}",
+                    "cancelled": f"🚫 امتحان ملغي: {exam.title}",
+                    "postponed": f"⏳ امتحان مؤجل: {exam.title}",
+                    "restored": f"🔄 إعادة جدولة امتحان: {exam.title}",
+                    "file_uploaded": f"📄 ملف مادة امتحانية جديد: {subj_lbl}",
+                    "reminder_24h": f"⏰ تذكير: {type_lbl} غداً — {subj_lbl}",
+                    "started": f"🟢 بدأ الامتحان الآن: {exam.title}",
+                }
+                title = title_map.get(evt, f"📝 إشعار امتحان: {subj_lbl}")[:180]
+
+                body_lines = [f"{exam.title} ({type_lbl} · {subj_lbl})", when_line]
+                if meta_parts:
+                    body_lines.append(" · ".join(meta_parts))
+                if scope_line:
+                    body_lines.append(scope_line)
+                if evt in ("cancelled", "postponed") and exam.status_note:
+                    body_lines.append(f"📝 السبب: {exam.status_note}")
+                elif evt in ("file_uploaded", "updated_with_file") and exam.attachment_filename:
+                    body_lines.append(f"📎 الملف المرفق: {exam.attachment_filename}")
+                elif evt == "created" and exam.attachment_filename:
+                    body_lines.append(f"📎 مرفق ملف المادة: {exam.attachment_filename}")
+                if exam.caption and evt in ("created", "updated", "updated_with_file", "reminder_24h"):
+                    cap = exam.caption.strip()
+                    body_lines.append(cap[:220] + ("…" if len(cap) > 220 else ""))
+                body = "\n".join(body_lines)[:1200]
+
+                sender_name = (
+                    (actor_principal.name if actor_principal else "")
+                    or exam.instructor_name
+                    or exam.created_by_name
+                    or "إدارة الكلية"
+                )
+                sender_role = "إشعار امتحانات تلقائي"
+                sender_uid = actor_principal.user_id if actor_principal else exam.created_by
+
+                # Resolve target scopes (section-level preferred; multi-section when section_id is None).
+                targets: list[tuple[str, int | None, int | None, str]] = []
+                if exam.section_id and exam.section is not None:
+                    dname = exam.section.department.name if exam.section.department else ""
+                    lbl = f"{dname} · شعبة {exam.section.name}" if dname else f"شعبة {exam.section.name}"
+                    targets.append(("section", exam.section.department_id, exam.section.id, lbl))
+                elif exam.subject.sections:
+                    for sec in exam.subject.sections:
+                        dname = sec.department.name if sec.department else ""
+                        lbl = f"{dname} · شعبة {sec.name}" if dname else f"شعبة {sec.name}"
+                        targets.append(("section", sec.department_id, sec.id, lbl))
+                elif exam.department_id and exam.department is not None:
+                    targets.append(("department", exam.department_id, None, f"قسم: {exam.department.name}"))
+                else:
+                    targets.append(("college", None, None, "جميع طلاب الكلية"))
+
+                now_dt = iraq_now().replace(microsecond=0)
+                created_notifs: list[tuple[int, str, int | None, int | None]] = []
+                for ttype, tdid, tsid, tlbl in targets:
+                    n = Notification(
+                        sender_user_id=sender_uid,
+                        sender_name=sender_name,
+                        sender_role=sender_role,
+                        title=title,
+                        body=body,
+                        url="/student#exams",
+                        priority=priority,
+                        target_type=ttype,
+                        target_college_id=exam.college_id,
+                        target_department_id=tdid,
+                        target_section_id=tsid,
+                        target_student_id=None,
+                        target_label=tlbl,
+                        created_at=now_dt,
+                        updated_at=now_dt,
+                    )
+                    s.add(n)
+                    s.flush()
+                    created_notifs.append((n.id, ttype, tdid, tsid))
+
+                # Deduplicate PushSubscriptions across all target scopes.
+                sec_ids = [tsid for _, ttype, _, tsid in targets if ttype == "section" and tsid]
+                dept_ids = [tdid for _, ttype, tdid, _ in targets if ttype == "department" and tdid]
+                is_college = any(ttype == "college" for _, ttype, _, _ in targets)
+                sub_conds = []
+                if sec_ids:
+                    sub_conds.append(PushSubscription.section_id.in_(sec_ids))
+                if dept_ids:
+                    sub_conds.append(PushSubscription.department_id.in_(dept_ids))
+                if is_college:
+                    sub_conds.append(
+                        PushSubscription.college_id == exam.college_id
+                        if exam.college_id is not None else PushSubscription.college_id.is_(None)
+                    )
+                seen_subs: dict[int, tuple[int, str, str, str]] = {}
+                if sub_conds:
+                    for r in s.execute(
+                        select(PushSubscription.id, PushSubscription.endpoint, PushSubscription.p256dh, PushSubscription.auth)
+                        .where(PushSubscription.role_name == "Student", or_(*sub_conds))
+                    ).all():
+                        seen_subs[int(r[0])] = (int(r[0]), str(r[1]), str(r[2]), str(r[3]))
+                subs = list(seen_subs.values())
+
+                # Deduplicate Telegram chat IDs across all target scopes.
+                tg_cids: list[str] = []
+                stu_role_id = s.scalar(select(Role.id).where(Role.name == "Student"))
+                if stu_role_id is not None:
+                    st_conds = []
+                    if sec_ids:
+                        st_conds.append(Student.section_id.in_(sec_ids))
+                    if dept_ids:
+                        st_conds.append(Student.department_id.in_(dept_ids))
+                    if is_college:
+                        st_conds.append(
+                            Department.college_id == exam.college_id
+                            if exam.college_id is not None else Department.college_id.is_(None)
+                        )
+                    if st_conds:
+                        unames = [
+                            sn.strip().lower()
+                            for sn in s.scalars(
+                                select(Student.student_number)
+                                .outerjoin(Department, Student.department_id == Department.id)
+                                .where(or_(*st_conds))
+                            )
+                            if sn
+                        ]
+                        if unames:
+                            uids = list(s.scalars(
+                                select(User.id).where(func.lower(User.username).in_(unames), User.role_id == stu_role_id)
+                            ))
+                            if uids:
+                                tg_cids = list(dict.fromkeys(
+                                    str(c) for c in s.scalars(select(TelegramLink.chat_id).where(TelegramLink.user_id.in_(uids))) if c
+                                ))
+
+            first_nid = created_notifs[0][0] if created_notifs else 0
+            push_sent = push_failed = 0
+            if subs:
+                push_sent, push_failed = self._dispatch_push_list(subs, {
+                    "id": first_nid,
+                    "title": title,
+                    "body": body,
+                    "sender": sender_name,
+                    "priority": priority,
+                    "url": "/student#exams",
+                    "tag": f"vai-exam-{exam_id}-{evt}",
+                })
+
+            tg_sent = 0
+            tg = getattr(self._app, "telegram", None)
+            if tg_cids and tg is not None and tg._root_bot_token():
+                icon = "🚨" if priority == "urgent" else "📝"
+                msg = (
+                    f"{icon} <b>{html.escape(title, quote=False)}</b>\n\n"
+                    f"{html.escape(body, quote=False)}\n\n"
+                    f"👤 <i>{html.escape(sender_name, quote=False)}</i>"
+                )
+                with tg.run_for_college(None):
+                    for cid in tg_cids:
+                        try:
+                            res = tg._send(cid, msg)
+                            if res.get("ok"):
+                                tg_sent += 1
+                        except Exception:
+                            pass
+
+            if created_notifs:
+                with self.db.session() as s:
+                    n_obj = s.get(Notification, first_nid)
+                    if n_obj is not None:
+                        n_obj.push_sent = push_sent
+                        n_obj.push_failed = push_failed
+                        n_obj.telegram_sent = tg_sent
+
+            return {
+                "sent": True,
+                "event": evt,
+                "in_app": len(created_notifs),
+                "target_devices": len(subs),
+                "push_sent": push_sent,
+                "push_failed": push_failed,
+                "telegram_sent": tg_sent,
+            }
+        except Exception as exc:
+            _log.warning("notify_exam_event(%s, %s) failed: %s", exam_id, event_type, exc)
+            return {"sent": False, "event": evt, "in_app": 0, "push_sent": 0, "telegram_sent": 0}
+
+    def process_exam_reminders_throttled(self, *, college_id: int | None = None, min_interval_sec: int = 60) -> int:
+        """Throttle automatic reminder checks so read requests stay fast."""
+        now_ts = time.monotonic()
+        if (now_ts - NotificationService._exam_reminder_last_run) < min_interval_sec:
+            return 0
+        NotificationService._exam_reminder_last_run = now_ts
+        return self.process_exam_reminders(college_id=college_id)
+
+    def process_exam_reminders(self, *, college_id: int | None = None, now_dt: datetime | None = None) -> int:
+        """Idempotently send 24h upcoming reminders and 'started now' alerts for scheduled exams."""
+        from datetime import time as _time, timedelta
+        from app.models import Exam
+
+        cur = now_dt or iraq_now()
+        to_fire: list[tuple[int, str, str]] = []
+        with self.db.session() as s:
+            q = select(Exam).where(Exam.status == "scheduled")
+            if college_id is not None:
+                q = q.where(Exam.college_id == college_id)
+            else:
+                q = q.where(Exam.exam_date >= (cur.date() - timedelta(days=1)))
+            exams = list(s.scalars(q.limit(200)).unique())
+            if not exams:
+                return 0
+            existing_keys = set(s.scalars(select(Setting.key).where(Setting.key.like("exam_rem:%"))))
+            for e in exams:
+                start_dt = datetime.combine(e.exam_date, e.start_time or _time(0, 0))
+                end_dt = datetime.combine(e.exam_date, e.end_time) if e.end_time else (start_dt + timedelta(hours=2))
+                stamp = f"{e.id}:{e.exam_date.isoformat()}:{e.start_time.strftime('%H%M') if e.start_time else '0000'}"
+                if timedelta(0) < (start_dt - cur) <= timedelta(hours=24):
+                    k24 = f"exam_rem:24h:{stamp}"
+                    if k24 not in existing_keys:
+                        s.add(Setting(key=k24, value=json.dumps(cur.isoformat())))
+                        existing_keys.add(k24)
+                        to_fire.append((e.id, "reminder_24h", k24))
+                elif start_dt <= cur < end_dt:
+                    kst = f"exam_rem:start:{stamp}"
+                    if kst not in existing_keys:
+                        s.add(Setting(key=kst, value=json.dumps(cur.isoformat())))
+                        existing_keys.add(kst)
+                        to_fire.append((e.id, "started", kst))
+
+        fired = 0
+        for eid, evt, _key in to_fire:
+            res = self.notify_exam_event(eid, evt)
+            if res.get("sent"):
+                fired += 1
+        return fired
+
     # ---- Inbox (Student / User) & Sent History (Admin / Dev) -----------
     def inbox(self, *, limit: int = 40) -> dict[str, Any]:
         p = self.ctx.auth.current_principal()

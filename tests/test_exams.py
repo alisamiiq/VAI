@@ -332,6 +332,107 @@ class TestExams(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_conflict_detector_and_auto_notifications_and_reminders(self) -> None:
+        from datetime import datetime
+
+        self._as("admin", "AdminPass123")
+        day = "2027-04-10"
+        # First exam for Section A: 09:00 - 11:00
+        ex1 = self.svc.exams.save_exam(None, {
+            "subject_id": self.subj_ai,
+            "section_id": self.sec_a,
+            "title": "امتحان الذكاء",
+            "exam_type": "midterm",
+            "exam_date": day,
+            "start_time": "09:00",
+            "end_time": "11:00",
+        })
+        self.assertTrue(ex1["notification"]["sent"])
+        self.assertGreaterEqual(ex1["notification"]["in_app"], 1)
+
+        # Overlapping exam for same Section A (10:00 - 11:30) -> severity=time_overlap
+        ov = self.svc.exams.check_conflicts({
+            "subject_id": self.subj_ai,
+            "section_id": self.sec_a,
+            "exam_date": day,
+            "start_time": "10:00",
+            "end_time": "11:30",
+        })
+        self.assertTrue(ov["has_overlap"])
+        self.assertEqual(ov["conflicts"][0]["severity"], "time_overlap")
+        self.assertEqual(ov["conflicts"][0]["id"], ex1["id"])
+
+        # Same day, non-overlapping time (12:00 - 13:00) -> severity=same_day
+        sd = self.svc.exams.check_conflicts({
+            "subject_id": self.subj_ai,
+            "section_id": self.sec_a,
+            "exam_date": day,
+            "start_time": "12:00",
+            "end_time": "13:00",
+        })
+        self.assertFalse(sd["has_overlap"])
+        self.assertTrue(sd["has_same_day"])
+        self.assertEqual(sd["conflicts"][0]["severity"], "same_day")
+
+        # Editing itself (exclude_exam_id) reports zero conflicts
+        self_chk = self.svc.exams.check_conflicts({
+            "subject_id": self.subj_ai,
+            "section_id": self.sec_a,
+            "exam_date": day,
+            "start_time": "09:00",
+            "end_time": "11:00",
+            "exclude_exam_id": ex1["id"],
+        })
+        self.assertEqual(self_chk["conflicts"], [])
+
+        # Different section B has NO conflict at the same time
+        other_sec = self.svc.exams.check_conflicts({
+            "subject_id": self.subj_db,
+            "section_id": self.sec_b,
+            "exam_date": day,
+            "start_time": "09:00",
+            "end_time": "11:00",
+        })
+        self.assertEqual(other_sec["conflicts"], [])
+
+        # Cancelling ex1 removes it from conflicts and pushes urgent notification
+        self.svc.exams.set_exam_status(ex1["id"], "cancelled", "إلغاء مؤقت")
+        after_cancel = self.svc.exams.check_conflicts({
+            "subject_id": self.subj_ai,
+            "section_id": self.sec_a,
+            "exam_date": day,
+            "start_time": "09:00",
+            "end_time": "11:00",
+        })
+        self.assertEqual(after_cancel["conflicts"], [])
+
+        # Restore exam and verify idempotent 24h & started reminders
+        self.svc.exams.set_exam_status(ex1["id"], "scheduled", "")
+        fired_24_1 = self.svc.notifications.process_exam_reminders(now_dt=datetime(2027, 4, 9, 12, 0, 0))
+        fired_24_2 = self.svc.notifications.process_exam_reminders(now_dt=datetime(2027, 4, 9, 13, 0, 0))
+        self.assertEqual(fired_24_1, 1)
+        self.assertEqual(fired_24_2, 0)
+
+        fired_st_1 = self.svc.notifications.process_exam_reminders(now_dt=datetime(2027, 4, 10, 9, 15, 0))
+        fired_st_2 = self.svc.notifications.process_exam_reminders(now_dt=datetime(2027, 4, 10, 9, 30, 0))
+        self.assertEqual(fired_st_1, 1)
+        self.assertEqual(fired_st_2, 0)
+
+        # Student A inbox has the automatic exam notifications (with /student#exams URL)
+        self._as("S1001", "StudentPass123")
+        inbox = self.svc.notifications.inbox()
+        titles = [n["title"] for n in inbox["items"]]
+        self.assertTrue(any("مد جديد" in t for t in titles))
+        self.assertTrue(any("امتحان ملغي" in t for t in titles))
+        self.assertTrue(any("تذكير" in t for t in titles))
+        self.assertTrue(any("بدأ الامتحان الآن" in t for t in titles))
+        self.assertTrue(all(n.get("url") == "/student#exams" for n in inbox["items"]))
+
+        # Student B (different section) received NONE of Section A's exam alerts
+        self._as("S1002", "StudentPass123")
+        inbox_b = self.svc.notifications.inbox()
+        self.assertEqual(inbox_b["items"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

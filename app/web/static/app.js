@@ -3064,6 +3064,13 @@ async function openExamModal(examId = null) {
         <span id="ex-file-hint" class="exam-field-hint">${ar ? 'يبدأ الامتحان تلقائياً عند حلول وقته ويظهر «جاري الآن»، ويُغلق تلقائياً بعد انتهاء وقته.' : 'Status automatically flips to In Progress at start time and Ended after end time.'}</span>
       </div>
 
+      <label class="exam-notify-row" for="ex-notify">
+        <input type="checkbox" id="ex-notify" name="notify" checked/>
+        <span>${ar ? 'إرسال إشعار تلقائي للطلبة (داخل التطبيق + Push + تيليجرام)' : 'Notify target students automatically (In-App + Push + Telegram)'}</span>
+      </label>
+
+      <div id="ex-conflict-host" role="alert" aria-live="polite"></div>
+
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
         <button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'إلغاء' : 'Cancel'}</button>
         <button type="submit" class="btn btn-primary" id="ex-sub-btn">${existing ? (ar ? 'حفظ التعديلات' : 'Save Changes') : (ar ? 'نشر الامتحان' : 'Publish Exam')}</button>
@@ -3077,11 +3084,91 @@ async function openExamModal(examId = null) {
   const secEl = document.getElementById('ex-section');
   const instEl = document.getElementById('ex-instructor');
   const dateEl = document.getElementById('ex-date');
+  const startEl = document.getElementById('ex-start');
+  const endEl = document.getElementById('ex-end');
   const dayPrev = document.getElementById('ex-day-preview');
   const customWrap = document.getElementById('ex-type-custom-wrap');
   const customIn = document.getElementById('ex-type-custom');
   const statusEl = document.getElementById('ex-status');
   const noteWrap = document.getElementById('ex-status-note-wrap');
+  const conflictHost = document.getElementById('ex-conflict-host');
+  let _lastConflicts = { conflicts: [], has_overlap: false, has_same_day: false };
+  let _conflictSeq = 0;
+  let _conflictTimer = null;
+
+  const _renderConflicts = (data) => {
+    _lastConflicts = data || { conflicts: [], has_overlap: false, has_same_day: false };
+    if (!conflictHost) return;
+    const list = _lastConflicts.conflicts || [];
+    if (!list.length) {
+      conflictHost.innerHTML = '';
+      return;
+    }
+    const isOverlap = !!_lastConflicts.has_overlap;
+    const headTxt = isOverlap
+      ? (ar ? `⚠️ تحذير: يوجد تعارض بالوقت مع ${list.length} امتحان لنفس الشعبة!` : `Warning: Time conflict with ${list.length} exam(s) for the same section!`)
+      : (ar ? `ℹ️ تنبيه: يوجد ${list.length} امتحان آخر لنفس الشعبة في نفس اليوم (بوقت مختلف)` : `Notice: ${list.length} other exam(s) on the same day for this section`);
+    conflictHost.innerHTML = `<div class="exam-conflict-box ${isOverlap ? 'is-overlap' : 'is-same-day'}">
+      <div class="exam-conflict-head">${headTxt}</div>
+      <ul class="exam-conflict-list">
+        ${list.map(c => {
+          const tEnd = c.end_time || c.effective_end_time || '';
+          const tStr = `${_fmt12h(c.start_time)}${tEnd ? ` - ${_fmt12h(tEnd)}` : ''}`;
+          const lbl = ar ? (c.exam_type_label_ar || 'كوز') : (c.exam_type_label_en || 'Quiz');
+          const sevBadge = c.severity === 'time_overlap'
+            ? `<span class="badge b-absent">${ar ? 'تقاطع وقت' : 'Overlap'}</span>`
+            : `<span class="badge b-warning">${ar ? 'نفس اليوم' : 'Same Day'}</span>`;
+          return `<li class="exam-conflict-item">
+            <div style="min-width:0;flex:1">
+              <b>${esc(c.subject)}</b> — ${esc(c.title)} <span class="muted">(${esc(lbl)}${c.section ? ` · ${esc(c.section)}` : ''})</span>
+              <div class="muted" style="font-size:11.5px">${esc(tStr)}${c.room ? ` · ${esc(c.room)}` : ''}${c.instructor_name ? ` · ${esc(c.instructor_name)}` : ''}</div>
+            </div>
+            ${sevBadge}
+          </li>`;
+        }).join('')}
+      </ul>
+    </div>`;
+  };
+
+  const _runConflictCheck = async () => {
+    if (!subjEl?.value || !dateEl?.value || !startEl?.value) {
+      _renderConflicts({ conflicts: [], has_overlap: false, has_same_day: false });
+      return;
+    }
+    if (statusEl && (statusEl.value === 'cancelled' || statusEl.value === 'postponed')) {
+      _renderConflicts({ conflicts: [], has_overlap: false, has_same_day: false });
+      return;
+    }
+    const seq = ++_conflictSeq;
+    try {
+      const res = await api('/exams/check-conflicts', {
+        method: 'POST',
+        body: {
+          subject_id: Number(subjEl.value),
+          section_id: secEl?.value ? Number(secEl.value) : null,
+          exam_date: dateEl.value,
+          start_time: startEl.value,
+          end_time: endEl?.value || '',
+          exclude_exam_id: existing?.id || null,
+        },
+      });
+      if (seq === _conflictSeq) _renderConflicts(res);
+    } catch (_) {}
+  };
+
+  const _scheduleConflictCheck = () => {
+    clearTimeout(_conflictTimer);
+    _conflictTimer = setTimeout(_runConflictCheck, 220);
+  };
+
+  const _fmtNotifSuffix = (notif) => {
+    if (!notif || !notif.sent) return '';
+    const parts = [];
+    if (notif.in_app) parts.push(ar ? 'داخل التطبيق' : 'in-app');
+    if (notif.push_sent) parts.push(`Push: ${notif.push_sent}`);
+    if (notif.telegram_sent) parts.push(`${ar ? 'تيليجرام' : 'TG'}: ${notif.telegram_sent}`);
+    return parts.length ? (ar ? ` (تم إرسال إشعار: ${parts.join(' · ')})` : ` (Notified: ${parts.join(' · ')})`) : '';
+  };
 
   formEl?.querySelectorAll('input[name="exam_type"]').forEach(r => {
     r.addEventListener('change', () => {
@@ -3096,6 +3183,7 @@ async function openExamModal(examId = null) {
   if (statusEl && noteWrap) {
     statusEl.addEventListener('change', () => {
       noteWrap.style.display = (statusEl.value === 'cancelled' || statusEl.value === 'postponed') ? 'block' : 'none';
+      _scheduleConflictCheck();
     });
   }
   if (subjEl && secEl) {
@@ -3105,12 +3193,19 @@ async function openExamModal(examId = null) {
         const chosen = subjects.find(s => String(s.id) === String(subjEl.value));
         if (chosen?.instructor_user_id) instEl.value = String(chosen.instructor_user_id);
       }
+      _scheduleConflictCheck();
     });
+    secEl.addEventListener('change', _scheduleConflictCheck);
   }
   if (dateEl && dayPrev) {
-    dateEl.addEventListener('input', () => { dayPrev.textContent = _examWeekdayLabel(dateEl.value, ar); });
-    dateEl.addEventListener('change', () => { dayPrev.textContent = _examWeekdayLabel(dateEl.value, ar); });
+    dateEl.addEventListener('input', () => { dayPrev.textContent = _examWeekdayLabel(dateEl.value, ar); _scheduleConflictCheck(); });
+    dateEl.addEventListener('change', () => { dayPrev.textContent = _examWeekdayLabel(dateEl.value, ar); _scheduleConflictCheck(); });
   }
+  startEl?.addEventListener('change', _scheduleConflictCheck);
+  startEl?.addEventListener('input', _scheduleConflictCheck);
+  endEl?.addEventListener('change', _scheduleConflictCheck);
+  endEl?.addEventListener('input', _scheduleConflictCheck);
+  _runConflictCheck();
 
   formEl.onsubmit = async e => {
     e.preventDefault();
@@ -3128,6 +3223,18 @@ async function openExamModal(examId = null) {
       form.end_time.focus();
       return;
     }
+
+    const isSkippingConflict = statusEl && (statusEl.value === 'cancelled' || statusEl.value === 'postponed');
+    if (!isSkippingConflict && _lastConflicts?.has_overlap) {
+      const ok = await vaiConfirm(
+        ar
+          ? 'يوجد تعارض بالوقت مع امتحان آخر لنفس الشعبة! هل تريد الحفظ والنشر رغم التعارض؟'
+          : 'This exam overlaps in time with another exam for the same section. Publish anyway?',
+        { title: ar ? 'تأكيد مع وجود تعارض' : 'Time Conflict Warning', confirmText: ar ? 'نعم، احفظ رغم التعارض' : 'Save Anyway', danger: true }
+      );
+      if (!ok) return;
+    }
+
     const btn = document.getElementById('ex-sub-btn');
     const origText = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = ar ? 'جارٍ الحفظ...' : 'Saving...'; }
@@ -3148,6 +3255,7 @@ async function openExamModal(examId = null) {
         scope_to: form.scope_to.value.trim(),
         caption: form.caption.value.trim(),
         remove_attachment: !!document.getElementById('ex-rm-file')?.checked,
+        notify: !!document.getElementById('ex-notify')?.checked,
       };
       if (existing && form.status) {
         payload.status = form.status.value;
@@ -3170,13 +3278,16 @@ async function openExamModal(examId = null) {
         });
       }
 
-      if (existing) {
-        await api(`/exams/${existing.id}`, { method: 'PUT', body: payload });
-        toast(ar ? 'تم تحديث بيانات الامتحان بنجاح!' : 'Exam updated!', 'success');
-      } else {
-        await api('/exams', { method: 'POST', body: payload });
-        toast(ar ? 'تم نشر الامتحان بنجاح وسيظهر للطلبة الآن!' : 'Exam published!', 'success');
-      }
+      const saved = existing
+        ? await api(`/exams/${existing.id}`, { method: 'PUT', body: payload })
+        : await api('/exams', { method: 'POST', body: payload });
+      const nSuffix = _fmtNotifSuffix(saved?.notification);
+      toast(
+        existing
+          ? `${ar ? 'تم تحديث بيانات الامتحان بنجاح!' : 'Exam updated!'}${nSuffix}`
+          : `${ar ? 'تم نشر الامتحان بنجاح وسيظهر للطلبة الآن!' : 'Exam published!'}${nSuffix}`,
+        'success'
+      );
       closeModal();
       await refreshExamsList();
     } catch (err) {
@@ -3203,6 +3314,10 @@ function openExamStatusModal(examId, targetStatus) {
         ? (ar ? 'مثال: تم إلغاء الكوز بناءً على توجيه القسم.' : 'e.g. Cancelled due to schedule change.')
         : (ar ? 'مثال: مؤجل إلى يوم الثلاثاء القادم بنفس الوقت.' : 'e.g. Postponed to next Tuesday.')}"></textarea>
     </div>
+    <label class="exam-notify-row" for="ex-st-notify">
+      <input type="checkbox" id="ex-st-notify" name="notify" checked/>
+      <span>${ar ? 'إرسال إشعار عاجل للطلبة فوراً (Push + تيليجرام)' : 'Send urgent notification to students immediately'}</span>
+    </label>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
       <button type="button" class="btn btn-ghost" onclick="closeModal()">${ar ? 'تراجع' : 'Close'}</button>
       <button type="submit" class="btn ${isCancel ? 'btn-danger' : 'btn-primary'}" id="ex-st-btn">${isCancel ? (ar ? 'تأكيد الإلغاء' : 'Confirm Cancel') : (ar ? 'تأكيد التأجيل' : 'Confirm Postpone')}</button>
@@ -3213,12 +3328,20 @@ function openExamStatusModal(examId, targetStatus) {
     const btn = document.getElementById('ex-st-btn');
     if (btn) btn.disabled = true;
     try {
-      await api(`/exams/${examId}/status`, {
+      const res = await api(`/exams/${examId}/status`, {
         method: 'POST',
-        body: { status: targetStatus, note: e.target.note.value.trim() },
+        body: {
+          status: targetStatus,
+          note: e.target.note.value.trim(),
+          notify: !!document.getElementById('ex-st-notify')?.checked,
+        },
       });
       closeModal();
-      toast(isCancel ? (ar ? 'تم وسم الامتحان كملغي.' : 'Exam cancelled.') : (ar ? 'تم تأجيل الامتحان.' : 'Exam postponed.'), 'warning');
+      const n = res?.notification;
+      const nMsg = (n && n.sent && (n.push_sent || n.telegram_sent))
+        ? (ar ? ` (Push: ${n.push_sent || 0} · تيليجرام: ${n.telegram_sent || 0})` : ` (Push: ${n.push_sent || 0})`)
+        : '';
+      toast((isCancel ? (ar ? 'تم وسم الامتحان كملغي وإبلاغ الطلبة.' : 'Exam cancelled.') : (ar ? 'تم تأجيل الامتحان وإبلاغ الطلبة.' : 'Exam postponed.')) + nMsg, 'warning');
       await refreshExamsList();
     } catch (err) {
       modalError(err.message);
@@ -3986,57 +4109,61 @@ function buildLuxuryCardFaces(d, s, ar) {
   const topOrg = d.university_name || d.college_name || 'VAI';
   const subOrg = (d.university_name && d.college_name) ? d.college_name : '';
   const front = `<div class="vai-card-face vai-card-front" dir="${dir}">
-    <div style="padding:14px 18px 11px;background:rgba(15,23,42,0.45);border-bottom:1px solid rgba(226,232,240,0.10);display:flex;align-items:center;justify-content:space-between;gap:10px">
+    <div class="vai-card-guilloche" aria-hidden="true"></div>
+    <div class="vai-card-head">
       <div style="min-width:0">
         <div style="font-size:13.5px;font-weight:800;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(topOrg)}</div>
-        <div style="display:flex;align-items:center;gap:6px;margin-top:3px;flex-wrap:wrap">
-          ${subOrg ? `<span style="font-size:11px;color:#94a3b8">${esc(subOrg)}</span><span style="color:#475569">·</span>` : ''}
-          <span style="font-size:10.5px;font-weight:700;color:#38bdf8;background:rgba(56,189,248,0.14);border:1px solid rgba(56,189,248,0.32);padding:1px 8px;border-radius:99px">${lbl.title}</span>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap">
+          ${subOrg ? `<span style="font-size:11px;color:#cbd5e1">${esc(subOrg)}</span><span style="color:#64748b">·</span>` : ''}
+          <span class="vai-card-seal">${lbl.title}</span>
         </div>
       </div>
-      <div style="flex-shrink:0">${vaiLogoSVG(24)}</div>
+      <div style="flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:2px">${vaiLogoSVG(25)}</div>
     </div>
     <div style="padding:16px 18px 18px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex:1">
       <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:10px">
         <div>
           <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.name}</div>
-          <div style="font-size:17px;font-weight:800;color:#ffffff;margin-top:2px;line-height:1.25">${esc(s.full_name)}</div>
+          <div style="font-size:17.5px;font-weight:800;color:#ffffff;margin-top:2px;line-height:1.25;text-shadow:0 1px 10px rgba(2,6,23,0.45)">${esc(s.full_name)}</div>
         </div>
-        <div style="display:flex;gap:12px;flex-wrap:wrap">
+        <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
           <div>
             <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.id}</div>
-            <div style="display:inline-block;font-size:12.5px;font-weight:700;color:#38bdf8;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.28);padding:2px 9px;border-radius:7px;margin-top:3px;font-family:monospace">${esc(s.student_number)}</div>
+            <div class="vai-card-id-chip">${esc(s.student_number)}</div>
           </div>
           <div>
             <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.sec}</div>
-            <div style="font-size:13px;font-weight:700;color:#e2e8f0;margin-top:4px">${esc(s.section)}</div>
+            <div style="font-size:13.5px;font-weight:700;color:#e2e8f0;margin-top:3px">${esc(s.section)}</div>
           </div>
         </div>
         <div>
           <div style="font-size:10px;color:#94a3b8;font-weight:600">${lbl.dept}</div>
-          <div style="font-size:12.5px;font-weight:600;color:#cbd5e1;margin-top:1px">${esc(s.department)}${s.stage ? ` · ${esc(s.stage)}` : ''}</div>
+          <div style="font-size:12.5px;font-weight:600;color:#e2e8f0;margin-top:1px">${esc(s.department)}${s.stage ? ` · ${esc(s.stage)}` : ''}</div>
         </div>
       </div>
-      <div style="flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:4px">
-        <div style="width:104px;height:104px;background:#ffffff;padding:5px;border-radius:12px;border:2px solid rgba(56,189,248,0.55);box-shadow:0 0 22px rgba(56,189,248,0.22)">${d.qr_svg}</div>
+      <div style="flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:5px">
+        <div class="vai-card-qr-frame">${d.qr_svg}</div>
+        <span style="font-size:9px;font-weight:700;color:#7dd3fc;opacity:0.85;letter-spacing:0.6px;font-family:var(--mono)">VAI · PASS</span>
       </div>
     </div>
   </div>`;
   const back = `<div class="vai-card-face vai-card-back" dir="${dir}">
-    <div style="padding:14px 18px 8px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(226,232,240,0.09)">
-      <div style="font-size:12px;font-weight:700;color:#38bdf8">${lbl.backTitle}</div>
+    <div class="vai-card-guilloche" aria-hidden="true"></div>
+    <div class="vai-card-head" style="padding:12px 18px 9px">
+      <div style="font-size:12px;font-weight:700;color:#7dd3fc">${lbl.backTitle}</div>
       <div>${vaiLogoSVG(20)}</div>
     </div>
-    <div style="padding:14px 18px;display:flex;flex-direction:column;gap:10px;flex:1;justify-content:center">
-      <div style="padding:10px 12px;border-radius:11px;background:rgba(251,191,36,0.10);border:1px solid rgba(251,191,36,0.34);color:#fde68a;font-size:11.5px;font-weight:700;text-align:center;line-height:1.55">${lbl.note}</div>
-      <div style="font-size:11px;color:#cbd5e1;line-height:1.65;display:flex;flex-direction:column;gap:4px">
+    <div class="vai-card-stripe" aria-hidden="true"></div>
+    <div style="padding:12px 18px;display:flex;flex-direction:column;gap:10px;flex:1;justify-content:center">
+      <div style="padding:10px 12px;border-radius:11px;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.36);color:#fde68a;font-size:11.5px;font-weight:700;text-align:center;line-height:1.55">${lbl.note}</div>
+      <div style="font-size:11px;color:#e2e8f0;line-height:1.65;display:flex;flex-direction:column;gap:4px">
         <div>• ${lbl.tip1}</div>
         <div>• ${lbl.tip2}</div>
       </div>
     </div>
-    <div style="padding:8px 18px;background:rgba(15,23,42,0.55);border-top:1px solid rgba(226,232,240,0.09);display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#94a3b8">
+    <div style="padding:8px 18px;background:rgba(15,23,42,0.58);border-top:1px solid rgba(186,230,253,0.14);display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#94a3b8">
       <span>VAI — Verified Attendance Intelligence</span>
-      <span style="font-family:monospace;color:#38bdf8">${esc(s.student_number)}</span>
+      <span style="font-family:var(--mono);color:#7dd3fc">${esc(s.student_number)}</span>
     </div>
   </div>`;
   return { front, back, lbl };
@@ -4640,7 +4767,8 @@ async function renderScanner() {
         </div>`}
         <div id="sc-result" class="scan-result-hero">
           <div>
-            <div class="scan-hero-name" style="font-size:15.5px;color:var(--muted)">${ar ? 'بانتظار المسح...' : 'Waiting for scan...'}</div>
+            <div class="scan-hero-name" style="color:var(--muted)">${ar ? 'بانتظار تسجيل حضور الطالب...' : 'Waiting for check-in...'}</div>
+            <div class="scan-hero-meta">${ar ? 'سيظهر اسم الطالب هنا بوضوح فور تسجيل حضوره' : 'Student name will appear clearly here on scan'}</div>
           </div>
         </div>
         <div id="sc-recent-chips" class="scan-recent-strip"></div>
@@ -4667,12 +4795,19 @@ async function renderScanner() {
           </form>
         </div>`}
       </div>
-      <div class="glass" style="padding:18px;display:flex;flex-direction:column;gap:12px">
-        <div class="section-title">${ar ? 'ملخص الجلسة' : 'Session Summary'}</div>
-        <div class="muted" id="sc-stats" style="font-size:13.5px">${snap ? (ar ? `الحضور: <b>${snap.present}</b> · متأخر: <b>${snap.late}</b> · المتبقي: <b>${snap.remaining}</b> / ${snap.enrolled}` : `Present: <b>${snap.present}</b> · Late: <b>${snap.late}</b> · Remaining: <b>${snap.remaining}</b> / ${snap.enrolled}`) : (ar ? 'لا توجد جلسة نشطة' : 'No active session')}</div>
-        <div class="section-title" style="margin-top:6px">${ar ? 'سجل الحضور المباشر' : 'Live Check-Ins'}</div>
-        <div style="overflow-y:auto;max-height:420px"><table><thead><tr><th>${ar ? 'اسم الطالب' : 'Student'}</th><th>${ar ? 'الوقت' : 'Time'}</th><th>${ar ? 'الحالة' : 'Status'}</th></tr></thead><tbody id="sc-feed"></tbody></table></div>
-      </div>
+      <aside class="glass scanner-side-panel" id="sc-side-panel" aria-label="${ar ? 'قائمة الحضور المباشر' : 'Live Check-Ins'}">
+        <div class="scanner-side-head">
+          <div class="section-title">${ar ? 'قائمة الحضور المباشر' : 'Live Check-Ins'}</div>
+          <span class="scanner-live-pill"><span class="exam-live-dot" aria-hidden="true"></span><span>${ar ? 'مباشر — الأحدث بالأعلى' : 'Live · Newest First'}</span></span>
+        </div>
+        <div id="sc-stats" class="scanner-kpi-strip">
+          <div class="scanner-kpi-tile"><div class="scanner-kpi-num" style="color:var(--emerald)">${snap ? snap.present : 0}</div><div class="scanner-kpi-lbl">${ar ? 'حاضر' : 'Present'}</div></div>
+          <div class="scanner-kpi-tile"><div class="scanner-kpi-num" style="color:var(--amber)">${snap ? snap.late : 0}</div><div class="scanner-kpi-lbl">${ar ? 'متأخر' : 'Late'}</div></div>
+          <div class="scanner-kpi-tile"><div class="scanner-kpi-num" style="color:var(--cyan)">${snap ? snap.remaining : 0}</div><div class="scanner-kpi-lbl">${ar ? 'المتبقي' : 'Left'}</div></div>
+          <div class="scanner-kpi-tile"><div class="scanner-kpi-num">${snap ? snap.enrolled : 0}</div><div class="scanner-kpi-lbl">${ar ? 'الإجمالي' : 'Total'}</div></div>
+        </div>
+        <div id="sc-feed" class="scanner-feed-scroll" role="list" aria-live="polite"></div>
+      </aside>
     </div>`;
   _renderScanStatsAndFeed();
   if (mode === 'nfc' && isLive) setTimeout(() => document.getElementById('nfc-scan-in')?.focus(), 80);
@@ -5534,23 +5669,52 @@ function _renderScanStatsAndFeed() {
   }
   const statsEl = document.getElementById('sc-stats');
   if (statsEl) {
-    statsEl.innerHTML = ar
-      ? `الحضور: <b>${s.present}</b> · متأخر: <b>${s.late}</b> · المتبقي: <b>${s.remaining}</b> / ${s.enrolled}`
-      : `Present: <b>${s.present}</b> · Late: <b>${s.late}</b> · Remaining: <b>${s.remaining}</b> / ${s.enrolled}`;
+    statsEl.innerHTML = `
+      <div class="scanner-kpi-tile"><div class="scanner-kpi-num" style="color:var(--emerald)">${s.present}</div><div class="scanner-kpi-lbl">${ar ? 'حاضر' : 'Present'}</div></div>
+      <div class="scanner-kpi-tile"><div class="scanner-kpi-num" style="color:var(--amber)">${s.late}</div><div class="scanner-kpi-lbl">${ar ? 'متأخر' : 'Late'}</div></div>
+      <div class="scanner-kpi-tile"><div class="scanner-kpi-num" style="color:var(--cyan)">${s.remaining}</div><div class="scanner-kpi-lbl">${ar ? 'المتبقي' : 'Left'}</div></div>
+      <div class="scanner-kpi-tile"><div class="scanner-kpi-num">${s.enrolled}</div><div class="scanner-kpi-lbl">${ar ? 'الإجمالي' : 'Total'}</div></div>`;
   }
   const feed = Array.isArray(s.feed) ? s.feed : [];
   if (chipsEl) {
-    const recent = feed.filter(r => r.status === 'present' || r.status === 'late').slice(0, 6);
+    const recent = feed.filter(r => r.status === 'present' || r.status === 'late').slice(0, 5);
     chipsEl.innerHTML = recent.map((r, i) =>
       `<span class="scan-recent-chip${i === 0 ? ' latest' : ''}">✓ ${esc(r.student)} <span class="rc-time">${esc(String(r.time || '').slice(11, 16))}</span></span>`
     ).join('');
   }
   const feedEl = document.getElementById('sc-feed');
   if (feedEl) {
+    const justIn = !!window._scanFeedJustIn;
+    window._scanFeedJustIn = false;
     const stLbl = st => ar ? ({ present: 'حاضر', late: 'متأخر', excused: 'مجاز', absent: 'غائب' }[st] || st) : st;
-    feedEl.innerHTML = feed.slice(0, 80).map((r, i) =>
-      `<tr${i === 0 ? ' style="background:rgba(16,185,129,0.09)"' : ''}><td style="font-size:14px;font-weight:700">${esc(r.student)}</td><td class="mono" style="font-size:12.5px">${esc(String(r.time || '').slice(11, 16))}</td><td><span class="badge b-${esc(r.status)}">${esc(stLbl(r.status))}</span></td></tr>`
-    ).join('') || `<tr><td colspan="3" class="muted">${ar ? 'لا توجد عمليات تسجيل بعد' : 'No scans yet'}</td></tr>`;
+    if (!feed.length) {
+      feedEl.innerHTML = `<div class="muted" style="text-align:center;padding:34px 16px;font-size:13.5px">${ar ? 'لا توجد عمليات تسجيل حضور بعد — ستظهر الأسماء هنا فور المسح ويكون الأحدث في الأعلى.' : 'No check-ins yet. Names appear here newest-first.'}</div>`;
+      return;
+    }
+    const totalShown = feed.length;
+    feedEl.innerHTML = feed.slice(0, 100).map((r, i) => {
+      const isLatest = i === 0;
+      const isLate = r.status === 'late';
+      const t = String(r.time || '');
+      const hhmm = t.length >= 16 ? t.slice(11, 16) : t;
+      const cls = `sc-feed-item${isLatest ? ' is-latest' : ''}${isLate ? ' is-late' : ''}${isLatest && justIn ? ' just-in' : ''}`;
+      return `<div class="${cls}" role="listitem">
+        <div class="sc-feed-lead">
+          <span class="sc-feed-rank">${isLatest ? '✓' : (totalShown - i)}</span>
+          <div style="min-width:0;flex:1">
+            <div class="sc-feed-name" title="${esc(r.student)}">${esc(r.student)}</div>
+            <div class="sc-feed-sub">
+              ${isLatest ? `<span style="color:${isLate ? 'var(--amber)' : 'var(--emerald)'};font-weight:700">${ar ? 'الأحدث الآن' : 'Just checked in'}</span>` : `<span>#${totalShown - i}</span>`}
+            </div>
+          </div>
+        </div>
+        <div class="sc-feed-aside">
+          <span class="badge b-${esc(r.status)}">${esc(stLbl(r.status))}</span>
+          <span class="sc-feed-time mono">${esc(hhmm)}</span>
+        </div>
+      </div>`;
+    }).join('');
+    if (justIn) feedEl.scrollTop = 0;
   }
 }
 
@@ -5871,7 +6035,7 @@ function showScanOutcome(res, expectedLectureId = null) {
       box.className = 'scan-result-hero is-success';
       void box.offsetWidth;
       box.classList.add('pop');
-      box.innerHTML = `<div><div class="scan-hero-name" style="color:var(--emerald)">✓ ${esc(res.student.full_name)}</div><div class="scan-hero-meta">${ar ? 'تم تسجيل الحضور بنجاح' : 'Checked in'} · ${esc(res.student.student_number)} · ${esc(res.student.section)}</div></div><span class="badge b-${esc(res.status || 'present')}" style="font-size:13px;padding:6px 12px">${esc(loc.status)}</span>`;
+      box.innerHTML = `<div><div class="scan-hero-name" style="color:${res.status === 'late' ? 'var(--amber)' : 'var(--emerald)'}">✓ ${esc(res.student.full_name)}</div><div class="scan-hero-meta">${ar ? 'تم تسجيل الحضور بنجاح' : 'Checked in'} · ${esc(res.student.student_number)} · ${esc(res.student.section)}</div></div><span class="badge b-${esc(res.status || 'present')} scan-hero-badge">${esc(loc.status)}</span>`;
     }
     if (st) { st.textContent = `✓ ${res.student.full_name}`; st.style.color = '#34d399'; }
     // Instant local counter & feed update (zero extra HTTP round-trip!)
@@ -5884,6 +6048,7 @@ function showScanOutcome(res, expectedLectureId = null) {
         time: res.recorded_at || new Date().toISOString(),
         status: res.status || 'present',
       });
+      window._scanFeedJustIn = true;
       _renderScanStatsAndFeed();
     }
   } else if (['duplicate','not_assigned','inactive'].includes(res.outcome)) {
@@ -7808,8 +7973,16 @@ if ('serviceWorker' in navigator) {
       toast(pl.title ? `${pl.title}: ${pl.body || ''}` : (pl.body || 'إشعار جديد'), pl.priority === 'urgent' ? 'warning' : 'info');
       refreshUnreadBadge();
       if (state.page === 'notifications') loadNotifications();
+      if (state.page === 'exams' && String(pl.url || '').includes('#exams')) refreshExamsList(true);
     } else if (msg.type === 'vai:open-notifications' && state.user) {
-      navigate('notifications');
+      const u = String(msg.url || '');
+      const hashIdx = u.indexOf('#');
+      const target = hashIdx >= 0 ? u.slice(hashIdx + 1) : 'notifications';
+      if (target && document.getElementById('page-' + target) && NAV_SPECS.some(x => x[0] === target && x[3]())) {
+        navigate(target);
+      } else {
+        navigate('notifications');
+      }
     }
   });
 }

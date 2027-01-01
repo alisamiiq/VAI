@@ -363,7 +363,145 @@ class ExamService(BaseService):
             else:
                 rank = {"in_progress": 0, "scheduled": 1, "postponed": 2, "ended": 3, "cancelled": 4}
                 out.sort(key=lambda x: (rank.get(x["effective_status"], 9), x["exam_date"], x["start_time"]))
-            return out
+
+        # Lazily check 24h / started reminders in background without failing the read path.
+        nt = getattr(self.ctx, "notifications", None)
+        if nt is not None and hasattr(nt, "process_exam_reminders_throttled"):
+            try:
+                nt.process_exam_reminders_throttled(college_id=p.college_id)
+            except Exception:
+                pass
+        return out
+
+    @staticmethod
+    def _find_conflicts(
+        s,
+        *,
+        college_id: int | None,
+        subject: Subject,
+        section: Section | None,
+        department_id: int | None,
+        exam_date: date,
+        start_time: time,
+        end_time: time | None,
+        exclude_exam_id: int | None = None,
+    ) -> list[dict]:
+        """Find non-cancelled, non-postponed exams conflicting with the target date/time/section."""
+        cand_start = datetime.combine(exam_date, start_time)
+        cand_end = datetime.combine(exam_date, end_time) if end_time else (cand_start + DEFAULT_EXAM_DURATION)
+        cand_secs = {section.id} if section is not None else {sec.id for sec in subject.sections}
+        cand_dept_id = section.department_id if section is not None else department_id
+
+        col_pred = (Exam.college_id == college_id) if college_id is not None else Exam.college_id.is_(None)
+        q = select(Exam).where(
+            col_pred,
+            Exam.exam_date == exam_date,
+            Exam.status.notin_(("cancelled", "postponed")),
+        )
+        if exclude_exam_id:
+            q = q.where(Exam.id != exclude_exam_id)
+
+        conflicts: list[dict] = []
+        for other in s.scalars(q).unique():
+            other_subj = other.subject
+            other_secs = {other.section_id} if other.section_id else (
+                {sec.id for sec in other_subj.sections} if other_subj else set()
+            )
+            shared_secs: set[int] = set()
+            if cand_secs and other_secs:
+                shared_secs = cand_secs & other_secs
+                if not shared_secs:
+                    continue
+            elif cand_dept_id is not None and other.department_id is not None and other.department_id == cand_dept_id:
+                pass
+            elif other.subject_id == subject.id:
+                pass
+            else:
+                continue
+
+            other_start = datetime.combine(other.exam_date, other.start_time or time(0, 0))
+            other_end = datetime.combine(other.exam_date, other.end_time) if other.end_time else (other_start + DEFAULT_EXAM_DURATION)
+            overlap = cand_start < other_end and other_start < cand_end
+            etype = (other.exam_type or "quiz").strip().lower()
+            ecustom = (other.exam_type_custom or "").strip()
+            sec_names = []
+            if shared_secs:
+                if other.section is not None and other.section.id in shared_secs:
+                    sec_names = [other.section.name]
+                elif other_subj:
+                    sec_names = sorted(sec.name for sec in other_subj.sections if sec.id in shared_secs)
+            elif other.section is not None:
+                sec_names = [other.section.name]
+
+            conflicts.append({
+                "id": other.id,
+                "title": other.title,
+                "subject": other_subj.name if other_subj else "",
+                "subject_code": other_subj.code if other_subj else "",
+                "exam_type": etype,
+                "exam_type_label_ar": ecustom if (etype == "custom" and ecustom) else EXAM_TYPE_LABELS_AR.get(etype, ecustom or "كوز"),
+                "exam_type_label_en": ecustom if (etype == "custom" and ecustom) else EXAM_TYPE_LABELS_EN.get(etype, ecustom or "Quiz"),
+                "section": ", ".join(sec_names) if sec_names else (other.department.name if other.department else ""),
+                "exam_date": other.exam_date.isoformat(),
+                "start_time": other.start_time.strftime("%H:%M") if other.start_time else "",
+                "end_time": other.end_time.strftime("%H:%M") if other.end_time else "",
+                "effective_end_time": other_end.strftime("%H:%M"),
+                "room": other.room or "",
+                "instructor_name": other.instructor_name or (other_subj.instructor_name if other_subj else "") or "—",
+                "severity": "time_overlap" if overlap else "same_day",
+            })
+
+        conflicts.sort(key=lambda c: (0 if c["severity"] == "time_overlap" else 1, c["start_time"], c["id"]))
+        return conflicts
+
+    def check_conflicts(self, data: dict) -> dict:
+        """Check whether a proposed exam date/time/section conflicts with existing exams."""
+        p = self.authorize_any(*self.CREATE_PERMS)
+        raw_sid = data.get("subject_id")
+        raw_date = clean(data.get("exam_date"))
+        raw_start = clean(data.get("start_time"))
+        if not raw_sid or not raw_date or not raw_start:
+            return {"conflicts": [], "has_overlap": False, "has_same_day": False}
+        subject_id = v.to_int(raw_sid, "المادة الدراسية", "subject_id")
+        section_id = v.to_int(data.get("section_id"), "الشعبة", "section_id", optional=True)
+        department_id = v.to_int(data.get("department_id"), "القسم", "department_id", optional=True)
+        exclude_id = v.to_int(data.get("exclude_exam_id"), "exam_id", "exclude_exam_id", optional=True)
+        exam_date = v.to_date(raw_date, "exam_date")
+        start_time = v.to_time(raw_start, "start_time")
+        raw_end = clean(data.get("end_time"))
+        end_time: time | None = v.to_time(raw_end, "end_time") if raw_end else None
+        if end_time is not None and end_time <= start_time:
+            return {"conflicts": [], "has_overlap": False, "has_same_day": False}
+
+        with self.db.session() as s:
+            subject = s.get(Subject, subject_id)
+            if subject is None or subject.college_id != p.college_id:
+                return {"conflicts": [], "has_overlap": False, "has_same_day": False}
+            section = s.get(Section, section_id) if section_id else None
+            if section is not None and section.department and section.department.college_id != p.college_id:
+                section = None
+            if section is not None:
+                department_id = section.department_id
+            elif department_id is None and subject.sections:
+                dept_ids = {sec.department_id for sec in subject.sections if sec.department_id}
+                if len(dept_ids) == 1:
+                    department_id = next(iter(dept_ids))
+            conflicts = self._find_conflicts(
+                s,
+                college_id=p.college_id,
+                subject=subject,
+                section=section,
+                department_id=department_id,
+                exam_date=exam_date,
+                start_time=start_time,
+                end_time=end_time,
+                exclude_exam_id=exclude_id,
+            )
+            return {
+                "conflicts": conflicts,
+                "has_overlap": any(c["severity"] == "time_overlap" for c in conflicts),
+                "has_same_day": any(c["severity"] == "same_day" for c in conflicts),
+            }
 
     def save_exam(
         self,
@@ -372,6 +510,7 @@ class ExamService(BaseService):
         *,
         attachment: tuple[str, bytes] | None = None,
         remove_attachment: bool = False,
+        notify: bool | None = None,
     ) -> dict:
         p = self.authorize_any(*self.CREATE_PERMS)
         title = v.required(data.get("title"), "عنوان الامتحان", "title", 200)
@@ -392,6 +531,7 @@ class ExamService(BaseService):
         if raw_status and raw_status not in EXAM_MANUAL_STATUSES:
             raise ValidationError("حالة الامتحان غير صالحة.", field="status")
 
+        should_notify = bool(data.get("notify", True)) if notify is None else bool(notify)
         room = clean(data.get("room"))[:64]
         scope_from = clean(data.get("scope_from"))[:200]
         scope_to = clean(data.get("scope_to"))[:200]
@@ -401,6 +541,7 @@ class ExamService(BaseService):
         if attachment is not None:
             safe_att = _validate_attachment(attachment[0], attachment[1])
 
+        prev_status: str | None = None
         with self.db.session() as s:
             is_admin = _is_college_exam_admin(s, p)
             subject = s.get(Subject, subject_id)
@@ -449,6 +590,7 @@ class ExamService(BaseService):
                     raise NotFoundError("الامتحان غير موجود.")
                 if not _can_manage_exam(s, p, exam, is_admin=is_admin):
                     raise PermissionDeniedError("ليس لديك صلاحية تعديل هذا الامتحان.")
+                prev_status = exam.status
             else:
                 exam = Exam(
                     college_id=p.college_id,
@@ -495,6 +637,19 @@ class ExamService(BaseService):
                 exam.downloads_count = 0
 
             s.flush()
+            conflicts = []
+            if exam.status not in ("cancelled", "postponed"):
+                conflicts = self._find_conflicts(
+                    s,
+                    college_id=p.college_id,
+                    subject=subject,
+                    section=section,
+                    department_id=department_id,
+                    exam_date=exam_date,
+                    start_time=start_time,
+                    end_time=end_time,
+                    exclude_exam_id=exam.id,
+                )
             self.audit(
                 s,
                 "exam.edited" if exam_id else "exam.created",
@@ -509,12 +664,28 @@ class ExamService(BaseService):
                     "status": exam.status,
                     "instructor": exam.instructor_name,
                     "has_file": bool(exam.attachment_filename),
+                    "conflicts": len(conflicts),
                 },
             )
             s.refresh(exam)
-            return _exam_dict(exam, now_dt=iraq_now(), can_edit=True, can_manage_file=True)
+            result = _exam_dict(exam, now_dt=iraq_now(), can_edit=True, can_manage_file=True)
+            result["conflicts"] = conflicts
+            saved_id = exam.id
+            saved_status = exam.status
 
-    def set_exam_status(self, exam_id: int, status: str, note: str = "") -> dict:
+        if should_notify:
+            if not exam_id:
+                evt = "created"
+            elif raw_status and raw_status != prev_status and saved_status in ("cancelled", "postponed"):
+                evt = saved_status
+            elif safe_att is not None:
+                evt = "updated_with_file"
+            else:
+                evt = "updated"
+            result["notification"] = self._fire_exam_notification(saved_id, evt, actor_principal=p)
+        return result
+
+    def set_exam_status(self, exam_id: int, status: str, note: str = "", *, notify: bool = True) -> dict:
         """Manually cancel, postpone, or restore automatic scheduling for an exam."""
         p = self.authorize_any(*self.CREATE_PERMS)
         new_status = clean(status).lower()
@@ -535,9 +706,14 @@ class ExamService(BaseService):
                 details={"title": exam.title, "status": new_status, "note": clean_note},
             )
             s.refresh(exam)
-            return _exam_dict(exam, now_dt=iraq_now(), can_edit=True, can_manage_file=True)
+            result = _exam_dict(exam, now_dt=iraq_now(), can_edit=True, can_manage_file=True)
 
-    def upload_attachment(self, exam_id: int, filename: str, content_bytes: bytes) -> dict:
+        if notify:
+            evt = new_status if new_status in ("cancelled", "postponed") else "restored"
+            result["notification"] = self._fire_exam_notification(exam_id, evt, actor_principal=p)
+        return result
+
+    def upload_attachment(self, exam_id: int, filename: str, content_bytes: bytes, *, notify: bool = True) -> dict:
         p = self.authorize_any(*self.CREATE_PERMS)
         raw_name, safe_mime, raw_bytes = _validate_attachment(filename, content_bytes)
         with self.db.session() as s:
@@ -557,7 +733,20 @@ class ExamService(BaseService):
                 details={"filename": raw_name, "size": len(raw_bytes)},
             )
             s.refresh(exam)
-            return _exam_dict(exam, now_dt=iraq_now(), can_edit=True, can_manage_file=True)
+            result = _exam_dict(exam, now_dt=iraq_now(), can_edit=True, can_manage_file=True)
+
+        if notify:
+            result["notification"] = self._fire_exam_notification(exam_id, "file_uploaded", actor_principal=p)
+        return result
+
+    def _fire_exam_notification(self, exam_id: int, event_type: str, *, actor_principal: Principal | None = None) -> dict:
+        nt = getattr(self.ctx, "notifications", None)
+        if nt is None or not hasattr(nt, "notify_exam_event"):
+            return {"sent": False, "push_sent": 0, "telegram_sent": 0, "in_app": 0}
+        try:
+            return nt.notify_exam_event(exam_id, event_type, actor_principal=actor_principal)
+        except Exception:
+            return {"sent": False, "push_sent": 0, "telegram_sent": 0, "in_app": 0}
 
     def delete_attachment(self, exam_id: int) -> dict:
         p = self.authorize_any(*self.CREATE_PERMS)

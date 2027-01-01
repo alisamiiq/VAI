@@ -1287,6 +1287,15 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                 if method == "GET" and len(parts) == 3 and parts[2] == "form-options":
                     self._send_json(services.exams.form_options())
                     return
+                if method == "POST" and len(parts) == 3 and parts[2] == "check-conflicts":
+                    b = self._read_json()
+                    self._send_json(services.exams.check_conflicts(b))
+                    return
+                if method == "POST" and len(parts) == 4 and parts[2] == "reminders" and parts[3] == "tick":
+                    p_cur = services.auth.current_principal()
+                    fired = services.notifications.process_exam_reminders(college_id=p_cur.college_id)
+                    self._send_json({"ok": True, "fired": fired})
+                    return
                 if method == "POST" and len(parts) == 2:
                     b = self._read_json(max_bytes=14 * 1024 * 1024)
                     exam = services.exams.save_exam(None, b, attachment=_decode_opt_file(b))
@@ -1312,6 +1321,7 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                             eid,
                             str(b.get("status") or ""),
                             str(b.get("note") or ""),
+                            notify=bool(b.get("notify", True)),
                         )
                         self._send_json(exam)
                         return
@@ -1325,7 +1335,9 @@ def make_handler(services_or_registry: ServiceContainer | StudyModeRegistry):
                             att = _decode_opt_file(b)
                             if att is None:
                                 raise ValidationError("يرجى اختيار ملف للرفع.", field="file")
-                            exam = services.exams.upload_attachment(eid, att[0], att[1])
+                            exam = services.exams.upload_attachment(
+                                eid, att[0], att[1], notify=bool(b.get("notify", True)),
+                            )
                             self._send_json(exam)
                             return
                         if method == "DELETE":

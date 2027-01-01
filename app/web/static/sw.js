@@ -1,10 +1,10 @@
 /* VAI PWA Service Worker — static shell cache + Web Push (RFC 8291) notifications */
-const CACHE = 'vai-shell-v80';
+const CACHE = 'vai-shell-v82';
 const FACE_CACHE = 'vai-face-v1';
 const FACE_CDN_PREFIX = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1/';
 const STATIC_ASSETS = [
-  '/static/app.css?v=0ee673cc',
-  '/static/app.js?v=47b89a33',
+  '/static/app.css?v=6a0e767c',
+  '/static/app.js?v=74dd7fd4',
   '/static/vai-icon.svg',
   '/static/vai-icon-180.png',
   '/static/vai-icon-192.png',
